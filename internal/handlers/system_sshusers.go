@@ -304,7 +304,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		password := strings.TrimSpace(ctx.GetArg("password"))
 		if password == "" {
 			var err error
-			password, err = prompt.String("New password (leave blank to generate)", "")
+			password, err = prompt.Password("New password (leave blank to generate)")
 			if err != nil {
 				return err
 			}
@@ -411,7 +411,7 @@ func createUserInteractive(cfg *config.Config, out actions.OutputWriter, provide
 		return fmt.Errorf("user %q already exists", username)
 	}
 
-	password, err := prompt.String("Password (leave blank to generate)", "")
+	password, err := prompt.Password("Password (leave blank to generate)")
 	if err != nil {
 		return err
 	}

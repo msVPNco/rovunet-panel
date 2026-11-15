@@ -24,6 +24,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
 	"github.com/msVPNco/rovunet-panel/internal/protocols"
 	"github.com/msVPNco/rovunet-panel/internal/proxy"
+	"github.com/msVPNco/rovunet-panel/internal/service"
 	"github.com/msVPNco/rovunet-panel/internal/system"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 	"github.com/msVPNco/rovunet-panel/internal/warp"
@@ -713,9 +714,11 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 	// Create and start systemd services
 	for i := range allTunnels {
-		// Free the port in case a stale process is holding it
+		// Preserve foreign listeners and require exact ownership for reuse.
 		if allTunnels[i].IsDNSTunnel() && allTunnels[i].Port > 0 {
-			network.FreePort(allTunnels[i].Port, "udp")
+			if err := network.ServicePort(allTunnels[i].Port, "udp", service.TunnelServiceName(allTunnels[i].Tag)); err != nil {
+				return err
+			}
 		}
 		out.Info(fmt.Sprintf("Creating service for %q...", allTunnels[i].Tag))
 		if err := transport.CreateService(&allTunnels[i], cfg); err != nil {
@@ -727,7 +730,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 	// Start DNS router to forward port 53 to internal tunnel ports.
 	if dnsTunnelCount > 0 {
-		network.FreePort(53, "udp")
+		if err := network.ServicePort(53, "udp", "rovunet-dnsrouter"); err != nil {
+			return err
+		}
 		out.Info("Starting DNS router...")
 		if err := dnsrouter.CreateRouterService(); err != nil {
 			out.Warning("Failed to create DNS router service: " + err.Error())
@@ -797,9 +802,11 @@ func handleSystemInstall(ctx *actions.Context) error {
 		}
 	}
 
-	// Kill anything holding port 1080 before starting our SOCKS5 proxy
+	// Refuse foreign listeners; restarting our known unit remains allowed.
 	if setupSOCKS {
-		network.FreePort(1080, "tcp")
+		if err := network.ServicePort(1080, "tcp", "rovunet-socks5"); err != nil {
+			return err
+		}
 	}
 	if setupSOCKS {
 		if directSOCKS {
@@ -861,7 +868,7 @@ func handleSystemInstall(ctx *actions.Context) error {
 		if err != nil {
 			return err
 		}
-		password, err := prompt.String("Password (leave blank to generate)", "")
+		password, err := prompt.Password("Password (leave blank to generate)")
 		if err != nil {
 			return err
 		}

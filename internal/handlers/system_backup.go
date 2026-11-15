@@ -192,7 +192,10 @@ func handleSystemRestore(ctx *actions.Context) error {
 
 	if replacing {
 		path := defaultBackupPath("rovunet-pre-restore")
-		text, _, err := encodeBackup(current)
+		text, skipped, err := encodeBackup(current)
+		if err == nil && len(skipped) != 0 {
+			return actions.NewError(actions.SystemRestore, "current setup backup would omit files; restore refused before cleanup", nil)
+		}
 		if err == nil {
 			err = writePrivateFile(path, text)
 		}
@@ -274,7 +277,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 	for i := range cfg.Tunnels {
 		t := &cfg.Tunnels[i]
 		if t.HasManagedService() && t.Port > 0 {
-			network.FreePort(t.Port, "udp")
+			if err := network.ServicePort(t.Port, "udp", service.TunnelServiceName(t.Tag)); err != nil {
+				return err
+			}
 		}
 		if err := transport.CreateService(t, cfg); err != nil {
 			out.Warning(fmt.Sprintf("Failed to start %s: %v", t.Tag, err))
@@ -287,7 +292,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 
 	// Also when the backup needs none: an existing proxy must drop the old users.
 	if needsSOCKS(cfg) || service.Exists("rovunet-socks5") {
-		network.FreePort(1080, "tcp")
+		if err := network.ServicePort(1080, "tcp", "rovunet-socks5"); err != nil {
+			return err
+		}
 		if err := setupSOCKS(cfg); err != nil {
 			out.Warning("Failed to set up SOCKS5 proxy: " + err.Error())
 		}
@@ -298,7 +305,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 		hasDNS = hasDNS || t.IsDNSTunnel()
 	}
 	if hasDNS {
-		network.FreePort(53, "udp")
+		if err := network.ServicePort(53, "udp", "rovunet-dnsrouter"); err != nil {
+			return err
+		}
 		if err := dnsrouter.CreateRouterService(); err != nil {
 			out.Warning("Failed to create DNS router service: " + err.Error())
 		} else if err := dnsrouter.RestartRouterService(); err != nil {

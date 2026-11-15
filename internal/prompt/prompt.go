@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/msVPNco/rovunet-panel/internal/actions"
 )
@@ -59,11 +60,11 @@ func Lines(ends ...string) (string, error) {
 	}
 }
 
-// sanitize strips non-printable and non-ASCII bytes from input.
+// sanitize preserves printable Unicode rather than silently changing text.
 func sanitize(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r >= 0x20 && r < 0x7F {
+		if unicode.IsPrint(r) {
 			b.WriteRune(r)
 		}
 	}

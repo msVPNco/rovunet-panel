@@ -23,6 +23,16 @@ func RemovePanelUnits() error {
 }
 
 func removePanelUnits(dir string) error {
+	return managePanelUnits(dir, true)
+}
+
+// StopPanelUnits leaves unit files and enablement intact while writers are
+// quiesced for a recovery archive. Removing units is a separate commit step.
+func StopPanelUnits() error {
+	return managePanelUnits(systemdDir, false)
+}
+
+func managePanelUnits(dir string, remove bool) error {
 	names := map[string]bool{}
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -62,6 +72,11 @@ func removePanelUnits(dir string) error {
 		if stop != nil && runQuiet("systemctl", "is-active", "--quiet", name) == nil {
 			return fmt.Errorf("panel unit still active; files retained: %s", name)
 		}
+	}
+	if !remove {
+		return nil
+	}
+	for _, name := range ordered {
 		if err := runQuiet("systemctl", "disable", name); err != nil {
 			if _, e := os.Lstat(filepath.Join(dir, name)); e == nil {
 				return fmt.Errorf("disable panel unit %s: %w", name, err)

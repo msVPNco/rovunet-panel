@@ -202,15 +202,15 @@ func handleSystemUninstall(ctx *actions.Context) error {
 	if err != nil || !ok {
 		return err
 	}
-	if err := service.RemovePanelUnits(); err != nil {
-		return fmt.Errorf("uninstall pending; data and executable retained: %w", err)
-	}
 	ownership, err := binary.ReadInstalledOwnership()
 	if err != nil {
 		return fmt.Errorf("uninstall pending; untrusted ownership receipt retained: %w", err)
 	}
 	if err := addVerifiedBootstrapOwnership(ownership.Files); err != nil {
 		return err
+	}
+	if err := service.StopPanelUnits(); err != nil {
+		return fmt.Errorf("uninstall pending; unit files, enablement, data and executable retained: %w", err)
 	}
 	// Stop every panel writer before copying SQLite/WAL and private keys.
 	archivePaths := append(append([]string{}, uninstallDataPaths...), "/etc/ssh/sshd_config", "/etc/systemd/resolved.conf.d/rovunet-no-stub.conf", "/etc/resolv.conf")
@@ -227,6 +227,9 @@ func handleSystemUninstall(ctx *actions.Context) error {
 	}
 	if err := system.RemoveOwnedTunnelAccounts(); err != nil {
 		return fmt.Errorf("uninstall pending; config and executable retained: %w", err)
+	}
+	if err := service.RemovePanelUnits(); err != nil {
+		return fmt.Errorf("uninstall pending; recovery archive and active data retained: %w", err)
 	}
 	if _, err := offerDnstmCleanup(out, actions.SystemUninstall); err != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 )
 
 // verifyRoute holds the pubkey and MTU for a domain's HMAC verification.
@@ -116,6 +117,9 @@ func (r *Router) handleVerify(packet []byte, from net.Addr, reply replyFunc) boo
 	if !hmac.Equal(clientProof, expected) {
 		return false
 	}
+	if !r.verifyBudget.allow(from, time.Now()) {
+		return true // recognized verification is dropped, never forwarded to a tunnel
+	}
 
 	// Valid probe. Compute response: HMAC-SHA256(key, nonce || 0x01)
 	mac2 := hmac.New(sha256.New, vr.pubkey)
@@ -166,6 +170,19 @@ func (r *Router) handleVerify(packet []byte, from net.Addr, reply replyFunc) boo
 
 	resp := buildBinaryTXTResponseWithEDNS(packet, qEnd, payload, 4096)
 	paddingPool.Put(bufPtr)
+	if _, tcp := from.(*net.TCPAddr); !tcp && len(resp) > len(packet) {
+		// The public HMAC is not proof of a non-spoofed source. Return a
+		// non-amplifying truncated response; normal resolvers retry over TCP.
+		// Direct UDP MTU probes must pad their queries to the desired wire size.
+		resp = append([]byte(nil), packet[:qEnd]...)
+		resp[2] |= 0x82 // QR + TC
+		for i := 6; i < 12; i++ {
+			resp[i] = 0
+		}
+	}
+	if !r.verifyBudget.bytes.allow(len(resp)) {
+		return true
+	}
 
 	reply(resp)
 	return true

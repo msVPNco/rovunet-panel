@@ -7,10 +7,12 @@ import (
 	"math/big"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/safefile"
 )
 
 // EnsureUser creates the rovunet system user and groups if they don't exist.
@@ -170,8 +172,15 @@ func requireOwnedSSHAccount(username string) error {
 	}
 	uidBytes, err := exec.Command("id", "-u", username).Output()
 	uid, parseErr := strconv.ParseUint(strings.TrimSpace(string(uidBytes)), 10, 32)
-	if err != nil || parseErr != nil || uid == 0 || username == config.SystemUser || !IsSSHUser(username) {
+	if err != nil || parseErr != nil || uid == 0 || username == config.SystemUser {
 		return errors.New("refusing to modify an account outside the owned Rovunet SSH group")
+	}
+	entry, entryErr := exec.Command("getent", "passwd", username).Output()
+	primary, primaryErr := exec.Command("id", "-gn", username).Output()
+	groups, groupsErr := exec.Command("id", "-Gn", username).Output()
+	fields := strings.Split(strings.TrimSpace(string(entry)), ":")
+	if entryErr != nil || primaryErr != nil || groupsErr != nil || len(fields) != 7 || fields[0] != username || fields[2] != strconv.FormatUint(uid, 10) || fields[6] != "/bin/false" || strings.TrimSpace(string(primary)) != config.SSHGroup || strings.TrimSpace(string(groups)) != config.SSHGroup {
+		return errors.New("refusing to modify an account with non-tunnel permissions; primary group, sole group and disabled shell must match")
 	}
 	return nil
 }
@@ -311,9 +320,25 @@ func ensureSSHMatchGroup() error {
 
 	// Validate before replacing the live config: an sshd_config that fails
 	// to parse stops sshd from starting and locks out the server.
-	tmp := path + ".rovunet-new"
-	if err := os.WriteFile(tmp, []byte(content), 0644); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".rovunet-ssh-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err = f.WriteString(content); err == nil {
+		err = f.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
 	}
 	// sshd -t refuses to run without its privilege separation directory.
 	// systemd creates it only while ssh.service runs, and on Ubuntu 22.10+
@@ -330,14 +355,18 @@ func ensureSSHMatchGroup() error {
 		os.Remove(tmp)
 		return err
 	}
+	if err := safefile.SyncDir(filepath.Dir(path)); err != nil {
+		return err
+	}
 
-	// Try reload first, fall back to restart (needed on Ubuntu 24.04+ with socket activation)
+	// Reload only. A failed reload must never disconnect management sessions
+	// by restarting the login daemon as an implicit fallback.
 	for _, svc := range []string{"sshd", "ssh"} {
 		if exec.Command("systemctl", "is-active", svc+".service").Run() == nil {
 			if err := run("systemctl", "reload", svc); err == nil {
 				return nil
 			}
-			return run("systemctl", "restart", svc)
+			return fmt.Errorf("validated SSH configuration saved; reload failed for %s; existing daemon left running", svc)
 		}
 	}
 	return nil

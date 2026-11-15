@@ -18,6 +18,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/network"
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
 	"github.com/msVPNco/rovunet-panel/internal/proxy"
+	"github.com/msVPNco/rovunet-panel/internal/service"
 	"github.com/msVPNco/rovunet-panel/internal/system"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 )
@@ -252,7 +253,7 @@ func handleQuickWizard(ctx *actions.Context) error {
 		if err != nil {
 			return err
 		}
-		password, err = prompt.String("Password (leave blank to generate)", "")
+		password, err = prompt.Password("Password (leave blank to generate)")
 		if err != nil {
 			return err
 		}
@@ -553,9 +554,11 @@ func handleQuickWizard(ctx *actions.Context) error {
 		}
 	}
 
-	// Kill anything holding port 1080 before starting our SOCKS5 proxy
+	// Refuse foreign listeners; restarting our known unit remains allowed.
 	if needsSOCKS || hasDirectSOCKS {
-		network.FreePort(1080, "tcp")
+		if err := network.ServicePort(1080, "tcp", "rovunet-socks5"); err != nil {
+			return err
+		}
 	}
 
 	// Setup SOCKS5 proxy. Use the multi-user variants so any pre-existing
@@ -588,7 +591,9 @@ func handleQuickWizard(ctx *actions.Context) error {
 	// Start tunnel services
 	for i := range allTunnels {
 		if allTunnels[i].IsDNSTunnel() && allTunnels[i].Port > 0 {
-			network.FreePort(allTunnels[i].Port, "udp")
+			if err := network.ServicePort(allTunnels[i].Port, "udp", service.TunnelServiceName(allTunnels[i].Tag)); err != nil {
+				return err
+			}
 		}
 		out.Info(fmt.Sprintf("Starting %s...", allTunnels[i].Tag))
 		if err := transport.CreateService(&allTunnels[i], cfg); err != nil {
@@ -600,7 +605,9 @@ func handleQuickWizard(ctx *actions.Context) error {
 
 	// Start DNS router to forward port 53 to internal tunnel ports
 	if dnsTunnelCount > 0 {
-		network.FreePort(53, "udp")
+		if err := network.ServicePort(53, "udp", "rovunet-dnsrouter"); err != nil {
+			return err
+		}
 		out.Info("Starting DNS router...")
 		if err := dnsrouter.CreateRouterService(); err != nil {
 			out.Warning("Failed to create DNS router: " + err.Error())

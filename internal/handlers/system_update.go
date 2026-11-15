@@ -93,7 +93,7 @@ func handleSystemUpdate(ctx *actions.Context) error {
 	if err != nil {
 		return actions.NewError(actions.SystemUpdate, "could not prepare validated recovery snapshot; existing panel was retained", err)
 	}
-	tx, err := binary.BeginUpdate(execPath, tmpPath, recovery)
+	tx, err := binary.BeginUpdate(execPath, tmpPath, recovery, version.Version, newVersion)
 	if err != nil {
 		return actions.NewError(actions.SystemUpdate, "installation did not complete; retain the update recovery record", err)
 	}

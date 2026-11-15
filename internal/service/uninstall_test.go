@@ -46,3 +46,30 @@ func TestUninstallIncludesTimerAndOrphanedEnablement(t *testing.T) {
 		t.Fatal("timer was not stopped before workers")
 	}
 }
+
+func TestQuiesceRetainsUnitsAndEnablementUntilArchiveCommit(t *testing.T) {
+	dir := t.TempDir()
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\necho \"$*\" >> \"$UNIT_CLEANUP_LOG\"\nexit 0\n"
+	os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0755)
+	t.Setenv("PATH", bin)
+	t.Setenv("UNIT_CLEANUP_LOG", log)
+	name := "rovunet-core-owned.service"
+	os.WriteFile(filepath.Join(dir, name), []byte("original"), 0644)
+	wants := filepath.Join(dir, "multi-user.target.wants")
+	os.Mkdir(wants, 0755)
+	os.Symlink("../"+name, filepath.Join(wants, name))
+	if e := managePanelUnits(dir, false); e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []string{filepath.Join(dir, name), filepath.Join(wants, name)} {
+		if _, e := os.Lstat(p); e != nil {
+			t.Fatal("quiesce unlinked recovery state")
+		}
+	}
+	calls, _ := os.ReadFile(log)
+	if strings.Contains(string(calls), "disable") || strings.Contains(string(calls), "daemon-reload") {
+		t.Fatal("quiesce committed removal")
+	}
+}
