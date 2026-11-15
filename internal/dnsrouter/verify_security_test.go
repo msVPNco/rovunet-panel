@@ -56,3 +56,28 @@ func TestVerifyLimiterIsPerSourceAndIPv6Prefix(t *testing.T) {
 		t.Fatal("limiter did not recover")
 	}
 }
+
+func TestPaddedUDPVerifyRetainsProofWithoutAmplifying(t *testing.T) {
+	key := []byte("public-identity-fixture-key-12345")
+	r := New(":0")
+	r.AddVerifyRoute("t.example", key, 1232)
+	var nonce [16]byte
+	binary.BigEndian.PutUint16(nonce[14:], 1232)
+	q := buildProbeQuery(t, key, []string{"t", "example"}, nonce, true, 1536)
+	questionEnd := len(q) - 11
+	padding := 1536 - len(q) - 4
+	binary.BigEndian.PutUint16(q[len(q)-2:], uint16(padding+4))
+	q = append(q, 0, 12, byte(padding>>8), byte(padding))
+	q = append(q, make([]byte, padding)...)
+	var response []byte
+	if !r.handleVerify(q, &net.UDPAddr{IP: net.ParseIP("192.0.2.8")}, func(p []byte) { response = append([]byte(nil), p...) }) {
+		t.Fatal("probe not recognized")
+	}
+	offset := questionEnd + 13
+	mac := hmac.New(sha256.New, key)
+	mac.Write(nonce[:])
+	mac.Write([]byte{1})
+	if len(response) > len(q) || len(response) < offset+32 || response[2]&2 != 0 || !hmac.Equal(response[offset:offset+32], mac.Sum(nil)) {
+		t.Fatal("padded UDP proof/size invariant failed")
+	}
+}

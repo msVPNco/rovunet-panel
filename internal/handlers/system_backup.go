@@ -182,14 +182,8 @@ func handleSystemRestore(ctx *actions.Context) error {
 		_, statErr = os.Stat(config.DefaultConfigFile)
 	}
 
-	// Download first: if that fails, nothing on the server has changed.
-	for _, bin := range neededBinaries(incoming) {
-		out.Info(fmt.Sprintf("Installing %s...", bin))
-		if err := binary.EnsureInstalled(bin); err != nil {
-			return actions.NewError(actions.SystemRestore, fmt.Sprintf("failed to install %s; nothing was changed", bin), err)
-		}
-	}
-
+	// Retain a complete current setup before installing even runtime binaries.
+	// Cleanup must wait until both backup and required runtime checks succeed.
 	if replacing {
 		path := defaultBackupPath("rovunet-pre-restore")
 		text, skipped, err := encodeBackup(current)
@@ -203,12 +197,20 @@ func handleSystemRestore(ctx *actions.Context) error {
 			return actions.NewError(actions.SystemRestore, "failed to save the current setup; nothing was changed", err)
 		}
 		out.Info("Current setup saved to " + path)
-		clearSetup(current, incoming, out)
 	} else if statErr == nil {
 		// Nothing to replace, but the file may be one that failed to load.
 		if err := copyFile(config.DefaultConfigFile, config.DefaultConfigFile+".pre-restore"); err != nil {
 			return actions.NewError(actions.SystemRestore, "failed to retain the existing configuration; restore not started", err)
 		}
+	}
+	for _, bin := range neededBinaries(incoming) {
+		out.Info(fmt.Sprintf("Installing %s...", bin))
+		if err := binary.EnsureInstalled(bin); err != nil {
+			return actions.NewError(actions.SystemRestore, fmt.Sprintf("failed to install %s; current configuration and retained recovery backup were not removed", bin), err)
+		}
+	}
+	if replacing {
+		clearSetup(current, incoming, out)
 	}
 
 	if err := system.EnsureUser(); err != nil {
