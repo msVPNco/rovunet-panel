@@ -65,6 +65,7 @@ func init() {
 	}})
 	// Register action-based subcommands
 	registerActionCommands()
+	registerReportCommands()
 
 	// Hidden internal command: called by 'update' after replacing the binary
 	// so that transport downloads and service regeneration use the new code.
@@ -174,6 +175,7 @@ func registerActionCommands() {
 		actions.SystemUsers:        "users",
 		actions.SystemStats:        "stats",
 		actions.SystemDiag:         "diag",
+		actions.SystemDoctor:       "doctor",
 		actions.SystemCertificates: "certificates",
 		actions.SystemMTU:          "mtu",
 		actions.SystemBackup:       "backup",

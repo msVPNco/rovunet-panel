@@ -5,7 +5,16 @@ func init() {
 		ID:       SystemInstall,
 		Name:     "Install",
 		Category: "system",
-		Inputs:   []InputField{{Key: "custom", Label: "Select a custom subset instead of the complete setup", Bool: true, CLIOnly: true}},
+		Inputs: []InputField{
+			{Key: "custom", Label: "Select a custom subset instead of the complete setup", Bool: true, CLIOnly: true},
+			{Key: "profile", Label: "Install profile: full, fast, dns or manual", CLIOnly: true},
+			{Key: "domain", Label: "Base domain every hostname is derived from", CLIOnly: true},
+			{Key: "user", Label: "Username of the first account", CLIOnly: true},
+			{Key: "password", Label: "Password of the first account (blank generates one)", CLIOnly: true},
+			{Key: "yes", Label: "Do not ask for confirmation or wait for answers", Bool: true, CLIOnly: true},
+			{Key: "print-plan", Label: "Print the plan and DNS records, then exit without installing", Bool: true, CLIOnly: true},
+			{Key: "wait", Label: "Seconds to wait for DNS records before continuing", CLIOnly: true},
+		},
 	})
 
 	Register(&Action{
@@ -61,6 +70,14 @@ func init() {
 		ID:       SystemDiag,
 		Name:     "Diagnostics",
 		Category: "system",
+	})
+	Register(&Action{
+		ID:       SystemDoctor,
+		Name:     "Doctor: problems and safe fixes",
+		Category: "system",
+		Inputs: []InputField{
+			{Key: "fix", Label: "Apply the safe fixes without asking", Bool: true, CLIOnly: true},
+		},
 	})
 	Register(&Action{ID: SystemCertificates, Name: "Certificates: check / recover", Category: "system", Inputs: []InputField{
 		{Key: "mode", Label: "Certificate operation", Default: "check", Options: []SelectOption{{Value: "check", Label: "Check certificates"}, {Value: "recover", Label: "Recover an expired certificate"}}},

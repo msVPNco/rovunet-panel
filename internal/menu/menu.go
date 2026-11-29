@@ -2,14 +2,21 @@ package menu
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/msVPNco/rovunet-panel/internal/actions"
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/i18n"
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
+	"github.com/msVPNco/rovunet-panel/internal/status"
 	"github.com/msVPNco/rovunet-panel/internal/version"
 )
+
+// errQuit ends the menu after an action that removes the panel.
+var errQuit = errors.New("quit")
 
 const banner = `
  ____                                     _
@@ -26,26 +33,15 @@ var Dispatcher func(id string, ctx *actions.Context) error
 
 // Run launches the interactive TUI menu.
 func Run(cfg *config.Config, cfgErr error) error {
-	actions.ClearScreen()
-	fmt.Println(banner)
-	fmt.Printf("  %s\n\n", version.String())
-
-	if cfgErr != nil {
-		fmt.Printf("  \033[1;33m[!]\033[0m Config warning: %v\n\n", cfgErr)
-	}
-
 	for {
-		choice, err := showMainMenu()
+		choice, err := showMainMenu(cfg, cfgErr)
 		if err != nil {
 			return err
 		}
 
 		switch choice {
-		case "wizard":
-			if err := runAction(actions.QuickWizard, cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
+		case "overview":
+			// The menu redraws itself; nothing to run.
 		case "tunnels":
 			if err := tunnelMenu(cfg); err != nil {
 				printError(err)
@@ -55,109 +51,202 @@ func Run(cfg *config.Config, cfgErr error) error {
 				printError(err)
 			}
 			waitForEnter()
-		case "stats":
-			if err := runAction(actions.SystemStats, cfg); err != nil {
+		case "maintenance":
+			if err := maintenanceMenu(cfg); err != nil {
+				if errors.Is(err, errQuit) {
+					return nil
+				}
 				printError(err)
-				waitForEnter()
-			}
-		case "warp":
-			if err := runAction(actions.WarpToggle, cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
-		case "diag":
-			if err := runAction(actions.SystemDiag, cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
-		case "certificates":
-			if err := runAction(actions.SystemCertificates, cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
-		case "install":
-			if err := runAction(actions.SystemInstall, cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
-		case "update":
-			if err := runAction(actions.SystemUpdate, cfg); err != nil {
-				printError(err)
-				waitForEnter()
-			} else {
-				fmt.Println("\n  Restart rovunet to use the new version.")
-				return nil
-			}
-		case "backup":
-			if err := backupMenu(cfg); err != nil {
-				printError(err)
-			}
-			waitForEnter()
-		case "uninstall":
-			if err := runAction(actions.SystemUninstall, cfg); err != nil {
-				printError(err)
-			} else {
-				return nil
 			}
 		case "quit":
-			fmt.Println("  Bye!")
+			fmt.Println("  " + i18n.T(i18n.MenuBye))
 			return nil
+		default:
+			fmt.Println("  " + i18n.T(i18n.MenuUnknown))
+			waitForEnter()
 		}
 	}
 }
 
-func showMainMenu() (string, error) {
+// showMainMenu clears the screen and draws the overview above the choices.
+// Looking at the server state before picking a number is the point of the
+// five-section layout.
+func showMainMenu(cfg *config.Config, cfgErr error) (string, error) {
 	actions.ClearScreen()
 	fmt.Println(banner)
 	fmt.Printf("  %s\n\n", version.String())
-	fmt.Println("  Main Menu")
+	if cfgErr != nil {
+		fmt.Printf("  \033[1;33m[!]\033[0m Config warning: %v\n\n", cfgErr)
+	}
+	printDashboard(cfg)
+	fmt.Println("  " + i18n.T(i18n.MenuTitle))
 	fmt.Println("  ─────────")
-	fmt.Println("  1) Quick Wizard")
-	fmt.Println("  2) Tunnels")
-	fmt.Println("  3) Users")
-	fmt.Println("  4) Stats")
-	fmt.Println("  5) WARP")
-	fmt.Println("  6) Diagnostics")
-	fmt.Println("  7) Install (advanced)")
-	fmt.Println("  8) Update")
-	fmt.Println("  9) Uninstall")
-	fmt.Println(" 10) Backup / Restore")
-	fmt.Println(" 11) Certificates: check / recover")
-	fmt.Println("  0) Quit")
-	fmt.Print("\n  Choice: ")
+	fmt.Printf("  1) %s\n", i18n.T(i18n.MenuOverview))
+	fmt.Printf("  2) %s\n", i18n.T(i18n.MenuTunnels))
+	fmt.Printf("  3) %s\n", i18n.T(i18n.MenuUsers))
+	fmt.Printf("  4) %s\n", i18n.T(i18n.MenuMaintenance))
+	fmt.Printf("  0) %s\n", i18n.T(i18n.MenuQuit))
+	fmt.Print("\n  " + i18n.T(i18n.MenuChoice) + ": ")
 
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		return "", err
 	}
-
 	switch trimLine(line) {
-	case "1", "wizard":
-		return "wizard", nil
+	case "1", "overview", "status":
+		return "overview", nil
 	case "2", "tunnels":
 		return "tunnels", nil
 	case "3", "users":
 		return "users", nil
-	case "4", "stats":
-		return "stats", nil
-	case "5", "warp":
-		return "warp", nil
-	case "6", "diag":
-		return "diag", nil
-	case "7", "install":
-		return "install", nil
-	case "8", "update":
-		return "update", nil
-	case "9", "uninstall":
-		return "uninstall", nil
-	case "10", "backup", "restore":
-		return "backup", nil
-	case "11", "certificates":
-		return "certificates", nil
+	case "4", "maintenance", "maint":
+		return "maintenance", nil
 	case "0", "q", "quit", "exit":
 		return "quit", nil
-	default:
-		return "", nil
+	}
+	return "", nil
+}
+
+// printDashboard is the answer to "what is going on here?" before the
+// operator picks anything.
+func printDashboard(cfg *config.Config) {
+	snap := status.Collect(cfg, time.Now())
+	fmt.Println("  ── " + i18n.T(i18n.DashTitle) + " ──────────────────────────────────────")
+	fmt.Printf("  %-16s %s\n", i18n.T(i18n.DashTunnels)+":",
+		fmt.Sprintf("%d/%d %s", snap.ActiveTunnels, snap.ManagedTunnels, i18n.T(i18n.DashActive)))
+
+	users := i18n.T(i18n.DashNoUsers)
+	if snap.Users > 0 {
+		users = fmt.Sprintf("%d", snap.Users)
+		if snap.ExpiredUsers > 0 {
+			users += fmt.Sprintf(" (%d %s)", snap.ExpiredUsers, i18n.T(i18n.DashExpired))
+		}
+	}
+	fmt.Printf("  %-16s %s\n", i18n.T(i18n.DashUsers)+":", users)
+
+	fmt.Printf("  %-16s %s\n", i18n.T(i18n.DashCerts)+":", certSummary(snap))
+	if snap.RouterNeeded {
+		router := i18n.T(i18n.DashOff)
+		if snap.RouterActive {
+			router = i18n.T(i18n.DashOn)
+		}
+		fmt.Printf("  %-16s %s\n", i18n.T(i18n.DashRouter)+":", router)
+	}
+	if n := snap.Problems(); n > 0 {
+		fmt.Printf("  %-16s %d\n", i18n.T(i18n.DashPending)+":", n)
+	}
+	fmt.Println("  ─────────────────────────────────────────────")
+	fmt.Println()
+}
+
+// certSummary shows the certificate that expires first, which is the one an
+// operator has to act on; with no certificates it says so plainly.
+func certSummary(snap status.Snapshot) string {
+	if len(snap.Certs) == 0 {
+		return i18n.T(i18n.DashNone)
+	}
+	worst := snap.Certs[0]
+	missing := 0
+	for _, c := range snap.Certs {
+		if c.Missing {
+			missing++
+			continue
+		}
+		if worst.Missing || c.DaysLeft < worst.DaysLeft {
+			worst = c
+		}
+	}
+	if len(snap.Certs) == missing {
+		return fmt.Sprintf("%d %s", missing, i18n.T(i18n.DashNone))
+	}
+	if worst.DaysLeft < 0 {
+		return fmt.Sprintf("%s (%s)", worst.Host, i18n.T(i18n.DashExpired))
+	}
+	return fmt.Sprintf("%s (%d %s)", worst.Host, worst.DaysLeft, i18n.T(i18n.DashDays))
+}
+
+// maintenanceMenu groups everything that is not a tunnel or a user: update,
+// backup, certificates, WARP, doctor and the destructive actions.
+func maintenanceMenu(cfg *config.Config) error {
+	for {
+		actions.ClearScreen()
+		fmt.Println(banner)
+		fmt.Println()
+		fmt.Println("  " + i18n.T(i18n.MaintTitle))
+		fmt.Println("  ────────────")
+		fmt.Printf("  1) %s\n", i18n.T(i18n.MaintUpdate))
+		fmt.Printf("  2) %s\n", i18n.T(i18n.MaintBackup))
+		fmt.Printf("  3) %s\n", i18n.T(i18n.MaintCerts))
+		fmt.Printf("  4) %s\n", i18n.T(i18n.MaintWarp))
+		fmt.Printf("  5) %s\n", i18n.T(i18n.MaintDoctor))
+		fmt.Printf("  6) %s\n", i18n.T(i18n.MaintDiag))
+		fmt.Printf("  7) %s\n", i18n.T(i18n.MaintInstall))
+		fmt.Printf("  8) %s\n", i18n.T(i18n.MaintUninstall))
+		fmt.Printf("  9) Language: %s\n", languageName())
+		fmt.Printf("  0) %s\n", i18n.T(i18n.MenuBack))
+		fmt.Print("\n  " + i18n.T(i18n.MenuChoice) + ": ")
+
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		switch trimLine(line) {
+		case "0", "back":
+			return nil
+		case "1":
+			if err := runAction(actions.SystemUpdate, cfg); err != nil {
+				printError(err)
+				waitForEnter()
+				continue
+			}
+			fmt.Println("\n  Restart rovunet to use the new version.")
+			return errQuit
+		case "2":
+			if err := backupMenu(cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "3":
+			if err := runAction(actions.SystemCertificates, cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "4":
+			if err := runAction(actions.WarpToggle, cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "5":
+			if err := runAction(actions.SystemDoctor, cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "6":
+			if err := runAction(actions.SystemDiag, cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "7":
+			if err := runAction(actions.SystemInstall, cfg); err != nil {
+				printError(err)
+			}
+			waitForEnter()
+		case "8":
+			if err := runAction(actions.SystemUninstall, cfg); err != nil {
+				printError(err)
+				waitForEnter()
+				continue
+			}
+			return errQuit
+		case "9":
+			// Switching only affects this session; ROVUNET_LANG is what
+			// makes the choice permanent.
+			if i18n.Current() == i18n.FA {
+				i18n.Set(i18n.EN)
+			} else {
+				i18n.Set(i18n.FA)
+			}
+		}
 	}
 }
 
@@ -186,8 +275,7 @@ func tunnelMenu(cfg *config.Config) error {
 	fmt.Println("  8) Remove tunnel")
 	fmt.Println("  9) Set MTU (DNSTT/NoizDNS/VayDNS)")
 	fmt.Println(" 10) Server address (for client configs)")
-	fmt.Println("  0) Back")
-	fmt.Print("\n  Choice: ")
+	fmt.Print("\n  " + i18n.T(i18n.MenuChoice) + ": ")
 
 	line, err := reader.ReadString('\n')
 	if err != nil {
@@ -266,8 +354,17 @@ func runAction(id string, cfg *config.Config) error {
 }
 
 func waitForEnter() {
-	fmt.Print("\n  Press Enter to continue...")
+	fmt.Print("\n  " + i18n.T(i18n.MenuContinue))
 	reader.ReadString('\n')
+}
+
+// languageName is the label of the maintenance toggle; it always shows the
+// language in its own script, so it reads the same in both languages.
+func languageName() string {
+	if i18n.Current() == i18n.FA {
+		return "فارسی"
+	}
+	return "English"
 }
 
 func printError(err error) {

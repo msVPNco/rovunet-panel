@@ -185,6 +185,15 @@ if [[ ${1:-} == --no-run ]]; then
     exit 0
 fi
 info 'Starting setup. If interrupted, retry with: sudo rovunet install'
+# One-line install: the three setup answers can come from the environment, so
+# a fresh server needs no typed input. ROVUNET_PROFILE is full, fast, dns or
+# manual; ROVUNET_WAIT is how long to wait for DNS records to propagate.
+setup_args=()
+if [[ -n "${ROVUNET_PROFILE:-}" ]]; then setup_args+=(--profile "$ROVUNET_PROFILE"); fi
+if [[ -n "${ROVUNET_DOMAIN:-}" ]]; then setup_args+=(--domain "$ROVUNET_DOMAIN"); fi
+if [[ -n "${ROVUNET_USER:-}" ]]; then setup_args+=(--user "$ROVUNET_USER"); fi
+if [[ -n "${ROVUNET_WAIT:-}" ]]; then setup_args+=(--wait "$ROVUNET_WAIT"); fi
+if [[ "${ROVUNET_YES:-}" == 1 ]]; then setup_args+=(--yes); fi
 cleanup
 trap - EXIT
-exec "$INSTALL_DIR/rovunet" install < /dev/tty
+exec "$INSTALL_DIR/rovunet" install "${setup_args[@]}" < /dev/tty
