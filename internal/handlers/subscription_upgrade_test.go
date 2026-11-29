@@ -222,6 +222,12 @@ func TestConcurrentRefreshKeepsValidSubscriptionFiles(t *testing.T) {
 	isolatedSubscriptions(t)
 	cfg := subTestConfig()
 	cfg.ExtraAddresses = []string{"198.51.100.9"}
+	// A config built in a test has no loaded path, so Save falls back to
+	// /etc/rovunet/config.json. Give it a file of its own: a config left there
+	// by another run must not decide this test's result.
+	if err := cfg.SaveTo(filepath.Join(t.TempDir(), "config.json")); err != nil {
+		t.Fatal(err)
+	}
 	var workers sync.WaitGroup
 	failures := make(chan error, 4)
 	for i := 0; i < 4; i++ {
