@@ -2,6 +2,17 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.2.0
+
+- Start from the published v2.1.0 (commit `eba8286`) and keep everything it shipped: the Shadowsocks 2022 AES-128 and ChaCha20-Poly1305 defaults on the former WireGuard/TUIC ports, the retained AES-256 and AmneziaWG cores, and **Users → Free config (50 GB / 30 days)** with its private review export.
+- Add the guided install: `rovunet install` asks a profile, a domain and an account, and derives every other name. `--print-plan` prints the plan without prompting; `--yes` picks the first free default account instead of waiting for input.
+- Print the Cloudflare record list at the end of the install and save it to `setup-report.txt` and `dns-plan.json`; each name is asked once.
+- Add `rovunet doctor` with safe repairs, a status dashboard, a four-section menu, and a Persian interface through `ROVUNET_LANG=fa`.
+- Fix the naive tunnel branch that skipped its assignment behind a `break` and aborted the install with "naive config is nil"; a row left by an interrupted install is now recognised and recreated instead of being treated as installed.
+- Include the review-28 hardening from the same branch: DNS verification budgets, account ownership checks, recoverable certificate pairs with a retained restore backup, and forward update recovery.
+- Managed runtime downloads stay pinned to authenticated v2.0.2 engine assets, independently of the panel version. Version 2.2.0 sorts above 2.1.0 so the ordinary signed update path selects it.
+- See [scope and release acceptance](docs/releases/v2.2.0.md).
+
 ## v2.1.0
 
 - Build from the public v2.0.2 source. Replace the default WireGuard and TUIC cores with Shadowsocks 2022 AES-128 and classic AEAD ChaCha20-Poly1305, using the old saved ports and a private per-core recovery journal. Retain stopped choices, AmneziaWG, the existing AES-256 core and unrelated profiles.
