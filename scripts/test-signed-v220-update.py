@@ -677,7 +677,8 @@ def main():
             authenticate(stage / 'baseline', BASE_TAG, BASE_FILES)
         else:
             checked_pair(stage / 'candidate', stage / 'baseline')
-        for name in ('test-signed-v210-update.py', 'test-complete-setup.py'):
+        runner = Path(__file__).name
+        for name in (runner, 'test-complete-setup.py'):
             shutil.copyfile(Path(__file__).with_name(name), stage / name)
         for phase in (('smoke',) if args.baseline_smoke else ('fresh', 'upgrade')):
             child_work = stage / phase
@@ -685,7 +686,7 @@ def main():
             env.update({'ROVUNET_SIGNED_PARENT_' + kind.upper(): os.readlink('/proc/self/ns/' + kind)
                         for kind in ('mnt', 'net', 'pid')})
             command = ['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child', '--mount-proc',
-                       sys.executable, str(stage / 'test-signed-v210-update.py'), '--inside', '--phase', phase,
+                       sys.executable, str(stage / runner), '--inside', '--phase', phase,
                        '--baseline', str(stage / 'baseline'), '--work', str(child_work)]
             if args.baseline_smoke:
                 command.append('--baseline-smoke')
