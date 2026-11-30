@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'review/panel-v2.2.0-audit']
   pull_request:
   release:
     types: [published]
