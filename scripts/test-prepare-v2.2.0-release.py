@@ -120,7 +120,7 @@ class ReleaseRouteTests(unittest.TestCase):
             scope={'environment': 'isolated-linux-namespaces', 'systemd': 'simulated'},
             signed_baseline_fresh_installer=dict(installed_sha256='2' * 64, installer_sha256='3' * 64,
                 negative_cases_rejected=['signature', 'panel'], setup_pending=True, pending_repeat_preserved=True),
-            fixture=dict(sqlite_confirmed_bytes=1217, active_legacy_cores=['managed-tuic', 'wireguard'], tls_trust_present=True))
+            fixture=dict(sqlite_confirmed_bytes=1217, active_legacy_cores=['managed-ss-aead-chacha20', 'managed-ss2022-aes128'], tls_trust_present=True))
         release.baseline_smoke_summary(summary, '2' * 64, '3' * 64)
         for key, value in [('tag', release.TAG), ('final_v220_acceptance', True),
                            ('production_signature_verified', False), ('runner_sha256', '0' * 64)]:

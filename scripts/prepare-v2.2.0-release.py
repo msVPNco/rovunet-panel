@@ -365,7 +365,7 @@ def baseline_smoke_summary(summary, panel_hash, installer_hash):
             fresh.get('negative_cases_rejected') != ['signature', 'panel'] or \
             fresh.get('setup_pending') is not True or fresh.get('pending_repeat_preserved') is not True or \
             fixture.get('sqlite_confirmed_bytes') != 1217 or \
-            fixture.get('active_legacy_cores') != ['managed-tuic', 'wireguard'] or fixture.get('tls_trust_present') is not True:
+            fixture.get('active_legacy_cores') != ['managed-ss-aead-chacha20', 'managed-ss2022-aes128'] or fixture.get('tls_trust_present') is not True:
         raise ValueError('Signed baseline installer/accounting/TLS/legacy-core fixture did not pass')
 
 
