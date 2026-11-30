@@ -2,6 +2,23 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.2.1
+
+- Fix the panel-binary path that service units are written from. An install
+  started from an uninstalled copy (for example `sudo ./rovunet-linux-amd64
+  install` in `/root`) produced units whose `ExecStartPre` named
+  `/usr/local/bin/rovunet`, which did not exist; `rovunet-naive.service` then
+  failed at boot with `status=203/EXEC` and the install stopped before the
+  Xray cores step. `internal/selfinstall` now places the verified running
+  binary at the installed path before any unit is written (0755, temp+rename,
+  never overwriting an existing file) and returns a clear error instead of a
+  broken unit, `naive` and the subscription-v2 renderer resolve their path
+  through `config.SelfPath()`, and `SelfPath()` prefers the installed copy
+  whenever it exists.
+- Everything shipped by v2.2.0 is unchanged: the guided install, `doctor`,
+  the 15 managed cores, the subscription feeds and the Slipstream
+  trust-companion route.
+
 ## v2.2.0
 
 - Start from the published v2.1.0 (commit `eba8286`) and keep everything it shipped: the Shadowsocks 2022 AES-128 and ChaCha20-Poly1305 defaults on the former WireGuard/TUIC ports, the retained AES-256 and AmneziaWG cores, and **Users → Free config (50 GB / 30 days)** with its private review export.
