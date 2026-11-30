@@ -53,6 +53,15 @@ func createNaiveService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 
 	binPath := filepath.Join(config.DefaultBinDir, "caddy-naive")
 
+	// The pre-start hook runs the panel itself, so it must name a binary that
+	// exists. config.SelfPath prefers the installed copy and otherwise returns
+	// the running executable; hard-coding /usr/local/bin/rovunet made every
+	// install started from an uninstalled copy fail with status=203/EXEC.
+	selfPath, err := config.SelfPath()
+	if err != nil {
+		return fmt.Errorf("resolve the panel binary for the naive unit: %w", err)
+	}
+
 	svcUser := "root"
 	svcGroup := "root"
 	var env []string
@@ -73,7 +82,7 @@ func createNaiveService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 	unit := &service.Unit{
 		Name:         service.TunnelServiceName(tunnel.Tag),
 		Description:  fmt.Sprintf("Rovunet Panel NaiveProxy: %s", tunnel.Tag),
-		ExecStartPre: "+/usr/local/bin/rovunet subscriptions-before-serve",
+		ExecStartPre: "+" + selfPath + " subscriptions-before-serve",
 		ExecStart:    fmt.Sprintf("%s run --config %s --adapter caddyfile", binPath, caddyfilePath),
 		User:         svcUser,
 		Group:        svcGroup,

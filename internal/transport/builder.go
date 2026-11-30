@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/selfinstall"
 	"github.com/msVPNco/rovunet-panel/internal/service"
 )
 
@@ -20,6 +21,14 @@ func RegenerateService(tunnel *config.TunnelConfig, cfg *config.Config) error {
 }
 
 func createService(tunnel *config.TunnelConfig, cfg *config.Config, preserve bool) error {
+	// Units for panel-backed transports run the panel binary itself. When the
+	// installer was started from an uninstalled copy that path is not under
+	// /usr/local/bin, and the unit dies with 203/EXEC once it moves. Place the
+	// verified running binary first; a failure here is clearer than a unit that
+	// cannot start.
+	if _, _, err := selfinstall.Ensure(); err != nil {
+		return err
+	}
 	switch tunnel.Transport {
 	case config.TransportDNSTT:
 		return createDNSTTService(tunnel, cfg, preserve)
