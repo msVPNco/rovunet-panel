@@ -30,7 +30,7 @@ from urllib.request import ProxyHandler, HTTPSHandler, build_opener
 
 sys.dont_write_bytecode = True
 REPO = 'msVPNco/rovunet-panel'
-TAG, BASE_TAG = 'v2.2.0', 'v2.1.0'
+TAG, BASE_TAG, RUNTIME_TAG = 'v2.2.0', 'v2.1.0', 'v2.0.2'
 BASE_COMMIT = 'eba8286f2aeb68792090332dd3f7a535ab95b99a'
 BASE_MANIFEST_SHA256 = '3e24f5da5b90ea1c4fe2852979ce5557e74522565b471af0e987e03414ad9a68'
 KEY_ID = '885d8aba22365ce42e20527bfa00e82aed3cba2f69501f146ed0496a8bc3dcbe'
@@ -38,6 +38,8 @@ SPKI = 'MCowBQYDK2VwAyEAMfWBf2jAnb20LJvMoOfN1R/4OP0tSjPec+GWU+QXdqs='
 PANELS = ('rovunet-linux-amd64', 'rovunet-linux-arm64')
 RUNTIMES = ('caddy-naive-linux-amd64', 'slipstream-server-linux-amd64',
             'xray-linux-amd64', 'sing-box-linux-amd64')
+PINNED_RUNTIME_FILES = ('xray-linux-amd64', 'sing-box-linux-amd64', 'amneziawg-go-linux-amd64',
+                        'awg-linux-amd64', 'mita-linux-amd64')
 BASE_FILES = ('rovunet-linux-amd64', 'install.sh') + RUNTIMES
 CANDIDATE_FILES = PANELS + ('install.sh',)
 CHECKS = ('signed_fresh_install', 'signed_menu_update', 'account_identity_and_usage', 'tls_trust_preservation')
@@ -179,11 +181,12 @@ def authenticate(directory, tag, required):
             require(entry['kind'] == 'executable' and entry['os'] == 'linux' and entry['arch'] == arch,
                     'Unexpected executable asset metadata')
             verify_elf(path, arch)
-    installer = (directory / 'install.sh').read_text()
-    match = re.search(r"^TRUST_ROOT_JSON='([^']*)'$", installer, re.M)
-    expected = {'schema': 1, 'keys': [{'id': KEY_ID, 'spki': SPKI, 'purpose': 'production'}]}
-    require(match is not None and decode(match[1]) == expected and '\nTRUST_ENVIRONMENT=production\n' in installer,
-            'Authenticated installer no longer embeds the original production root')
+    if 'install.sh' in required:
+        installer = (directory / 'install.sh').read_text()
+        match = re.search(r"^TRUST_ROOT_JSON='([^']*)'$", installer, re.M)
+        expected = {'schema': 1, 'keys': [{'id': KEY_ID, 'spki': SPKI, 'purpose': 'production'}]}
+        require(match is not None and decode(match[1]) == expected and '\nTRUST_ENVIRONMENT=production\n' in installer,
+                'Authenticated installer no longer embeds the original production root')
     return {'manifest': manifest, 'entries': entries, 'directory': directory,
             'manifest_sha256': hashlib.sha256(raw).hexdigest()}
 
@@ -215,7 +218,7 @@ class Calls:
 
 
 class Releases:
-    def __init__(self, current, previous, calls, cert, key):
+    def __init__(self, current, previous, runtime, calls, cert, key):
         self.current, self.previous, self.calls = current, previous, calls
         self.fault = None
         self.requests = []
@@ -243,7 +246,7 @@ class Releases:
                     self.end_headers()
                     self.wfile.write(data)
                     return
-                for release in (current, previous):
+                for release in (current, previous, runtime):
                     prefix = '/' + REPO + '/releases/download/' + release['manifest']['tag'] + '/'
                     if host != 'github.com' or not parsed.path.startswith(prefix):
                         continue
@@ -575,7 +578,8 @@ def inside(args):
     else:
         current, previous = checked_pair(args.candidate, args.baseline)
     cert, key, state = namespace_environment(args.work, calls)
-    releases = Releases(current, previous, calls, cert, key)
+    runtime = authenticate(args.runtime_metadata, RUNTIME_TAG, PINNED_RUNTIME_FILES)
+    releases = Releases(current, previous, runtime, calls, cert, key)
     try:
         # Verify real TLS with hostname checking; no curl shim or insecure flag.
         transport_context = ssl.create_default_context(cafile='/etc/ssl/certs/ca-certificates.crt')
@@ -631,14 +635,15 @@ def cleaned_environment():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('candidate', 'baseline', 'work', 'receipt'):
-        parser.add_argument('--' + name, type=Path, required=name in ('baseline', 'work'))
+    for name in ('candidate', 'baseline', 'runtime-metadata', 'work', 'receipt'):
+        parser.add_argument('--' + name, type=Path, required=name in ('baseline', 'runtime-metadata', 'work'))
     parser.add_argument('--baseline-smoke', action='store_true',
-                        help='Test the harness using only signed2.1.0; never emit final2.1 acceptance')
+                        help='Test the harness with the signed baseline and its pinned runtimes')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--phase', choices=('fresh', 'upgrade', 'smoke'), help=argparse.SUPPRESS)
     args = parser.parse_args()
-    for name in ('candidate', 'baseline', 'work', 'receipt'):
+    for name in ('candidate', 'baseline', 'runtime-metadata', 'work', 'receipt'):
+        name = name.replace('-', '_')
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.resolve())
@@ -677,6 +682,13 @@ def main():
             authenticate(stage / 'baseline', BASE_TAG, BASE_FILES)
         else:
             checked_pair(stage / 'candidate', stage / 'baseline')
+        runtime = stage / 'runtime'
+        runtime.mkdir(mode=0o700)
+        for name in ('RELEASE-MANIFEST.json', 'RELEASE-MANIFEST.sig'):
+            shutil.copyfile(args.runtime_metadata / name, runtime / name)
+        for name in PINNED_RUNTIME_FILES:
+            shutil.copyfile(args.baseline / name, runtime / name)
+        authenticate(runtime, RUNTIME_TAG, PINNED_RUNTIME_FILES)
         runner = Path(__file__).name
         for name in (runner, 'test-complete-setup.py'):
             shutil.copyfile(Path(__file__).with_name(name), stage / name)
@@ -687,7 +699,8 @@ def main():
                         for kind in ('mnt', 'net', 'pid')})
             command = ['unshare', '--mount', '--net', '--pid', '--fork', '--kill-child', '--mount-proc',
                        sys.executable, str(stage / runner), '--inside', '--phase', phase,
-                       '--baseline', str(stage / 'baseline'), '--work', str(child_work)]
+                       '--baseline', str(stage / 'baseline'), '--runtime-metadata', str(runtime),
+                       '--work', str(child_work)]
             if args.baseline_smoke:
                 command.append('--baseline-smoke')
             else:
