@@ -121,7 +121,10 @@ d=pathlib.Path(sys.argv[1]); selected=json.loads((d/'selected.json').read_text()
 p=d/'candidate'
 if p.stat().st_size!=selected['size']: sys.exit('Truncated or oversized release asset')
 with p.open('rb') as f:
-    if hashlib.file_digest(f,'sha256').hexdigest()!=selected['sha256']: sys.exit('Release asset digest mismatch')
+    digest=hashlib.sha256()
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        digest.update(chunk)
+    if digest.hexdigest()!=selected['sha256']: sys.exit('Release asset digest mismatch')
 with p.open('rb') as f: header=f.read(64)
 machine={'amd64':62,'arm64':183}[sys.argv[2]]
 if len(header)!=64 or header[:6]!=b'\x7fELF\x02\x01' or struct.unpack_from('<H',header,18)[0]!=machine or struct.unpack_from('<H',header,16)[0] not in [2,3]: sys.exit('ELF architecture mismatch')

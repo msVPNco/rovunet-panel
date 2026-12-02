@@ -19,8 +19,8 @@ import (
 const trustSuffix = ".trust.json"
 
 // Trust is an optional companion resource. The strict v1 feed stays unchanged.
-// It is authenticated by the same HTTPS origin and subscription capability;
-// it is not an independently signed certificate-rotation authorization.
+// Legacy routes authenticate this document by HTTPS and the subscription capability.
+// The v2 renderer can additionally sign its exact response bytes for enrolled clients.
 type subscriptionTrust struct {
 	Version int                     `json:"version"`
 	Server  string                  `json:"server_id"`
@@ -70,6 +70,7 @@ func buildSubscriptionTrust(cfg *config.Config, u config.UserConfig) ([]byte, er
 		allowed[item.ID] = true
 	}
 	v := subscriptionTrust{Version: 1, Server: cfg.ServerID, Account: u.AccountID, Period: u.PeriodID, Items: []subscriptionTrustItem{}}
+	var certErr error
 	for _, t := range cfg.Tunnels {
 		if !t.Enabled || t.Transport != config.TransportSlipstream || t.Slipstream == nil {
 			continue
@@ -82,7 +83,8 @@ func buildSubscriptionTrust(cfg *config.Config, u config.UserConfig) ([]byte, er
 			if cert == nil {
 				c, e := publicSlipCertificate(t.Slipstream.Cert, time.Now())
 				if e != nil {
-					return nil, e
+					certErr = e
+					break
 				}
 				cert = &c
 			}
@@ -91,6 +93,9 @@ func buildSubscriptionTrust(cfg *config.Config, u config.UserConfig) ([]byte, er
 			item.Domain = t.Domain
 			v.Items = append(v.Items, item)
 		}
+	}
+	if len(v.Items) == 0 && certErr != nil {
+		return nil, certErr
 	}
 	return json.MarshalIndent(v, "", "  ")
 }

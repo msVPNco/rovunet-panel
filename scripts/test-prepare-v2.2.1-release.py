@@ -114,15 +114,15 @@ class ReleaseRouteTests(unittest.TestCase):
     def test_baseline_smoke_requires_original_installer_and_full_upgrade_fixture(self):
         summary = dict(schema=1, purpose='rovunet-signed-baseline-harness-smoke', status='pass',
             tag=release.BASE_TAG, source_commit=release.BASE_COMMIT, manifest_sha256=release.BASE_MANIFEST_SHA256,
-            panel_sha256='2' * 64, production_signature_verified=True, final_v220_acceptance=False,
-            runner_sha256=release.digest(release.ROOT / 'scripts/test-signed-v220-update.py'),
+            panel_sha256='2' * 64, production_signature_verified=True, final_v221_acceptance=False,
+            runner_sha256=release.digest(release.ROOT / 'scripts/test-signed-v221-update.py'),
             simulator_sha256=release.digest(release.ROOT / 'scripts/test-complete-setup.py'),
             scope={'environment': 'isolated-linux-namespaces', 'systemd': 'simulated'},
             signed_baseline_fresh_installer=dict(installed_sha256='2' * 64, installer_sha256='3' * 64,
                 negative_cases_rejected=['signature', 'panel'], setup_pending=True, pending_repeat_preserved=True),
-            fixture=dict(sqlite_confirmed_bytes=1217, active_legacy_cores=['managed-tuic', 'wireguard'], tls_trust_present=True))
+            fixture=dict(sqlite_confirmed_bytes=1217, active_legacy_cores=['managed-ss-aead-chacha20', 'managed-ss2022-aes128'], tls_trust_present=True))
         release.baseline_smoke_summary(summary, '2' * 64, '3' * 64)
-        for key, value in [('tag', release.TAG), ('final_v220_acceptance', True),
+        for key, value in [('tag', release.TAG), ('final_v221_acceptance', True),
                            ('production_signature_verified', False), ('runner_sha256', '0' * 64)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.baseline_smoke_summary(dict(summary, **{key: value}), '2' * 64, '3' * 64)
@@ -271,7 +271,7 @@ class ReleaseRouteTests(unittest.TestCase):
                 path = evidence / (name + '.json')
                 proof = {k: good[k] for k in ('tag', 'source_commit', 'manifest_sha256', 'production_key_id', 'panel_sha256')}
                 proof.update(schema=1, check=name, status='pass',
-                    runner_sha256=release.digest(release.ROOT / 'scripts/test-signed-v220-update.py'),
+                    runner_sha256=release.digest(release.ROOT / 'scripts/test-signed-v221-update.py'),
                     simulator_sha256=release.digest(release.ROOT / 'scripts/test-complete-setup.py'),
                     scope={'environment': 'isolated-linux-namespaces', 'systemd': 'simulated'},
                     executions=[{'name': 'logs/' + phase + '/fixture.log', 'exit_code': 0,
@@ -328,7 +328,7 @@ class ReleaseRouteTests(unittest.TestCase):
         acceptance['gates']['shadowsocks']['runtime_cases'] = {k: sorted(v) for k, v in release.RUNTIME_CASES.items()}
         acceptance['gates']['signed-baseline-harness']['baseline_smoke'] = dict(tag=release.BASE_TAG,
             source_commit=release.BASE_COMMIT, manifest_sha256=release.BASE_MANIFEST_SHA256,
-            summary_sha256='4' * 64, final_v220_acceptance=False)
+            summary_sha256='4' * 64, final_v221_acceptance=False)
         payloads = dict(panels, **{'ACCEPTANCE.json': release.canonical(acceptance)})
         prototype = data['assets'][0]
         data['assets'] = [dict(prototype, name=name, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())

@@ -69,10 +69,11 @@ jobs:
         id: baseline_harness
         timeout-minutes: 20
         run: |
-          # Prove the final acceptance harness on original signed 2.0.2 before
-          # asking the owner to sign. This is not final 2.2.1 acceptance.
-          sudo python3 -u scripts/test-signed-v220-update.py --baseline-smoke \
-            --baseline "$PREPARATION/base" --work "$PREPARATION/baseline-smoke"
+          gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" --dir "$PREPARATION/runtime-metadata" \
+            --pattern 'RELEASE-MANIFEST.json' --pattern 'RELEASE-MANIFEST.sig'
+          sudo python3 -u scripts/test-signed-v221-update.py --baseline-smoke \
+            --baseline "$PREPARATION/base" --runtime-metadata "$PREPARATION/runtime-metadata" \
+            --work "$PREPARATION/baseline-smoke"
           sudo chown -R "$(id -u):$(id -g)" "$PREPARATION/baseline-smoke"
           python3 scripts/prepare-v2.2.1-release.py record-gate --work "$PREPARATION" --gate signed-baseline-harness
 
@@ -227,12 +228,16 @@ jobs:
       - name: Exercise production-signed installer and menu updater
         timeout-minutes: 20
         run: |
+          runtime="$RUNNER_TEMP/v2.2.1-signed-verification/runtime-metadata"
+          gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" --dir "$runtime" \
+            --pattern 'RELEASE-MANIFEST.json' --pattern 'RELEASE-MANIFEST.sig'
           # Actual installer/updater bytes and original Ed25519 root. Private
           # Linux namespaces simulate systemd; transport CA is fixture-only.
           # The runner writes its receipt only after all required checks pass.
-          sudo python3 -u scripts/test-signed-v220-update.py \
+          sudo python3 -u scripts/test-signed-v221-update.py \
             --candidate "$RUNNER_TEMP/v2.2.1-signed-verification/assets" \
             --baseline "$RUNNER_TEMP/v2.2.1-signed-verification/base" \
+            --runtime-metadata "$runtime" \
             --work "$RUNNER_TEMP/v2.2.1-signed-verification/final" \
             --receipt "$RUNNER_TEMP/v2.2.1-signed-verification/FINAL-ACCEPTANCE.json"
       - name: Retain readable public acceptance results

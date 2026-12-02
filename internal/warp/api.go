@@ -107,9 +107,17 @@ func registerWARP() (*WarpAccount, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("WARP API returned %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("WARP API returned HTTP %d", resp.StatusCode)
+	}
+
+	const maxRegistrationResponse = 64 * 1024
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxRegistrationResponse+1))
+	if err != nil {
+		return nil, fmt.Errorf("read WARP response: %w", err)
+	}
+	if len(respBody) > maxRegistrationResponse {
+		return nil, fmt.Errorf("WARP response exceeds %d bytes", maxRegistrationResponse)
 	}
 
 	var reg registerResponse

@@ -81,5 +81,16 @@ func init() {
 		}
 		return handlers.AdoptLegacyV2Authority(c, b, strings.TrimSpace(string(pub)))
 	}})
+	command.AddCommand(&cobra.Command{Use: "trust-enrollment HTTPS-ORIGIN", Short: "Print the public Android trust enrollment for this panel", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, a []string) error {
+		c, err := config.Load()
+		if err != nil {
+			return err
+		}
+		public, err := handlers.TrustEnrollment(c, a[0])
+		if err == nil {
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(public))
+		}
+		return err
+	}})
 	rootCmd.AddCommand(command)
 }

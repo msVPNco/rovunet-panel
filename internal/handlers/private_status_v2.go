@@ -35,6 +35,8 @@ type statusRecord struct {
 	Server, Account, Period, Semantic string
 	Revision                          int64
 	Confirmed                         *int64
+	TrustHash                         string `json:",omitempty"`
+	TrustRevision                     int64  `json:",omitempty"`
 }
 
 // Revision is private durable state, scoped to installation/account/period;
@@ -74,7 +76,9 @@ func commitStatusRevision(cfg *config.Config, v *StatusV2) error {
 		}
 		next++
 	}
-	rec := statusRecord{v.Server, v.Account, v.Period, hash, next, v.Confirmed}
+	rec := old
+	rec.Server, rec.Account, rec.Period = v.Server, v.Account, v.Period
+	rec.Semantic, rec.Revision, rec.Confirmed = hash, next, v.Confirmed
 	if rec.Confirmed == nil {
 		rec.Confirmed = old.Confirmed
 	}
@@ -268,9 +272,10 @@ func resolveV2(path string, override *quota.Store, server string, installed bool
 			}
 			// Legacy finite users on v2 have unknown usage unless an explicit
 			// authoritative ledger was supplied: do not invent zero.
-			snap.Body, e = buildFeedForClient(cfg, *u, client)
 			if format == "trust.json" {
-				snap.Body, e = buildSubscriptionTrust(cfg, *u)
+				snap.Body, snap.TrustEnvelope, snap.TrustSignature, e = renderSignedTrust(cfg, *u)
+			} else {
+				snap.Body, e = buildFeedForClient(cfg, *u, client)
 			}
 		}
 		if e != nil {

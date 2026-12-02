@@ -353,8 +353,8 @@ def baseline_smoke_summary(summary, panel_hash, installer_hash):
             summary.get('status') != 'pass' or summary.get('tag') != BASE_TAG or \
             summary.get('source_commit') != BASE_COMMIT or summary.get('manifest_sha256') != BASE_MANIFEST_SHA256 or \
             summary.get('panel_sha256') != panel_hash or summary.get('production_signature_verified') is not True or \
-            summary.get('final_v220_acceptance') is not False or \
-            summary.get('runner_sha256') != digest(ROOT / 'scripts/test-signed-v220-update.py') or \
+            summary.get('final_v221_acceptance') is not False or \
+            summary.get('runner_sha256') != digest(ROOT / 'scripts/test-signed-v221-update.py') or \
             summary.get('simulator_sha256') != digest(ROOT / 'scripts/test-complete-setup.py') or \
             summary.get('scope', {}).get('environment') != 'isolated-linux-namespaces' or \
             summary.get('scope', {}).get('systemd') != 'simulated':
@@ -365,7 +365,7 @@ def baseline_smoke_summary(summary, panel_hash, installer_hash):
             fresh.get('negative_cases_rejected') != ['signature', 'panel'] or \
             fresh.get('setup_pending') is not True or fresh.get('pending_repeat_preserved') is not True or \
             fixture.get('sqlite_confirmed_bytes') != 1217 or \
-            fixture.get('active_legacy_cores') != ['managed-tuic', 'wireguard'] or fixture.get('tls_trust_present') is not True:
+            fixture.get('active_legacy_cores') != ['managed-ss-aead-chacha20', 'managed-ss2022-aes128'] or fixture.get('tls_trust_present') is not True:
         raise ValueError('Signed baseline installer/accounting/TLS/legacy-core fixture did not pass')
 
 
@@ -402,13 +402,13 @@ def baseline_smoke_result(work):
     baseline_smoke_summary(summary, entries[PANELS[0]]['sha256'], entries['install.sh']['sha256'])
     execution_logs(smoke_work, summary.get('executions'), 'smoke')
     return {'tag': BASE_TAG, 'source_commit': BASE_COMMIT, 'manifest_sha256': BASE_MANIFEST_SHA256,
-            'summary_sha256': digest(path), 'final_v220_acceptance': False}
+            'summary_sha256': digest(path), 'final_v221_acceptance': False}
 
 
 def baseline_smoke_identity(value):
-    if not isinstance(value, dict) or set(value) != {'tag', 'source_commit', 'manifest_sha256', 'summary_sha256', 'final_v220_acceptance'} or \
+    if not isinstance(value, dict) or set(value) != {'tag', 'source_commit', 'manifest_sha256', 'summary_sha256', 'final_v221_acceptance'} or \
             value['tag'] != BASE_TAG or value['source_commit'] != BASE_COMMIT or \
-            value['manifest_sha256'] != BASE_MANIFEST_SHA256 or value['final_v220_acceptance'] is not False or \
+            value['manifest_sha256'] != BASE_MANIFEST_SHA256 or value['final_v221_acceptance'] is not False or \
             not isinstance(value['summary_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', value['summary_sha256']) or \
             value['summary_sha256'] == '0' * 64:
         raise ValueError('Candidate is missing its original signed-baseline harness qualification')
@@ -636,7 +636,7 @@ def retained_final_acceptance(work, manifest_raw, manifest):
         proof = decode_json(path.read_bytes())
         if proof.get('schema') != 1 or proof.get('check') != name or proof.get('status') != 'pass' or \
                 any(proof.get(k) != receipt[k] for k in ('tag', 'source_commit', 'manifest_sha256', 'production_key_id', 'panel_sha256')) or \
-                proof.get('runner_sha256') != digest(ROOT / 'scripts/test-signed-v220-update.py') or \
+                proof.get('runner_sha256') != digest(ROOT / 'scripts/test-signed-v221-update.py') or \
                 proof.get('simulator_sha256') != digest(ROOT / 'scripts/test-complete-setup.py') or \
                 proof.get('scope', {}).get('environment') != 'isolated-linux-namespaces' or \
                 proof.get('scope', {}).get('systemd') != 'simulated':

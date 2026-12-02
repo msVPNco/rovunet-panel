@@ -91,6 +91,9 @@ func decodeRegistry(c *config.Config, raw []byte) (revisionRegistry, error) {
 		if !validPublicationID(v.Server, v.Account, v.Period) || v.Server != c.ServerID || v.Revision <= 0 || v.Semantic == "" || (v.Confirmed != nil && *v.Confirmed < 0) || k != digest([]byte(v.Server+"/"+v.Account+"/"+v.Period)) {
 			return r, errors.New("incomplete revision registry")
 		}
+		if v.TrustRevision < 0 || (v.TrustRevision == 0 && v.TrustHash != "") || (v.TrustRevision > 0 && len(v.TrustHash) != 64) {
+			return r, errors.New("invalid trust revision")
+		}
 	}
 	return r, nil
 }
