@@ -32,6 +32,8 @@ sudo rovunet users --action donation-export --username gift-example
 
 The candidate contains access credentials and remains a private file for review. Creating or exporting it does not publish a public catalog, sign that catalog, or activate the app's Free config option.
 
+The [Rovunet Free v2 publisher](https://github.com/msVPNco/rovunet-app/blob/3d0ef56bb72a767cd6d9c03ecfdfbc7d55f65137/free/tools/v2.py) accepts the reviewed candidate with its original `donation_id`, `created_at` and `expires_at` passed to its import command. Import encrypts one envelope per profile and keeps the profiles in the same 50 GiB donation group. The catalog consumed by Android, Windows and macOS is the signed v2 index plus the encrypted envelopes. Keep the candidate private and use the Free catalog signing identity for that index.
+
 ## Getting configurations
 
 | Command | Output |

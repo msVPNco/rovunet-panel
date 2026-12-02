@@ -19,6 +19,7 @@ import (
 
 const donationDays = 30
 const donationQuotaGB = 50
+const donationMaxItems = 128
 
 // The production path is unchanged; tests stop at a failed accounting boundary
 // without installing services or creating operating-system accounts.
@@ -103,8 +104,8 @@ func buildDonationCandidate(u config.UserConfig, profiles []clientexport.Profile
 		ExpiresAt: expiry.UTC().Format(time.RFC3339), QuotaGB: donationQuotaGB,
 		Items: make([]subItem, 0, len(profiles)),
 	}
-	if len(profiles) == 0 || len(profiles) > 1000 {
-		return donationCandidate{}, fmt.Errorf("no metered standard profiles available, or too many profiles")
+	if len(profiles) == 0 || len(profiles) > donationMaxItems {
+		return donationCandidate{}, fmt.Errorf("Free config requires 1–%d eligible profiles for the v2 catalog", donationMaxItems)
 	}
 	seen := map[string]bool{}
 	for _, p := range profiles {
@@ -112,6 +113,9 @@ func buildDonationCandidate(u config.UserConfig, profiles []clientexport.Profile
 			return donationCandidate{}, fmt.Errorf("invalid, duplicate or unaccounted public profile %q", p.ID)
 		}
 		seen[p.ID] = true
+		if len(p.Link) < 16 || len(p.Link) > 65536 || strings.ContainsAny(p.Link, "\r\n") {
+			return donationCandidate{}, fmt.Errorf("invalid public link length or line break for %q", p.ID)
+		}
 		parsed, err := url.Parse(p.Link)
 		if err != nil || parsed.Hostname() == "" || parsed.Opaque != "" {
 			return donationCandidate{}, fmt.Errorf("invalid public profile %q", p.ID)
@@ -130,7 +134,10 @@ func buildDonationCandidate(u config.UserConfig, profiles []clientexport.Profile
 				}
 			}
 		}
-		switch strings.ToLower(parsed.Scheme) {
+		if !strings.HasPrefix(p.Link, parsed.Scheme+"://") {
+			return donationCandidate{}, fmt.Errorf("public profile %q must use a lowercase URI scheme", p.ID)
+		}
+		switch parsed.Scheme {
 		case "vless":
 			security := query["security"]
 			if len(security) != 1 || (security[0] != "tls" && security[0] != "reality") {
@@ -178,6 +185,9 @@ func writeDonationCandidate(cfg *config.Config, username string, out actions.Out
 	data, err := json.MarshalIndent(candidate, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(data)+1 > 1<<20 {
+		return fmt.Errorf("Free config candidate exceeds the v2 catalog import limit of 1 MiB")
 	}
 	dir := filepath.Join(filepath.Dir(cfg.Path()), "donations")
 	path := filepath.Join(dir, username+".json")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,27 @@ func TestBuildDonationCandidatePolicyAndStandardLinks(t *testing.T) {
 		if item.ID != profiles[i].ID || item.Link != profiles[i].Link {
 			t.Fatal("candidate rewrote a profile or credential")
 		}
+	}
+}
+
+func TestDonationCandidateMatchesV2PublisherLimits(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	user := donationUserFixture(now)
+	profiles := make([]clientexport.Profile, 129)
+	for i := range profiles {
+		profiles[i] = clientexport.Profile{
+			ID: fmt.Sprintf("tls-%d", i), Link: "vless://synthetic@fixture.test:443?security=tls&type=ws",
+		}
+	}
+	if _, err := buildDonationCandidate(user, profiles[:128], now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildDonationCandidate(user, profiles, now); err == nil {
+		t.Fatal("candidate exceeds the v2 publisher's 128-item limit")
+	}
+	profiles[0].Link = "VLESS://synthetic@fixture.test:443?security=tls"
+	if _, err := buildDonationCandidate(user, profiles[:1], now); err == nil {
+		t.Fatal("candidate uses an uppercase URI scheme rejected by the v2 publisher")
 	}
 }
 
