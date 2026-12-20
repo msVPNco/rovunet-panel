@@ -29,7 +29,14 @@ func QuotaEligible(protocol string) bool {
 	return false
 }
 
+func IsTrustTunnel(protocol string) bool {
+ return protocol == "trusttunnel" || protocol == "trusttunnel-quic"
+}
+
 func Allowed(protocol string, trafficLimited, expires bool) bool {
+ if IsTrustTunnel(protocol) && (trafficLimited || expires) {
+  return false
+ }
 	if trafficLimited && !QuotaEligible(protocol) {
 		return false
 	}

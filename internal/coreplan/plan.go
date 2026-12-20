@@ -259,17 +259,20 @@ func Validate(o *Options) error {
 		return fmt.Errorf("invalid host")
 	}
 	switch o.Protocol {
-	case "reality", "xhttp", "hysteria2", "wireguard", "ss2022", "ss2022-aes128", "ss-aead-chacha20", "trojan", "vlessenc", "amneziawg", "tlsvision", "xhttp-reality", "anytls", "tuic", "mieru-tcp", "mieru-udp":
+	case "reality", "xhttp", "hysteria2", "wireguard", "ss2022", "ss2022-aes128", "ss-aead-chacha20", "trojan", "vlessenc", "amneziawg", "tlsvision", "xhttp-reality", "anytls", "tuic", "mieru-tcp", "mieru-udp", "trusttunnel", "trusttunnel-quic":
 	default:
 		return fmt.Errorf("unsupported protocol")
 	}
 	if o.SNI == "" {
 		o.SNI = o.Host
 	}
-	if (o.Protocol == "xhttp" || o.Protocol == "hysteria2" || o.Protocol == "trojan" || o.Protocol == "tlsvision" || o.Protocol == "anytls" || o.Protocol == "tuic") && (o.Cert == "" || o.Key == "") {
+	if (o.Protocol == "xhttp" || o.Protocol == "hysteria2" || o.Protocol == "trojan" || o.Protocol == "tlsvision" || o.Protocol == "anytls" || o.Protocol == "tuic" || protocols.IsTrustTunnel(o.Protocol)) && (o.Cert == "" || o.Key == "") {
 		return fmt.Errorf("TLS certificate and key paths required")
 	}
-	if o.Protocol == "reality" || o.Protocol == "xhttp-reality" {
+	if protocols.IsTrustTunnel(o.Protocol) && o.QuotaBridge != nil {
+  return fmt.Errorf("TrustTunnel is not eligible for shared or finite quota")
+ }
+ if o.Protocol == "reality" || o.Protocol == "xhttp-reality" {
 		th, tp, err := net.SplitHostPort(o.RealityTarget)
 		if err != nil || !validHost(th) {
 			return fmt.Errorf("REALITY target %q must be a domain and port such as www.example.com:443", o.RealityTarget)

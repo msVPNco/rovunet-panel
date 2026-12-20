@@ -23,10 +23,12 @@ var supplementalHashes = map[string]map[string]string{
 }
 
 func supplementalPath(kind string) string {
-	return filepath.Join(config.DefaultBinDir, "rovunet-"+kind)
+	if kind == "mihomo" {return filepath.Join(trustRuntimeDir,"mihomo")}
+ return filepath.Join(config.DefaultBinDir, "rovunet-"+kind)
 }
 func verifySupplemental(kind, path string) error {
-	expected := supplementalHashes[kind][runtime.GOARCH]
+	if kind == "mihomo" {return verifyTrustRuntime(path)}
+ expected := supplementalHashes[kind][runtime.GOARCH]
 	if expected == "" {
 		return fmt.Errorf("unsupported supplemental runtime architecture")
 	}
@@ -42,6 +44,7 @@ func verifySupplemental(kind, path string) error {
 }
 func ensureSupplemental(kind string) error {
 	path := supplementalPath(kind)
+ if kind == "mihomo" {return verifyTrustRuntime(path)}
 	if _, e := os.Stat(path); e == nil {
 		return verifySupplemental(kind, path)
 	} else if !os.IsNotExist(e) {
@@ -69,7 +72,10 @@ func ensureSupplemental(kind string) error {
 func supplementalUnit(name, dir, protocol, condition, confirm string) *service.Unit {
 	kind := coreplan.SupplementalRuntime(protocol)
 	u := &service.Unit{Name: ServiceName(name), Description: "Rovunet Panel " + protocol + ": " + name, ExecCondition: condition, ExecStartPost: confirm, User: "root", Group: config.SystemGroup, After: "network-online.target", Restart: "on-failure", WorkingDir: dir}
-	if kind == "sing-box" {
+	if kind == "mihomo" {
+ u.UMask = "0077"; u.NoNewPrivileges = true
+ u.ExecStart = supplementalPath(kind)+" -d "+dir+" -f "+filepath.Join(dir,"server.json")
+ } else if kind == "sing-box" {
 		u.ExecStart = supplementalPath(kind) + " run -c " + filepath.Join(dir, "server.json")
 	} else {
 		u.UMask = "0077"
@@ -88,7 +94,9 @@ func testSupplemental(path, protocol string) error {
 	var cmd *exec.Cmd
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if kind == "sing-box" {
+	if kind == "mihomo" {
+ cmd = exec.CommandContext(ctx,supplementalPath(kind),"-t","-d",filepath.Dir(path),"-f",path)
+ } else if kind == "sing-box" {
 		cmd = exec.CommandContext(ctx, supplementalPath(kind), "check", "-c", path)
 	} else {
 		cmd = exec.CommandContext(ctx, "unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "sh", "-c", mitaValidationScript, "mita-validation", supplementalPath(kind), path)

@@ -87,7 +87,7 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 					}
 					link = u.String()
 				}
-			} else if opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
+			} else if protocols.IsTrustTunnel(p.Protocol) || opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
 				// Standard URIs let older clients skip unsupported families without invalidating the old feed.
 				u, parseErr := url.Parse(link)
 				if parseErr != nil {

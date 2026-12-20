@@ -1,0 +1,39 @@
+package sharedquota
+
+import("errors";"time")
+
+// AutoPolicy is opt-in. It never reclaims unconfirmed reservations, even
+// when a node has gone offline. Order is the administrator's preference.
+type AutoPolicy struct {
+ Nodes []string `json:"nodes"`
+ ChunkGB int64 `json:"chunk_gb"`
+}
+func(l *Ledger) SetAuto(account string,policy *AutoPolicy)error{
+ a:=l.Account(account);if a==nil{return errors.New("account not found")}
+ old:=a.Auto;a.Auto=policy
+ if e:=l.Validate();e!=nil{a.Auto=old;return e}
+ a.Revision++;return nil
+}
+func(l *Ledger) Rebalance(now time.Time)error{
+ if e:=l.Validate();e!=nil{return e}
+ for i:=range l.Accounts{
+  a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||a.Expires<=now.Unix(){continue}
+  for _,node:=range a.Auto.Nodes{
+   occupied:=false
+   for j:=range a.Grants{
+    g:=&a.Grants[j]
+    if g.Grant.Node!=node||g.State=="closed"{continue}
+    occupied=true
+    // Close only a confirmed exhausted grant; its whole reservation stays
+    // charged/reserved until signed final closure is received.
+    if g.State=="active"&&g.Last!=nil&&g.Last.Pending==0&&g.Last.Confirmed==g.Grant.GB*GiB{
+     if e:=l.Release(a.ID,g.Grant.ID);e!=nil{return e}
+    }
+   }
+   if occupied||a.AvailableGB()<1||len(a.Grants)>=256{continue}
+   gb:=a.Auto.ChunkGB;if gb>a.AvailableGB(){gb=a.AvailableGB()}
+   if _,e:=l.Allocate(a.ID,node,gb,now);e!=nil{return e}
+  }
+ }
+ return l.Validate()
+}

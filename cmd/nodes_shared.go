@@ -116,6 +116,7 @@ type nodeTransport func(context.Context,sharedquota.Node,[]byte)([]byte,error)
 func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
  release,e:=lockDirectory(dir);if e!=nil{return e};defer release()
  l,key,e:=loadManager(dir);if e!=nil{return e}
+ if e=l.Rebalance(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  var problems []error
  for i:=range l.Accounts{
   for j:=range l.Accounts[i].Grants{
@@ -135,6 +136,7 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
    if e=saveManager(dir,l);e!=nil{return e}
   }
  }
+ if e=l.Rebalance(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  return errors.Join(problems...)
 }
 func subscriptionHandler(dir string)http.Handler{
@@ -245,7 +247,19 @@ func sharedNodesCommand()*cobra.Command{
  var listen string
  serve:=&cobra.Command{Use:"serve",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{return serveShared(c.Context(),dir,listen)}}
  serve.Flags().StringVar(&listen,"listen","127.0.0.1:17895","Explicit loopback listener behind authenticated TLS reverse proxy")
- group.AddCommand(initManager,nodeInit,agent,enroll,create,allocate,release,revoke,renew,sync,status,link,serve)
+ var autoAccount string;var autoNodes []string;var autoChunk int64;var autoOff bool
+ auto:=&cobra.Command{Use:"auto",Short:"Opt into conservative automatic allocation of available quota",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if autoOff&&(len(autoNodes)>0||autoChunk!=0){return errors.New("--off cannot be combined with a policy")}
+  var policy *sharedquota.AutoPolicy
+  if !autoOff{policy=&sharedquota.AutoPolicy{Nodes:autoNodes,ChunkGB:autoChunk}}
+  return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.SetAuto(autoAccount,policy)})
+ }}
+ auto.Flags().StringVar(&autoAccount,"account","","Account ID")
+ auto.Flags().StringSliceVar(&autoNodes,"nodes",nil,"Ordered enrolled node IDs")
+ auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
+ auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
+ _=auto.MarkFlagRequired("account")
+ group.AddCommand(initManager,nodeInit,agent,enroll,create,allocate,release,revoke,renew,sync,status,link,serve,auto)
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}

@@ -14,13 +14,15 @@ import (
 // Supplemental lists six additional configurations, not six distinct protocols.
 func Supplemental(p string) bool {
 	switch p {
-	case "anytls", "tuic", "mieru-tcp", "mieru-udp", "tlsvision", "xhttp-reality":
+	case "anytls", "tuic", "mieru-tcp", "mieru-udp", "tlsvision", "xhttp-reality", "trusttunnel", "trusttunnel-quic":
 		return true
 	}
 	return false
 }
 func SupplementalRuntime(p string) string {
 	switch p {
+ case "trusttunnel", "trusttunnel-quic":
+  return "mihomo"
 	case "anytls", "tuic":
 		return "sing-box"
 	case "mieru-tcp", "mieru-udp":
@@ -58,7 +60,13 @@ func generateSupplemental(o Options, st *State, clients []Client) (Bundle, error
 		q := url.Values{}
 		u := url.URL{Host: net.JoinHostPort(o.Host, strconv.Itoa(o.Port)), Fragment: "Rovunet-" + o.linkLabel() + "-" + c.Name}
 		switch o.Protocol {
-		case "anytls":
+  case "trusttunnel", "trusttunnel-quic":
+   users = append(users, object{"username": c.Name, "password": password})
+   u.Scheme = "trusttunnel"
+   u.User = url.UserPassword(c.Name, password)
+   q.Set("sni", o.SNI)
+   q.Set("quic", strconv.FormatBool(o.Protocol == "trusttunnel-quic"))
+  case "anytls":
 			users = append(users, object{"name": c.Name, "password": password})
 			u.Scheme = "anytls"
 			u.User = url.User(password)
@@ -114,7 +122,22 @@ func generateSupplemental(o Options, st *State, clients []Client) (Bundle, error
 	}
 	var root object
 	switch o.Protocol {
-	case "anytls", "tuic":
+ case "trusttunnel", "trusttunnel-quic":
+  network := "tcp"
+  if o.Protocol == "trusttunnel-quic" {network = "udp"}
+  if users == nil {users = []object{}}
+  rules := []string{"DOMAIN,localhost,REJECT",
+   "IP-CIDR,0.0.0.0/8,REJECT", "IP-CIDR,10.0.0.0/8,REJECT", "IP-CIDR,100.64.0.0/10,REJECT",
+   "IP-CIDR,127.0.0.0/8,REJECT", "IP-CIDR,169.254.0.0/16,REJECT", "IP-CIDR,172.16.0.0/12,REJECT",
+   "IP-CIDR,192.168.0.0/16,REJECT", "IP-CIDR,198.18.0.0/15,REJECT", "IP-CIDR,224.0.0.0/4,REJECT",
+   "IP-CIDR,240.0.0.0/4,REJECT", "IP-CIDR6,::/96,REJECT", "IP-CIDR6,::ffff:0:0/96,REJECT",
+   "IP-CIDR6,fc00::/7,REJECT", "IP-CIDR6,fe80::/10,REJECT", "IP-CIDR6,ff00::/8,REJECT"}
+  if len(users) == 0 {rules = append(rules, "MATCH,REJECT")} else {rules = append(rules, "MATCH,DIRECT")}
+  root = object{"mode":"rule", "log-level":"silent", "allow-lan":true, "ipv6":true, "listeners":[]object{{
+   "name":"trusttunnel-in","type":"trusttunnel","listen":"0.0.0.0","port":o.Port,"users":users,
+   "certificate":o.Cert,"private-key":o.Key,"network":[]string{network},
+  }},"rules":rules}
+ case "anytls", "tuic":
 		tls := object{"enabled": true, "certificate_path": o.Cert, "key_path": o.Key}
 		inbound := object{"type": o.Protocol, "tag": "proxy", "listen": "0.0.0.0", "listen_port": o.Port, "users": users, "tls": tls}
 		if o.Protocol == "tuic" {
