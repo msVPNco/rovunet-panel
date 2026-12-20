@@ -12,6 +12,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
+	"github.com/msVPNco/rovunet-panel/internal/geocountry"
 	"github.com/msVPNco/rovunet-panel/internal/protocols"
 )
 
@@ -86,7 +87,7 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 					}
 					link = u.String()
 				}
-			} else if opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
+			} else if protocols.IsTrustTunnel(p.Protocol) || opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
 				// Standard URIs let older clients skip unsupported families without invalidating the old feed.
 				u, parseErr := url.Parse(link)
 				if parseErr != nil {
@@ -157,6 +158,13 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 				}
 				profiles = append(profiles, Profile{ID: id, Protocol: protocol, Link: link, Standard: standard, NoLogin: noLogin, Rank: clientcfg.TunnelRank(t.Transport)})
 			}
+		}
+	}
+	if country := geocountry.Current(cfg.Path(), cfg.ServerID, time.Now()); country != "" {
+		for i := range profiles {
+			p := &profiles[i]
+			p.Link = labelCountry(p.Link, country, p.ID)
+			p.Standard = labelCountry(p.Standard, country, p.ID)
 		}
 	}
 	profiles = clientcfg.SortByRank(profiles, func(p Profile) int { return p.Rank })

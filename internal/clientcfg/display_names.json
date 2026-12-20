@@ -39,5 +39,9 @@
   "managed-mieru-tcp": "Mieru TCP",
   "managed-mieru-udp": "Mieru UDP",
   "managed-tlsvision": "VLESS TLS Vision",
-  "managed-xhttp-reality": "VLESS XHTTP REALITY"
+  "managed-xhttp-reality": "VLESS XHTTP REALITY",
+  "trusttunnel": "TrustTunnel HTTP/2",
+  "trusttunnel-quic": "TrustTunnel HTTP/3",
+  "managed-trusttunnel": "TrustTunnel HTTP/2",
+  "managed-trusttunnel-quic": "TrustTunnel HTTP/3"
 }

@@ -72,6 +72,8 @@ type SQLiteBinding struct {
 }
 
 type UserConfig struct {
+	// FederationGrant binds a finite escrow account to its central grant.
+	FederationGrant string `json:"federation_grant,omitempty"`
 	SQLiteMeter *SQLiteBinding `json:"sqlite_meter,omitempty"`
 	Username    string         `json:"username"`
 	Password    string         `json:"password"`
@@ -432,3 +434,4 @@ type RevisionAuthority struct {
 	Server string `json:"server"`
 	State  string `json:"state"`
 }
+

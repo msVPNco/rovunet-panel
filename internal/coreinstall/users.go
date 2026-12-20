@@ -343,8 +343,10 @@ func saveState(dir string, st *coreplan.State) error {
 // applyOnce validates the new configuration and makes the core run it. retry
 // is false when trying again cannot help (Xray rejected the file).
 func applyOnce(name, serverPath string, start bool) (retry bool, err error) {
-	if xrayInstalled() {
-		if err := testXray(serverPath); err != nil {
+	if m, e := ReadMeta(name); e == nil && coreplan.SupplementalRuntime(m.Protocol) == "mihomo" {
+  if err := testSupplemental(serverPath,m.Protocol); err != nil {return false,err}
+ } else if xrayInstalled() {
+  if err := testXray(serverPath); err != nil {
 			return false, err
 		}
 	}

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'release/v2.2.0-*', 'release/v2.2.1-*', 'release/v2.2.2-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test']
   pull_request:
   release:
     types: [published]
@@ -21,7 +21,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
+      - name: Country detection and subscription label regression
+        run: go test ./internal/geocountry ./internal/clientexport -run "Test(LookupCountry|StateScope|CountryLabel|BuildCountry)" -count=1 -v
+      - name: TrustTunnel exact runtime (HTTP/2 and HTTP/3)
+        if: github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate'
+        run: |
+          archive="$RUNNER_TEMP/mihomo-v1.19.35.gz"
+          curl --proto '=https' --tlsv1.2 --fail --location --retry 2 --max-time 120 --output "$archive" https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
+          printf '%s  %s\n' 9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb "$archive" | sha256sum --check -
+          go build -o "$RUNNER_TEMP/rvpanel" .
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
+            mount --make-rprivate /
+            mount -t tmpfs tmpfs /var/lib
+            python3 scripts/test-trusttunnel-preview.py "$1" "$2"
+          ' ci "$RUNNER_TEMP/rvpanel" "$archive"
       - name: Install pinned review tools
         run: |
           mkdir -p "$RUNNER_TEMP/review-tools"
@@ -38,6 +52,8 @@ jobs:
           bash scripts/check-shell.sh
           python3 scripts/test-release-auth.py
           python3 scripts/test-prepare-v2.1.0-release.py
+          python3 scripts/test-prepare-v2.2.1-release.py
+          python3 scripts/test-prepare-v2.2.2-release.py
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet
@@ -72,6 +88,9 @@ jobs:
               export GOCACHE="$3" GOMODCACHE="$2" GOPROXY=off GOTOOLCHAIN=local GOENV=off
               export GOMAXPROCS=4 GOFLAGS=-p=4
               unset XRAY ROVUNET_REVIEWED_XRAY
+              if test "$4" = unit; then
+                "$1" test ./internal/federation ./internal/sharedquota ./internal/quota ./internal/handlers ./cmd -run "Test(SignedNode|MultiNode|Federation|SharedQuota)" -count=1 -v
+              fi
               if test "$4" = race; then
                 "$1" test -race ./...
               else
@@ -91,6 +110,19 @@ jobs:
           sudo python3 scripts/test-router-systemd.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/router-systemd"
 
 
+  geo-live:
+    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Real public address and DB-IP lookup
+        run: ROVUNET_GEO_LIVE=1 go test ./internal/geocountry -run '^TestLiveDBIPCountry$' -count=1 -v
+
   published-runtime-acceptance:
     # Pre-publication exact-byte VM acceptance is performed by the local signer.
     # This read-only job replays runtime integration against the published bytes;
@@ -103,7 +135,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Authenticate the published runtime fixture
         env:
           GH_TOKEN: ${{ github.token }}

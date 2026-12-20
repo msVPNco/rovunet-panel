@@ -60,6 +60,10 @@ func CoreRank(protocol string) int {
 		return 80
 	case "anytls":
 		return 90
+ case "trusttunnel":
+  return 92
+ case "trusttunnel-quic":
+  return 93
 	case "vlessenc":
 		return 110
 	case "trojan":

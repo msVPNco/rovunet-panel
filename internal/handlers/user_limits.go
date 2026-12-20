@@ -361,6 +361,7 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	if arch == nil {
 		return fmt.Errorf("%q is not a stopped user", username)
 	}
+	if arch.FederationGrant != "" || strings.HasPrefix(arch.Username, "rvf-") { return fmt.Errorf("federated accounts must be renewed by their coordinator") }
 	if cfg.GetUser(username) != nil {
 		return fmt.Errorf("user %q already exists", username)
 	}
@@ -420,3 +421,4 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	out.Success(fmt.Sprintf("User %q renewed: %s. The same password and subscription link work again.", username, limitSummary(u)))
 	return nil
 }
+

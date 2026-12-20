@@ -168,6 +168,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 				prefix = "user"
 			}
 		}
+		if strings.HasPrefix(prefix, "rvf-") { return fmt.Errorf("reserved federated username prefix") }
 		if err := config.ValidateTagName(prefix); err != nil {
 			// Usernames share the tag-name character set (lowercase letters,
 			// numbers, hyphens) so they round-trip safely through useradd and
@@ -442,6 +443,7 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	if username == "" {
 		return fmt.Errorf("username is required")
 	}
+	if strings.HasPrefix(username, "rvf-") { return fmt.Errorf("reserved federated username prefix") }
 	if cfg.GetUser(username) != nil {
 		return fmt.Errorf("user %q already exists", username)
 	}
@@ -707,3 +709,4 @@ func syncCores(cfg *config.Config, out interface{ Warning(string) }) {
 		out.Warning("Failed to update Xray cores: " + err.Error())
 	}
 }
+
