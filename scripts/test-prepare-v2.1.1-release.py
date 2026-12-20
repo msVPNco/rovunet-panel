@@ -17,6 +17,13 @@ spec.loader.exec_module(release)
 SOURCE = '1' * 40
 
 
+def onboarding(country):
+    return dict(created_via_shipped_users_command=True, new_identity_and_token_distinct=True,
+                existing_accounts_usage_and_connection_payload_preserved=True,
+                android_and_windows_feeds_complete=True, new_per_user_shadowsocks_credentials=True,
+                country_labels_verified=country)
+
+
 def manifest():
     entry = dict(name='rovunet-linux-amd64', size=64, sha256='2' * 64,
                  os='linux', arch='amd64', kind='executable', source='https://github.com/' + release.REPO,
@@ -120,7 +127,7 @@ class ReleaseRouteTests(unittest.TestCase):
             scope={'environment': 'isolated-linux-namespaces', 'systemd': 'simulated'},
             signed_baseline_fresh_installer=dict(installed_sha256='2' * 64, installer_sha256='3' * 64,
                 negative_cases_rejected=['signature', 'panel'], setup_pending=True, pending_repeat_preserved=True),
-            fixture=dict(sqlite_confirmed_bytes=1217, active_predecessor_cores=['managed-ss-aead-chacha20', 'managed-ss2022-aes128'], tls_trust_present=True))
+            fixture=dict(sqlite_confirmed_bytes=1217, active_predecessor_cores=['managed-ss-aead-chacha20', 'managed-ss2022-aes128'], tls_trust_present=True, new_account_provisioning=onboarding(False)))
         release.baseline_smoke_summary(summary, '2' * 64, '3' * 64)
         for key, value in [('tag', release.TAG), ('final_v211_acceptance', True),
                            ('production_signature_verified', False), ('runner_sha256', '0' * 64)]:
@@ -277,10 +284,24 @@ class ReleaseRouteTests(unittest.TestCase):
                     executions=[{'name': 'logs/' + phase + '/fixture.log', 'exit_code': 0,
                                  'sha256': release.digest(logs / 'fixture.log')}],
                     https_requests_sha256=release.digest(logs / 'https-requests.json'))
+                if name == 'account_identity_and_usage':
+                    proof['details'] = {'new_account_provisioning': onboarding(True)}
                 path.write_bytes(release.canonical(proof))
                 good['checks'][name]['evidence_sha256'] = release.digest(path)
             (work / 'FINAL-ACCEPTANCE.json').write_bytes(release.canonical(good))
             release.retained_final_acceptance(work, raw, data)
+            user_evidence = evidence / 'account_identity_and_usage.json'
+            original = user_evidence.read_bytes()
+            proof = release.decode_json(original)
+            proof['details']['new_account_provisioning']['new_identity_and_token_distinct'] = False
+            user_evidence.write_bytes(release.canonical(proof))
+            altered = copy.deepcopy(good)
+            altered['checks']['account_identity_and_usage']['evidence_sha256'] = release.digest(user_evidence)
+            (work / 'FINAL-ACCEPTANCE.json').write_bytes(release.canonical(altered))
+            with self.assertRaises(ValueError):
+                release.retained_final_acceptance(work, raw, data)
+            user_evidence.write_bytes(original)
+            (work / 'FINAL-ACCEPTANCE.json').write_bytes(release.canonical(good))
             for name in release.FINAL_GATES:
                 path = evidence / (name + '.json')
                 payload = path.read_bytes()

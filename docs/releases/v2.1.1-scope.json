@@ -11,7 +11,8 @@
     "Preserve existing account IDs, tokens, URLs, credentials, usage, TLS identities, core options/ports and existing signed updater trust.",
     "Verify exact-source CI, authenticated runtime bytes, isolated system/restore tests, production-signed installer and v2.1.0 menu-update acceptance.",
     "Keep the original production Ed25519 root; Windows-local signing only; retain old production release until final acceptance.",
-    "Country auto-detection and cross-client labels; optional federation/shared-credit with fail-closed accounting; optional TrustTunnel for eligible unlimited accounts only."
+    "Country auto-detection and cross-client labels; optional federation/shared-credit with fail-closed accounting; optional TrustTunnel for eligible unlimited accounts only.",
+    "After real menu upgrade, create a new account through the shipped Users command; prove existing profiles and accounting unchanged, new distinct credentials, complete eligible Android/Windows feeds and country-label-only changes."
   ],
   "excluded": [
     "app Free catalog release or activation",

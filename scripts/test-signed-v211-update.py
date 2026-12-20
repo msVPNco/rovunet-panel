@@ -350,6 +350,19 @@ def namespace_environment(work, calls):
     Path('/etc/hosts').write_text('127.0.0.1 localhost github.com api.github.com ' + APP_HOST + ' slip.acceptance.test\n')
     Path('/etc/resolv.conf').write_text('nameserver 127.0.0.1\noptions timeout:1 attempts:1\n')
     Path('/etc/openssl.cnf').write_text('[req]\ndistinguished_name=dn\n[dn]\nCN=acceptance\n')
+    # Private SSH/PAM fixture for exercising real users --action add.
+    Path('/etc/shadow').write_text('root:!:19000:0:99999:7:::\nrovunet:!:19000:0:99999:7:::\nsshd:!:19000:0:99999:7:::\n')
+    os.chmod('/etc/shadow', 0o600)
+    with Path('/etc/passwd').open('a') as f: f.write('sshd:x:102:65534:fixture:/run/sshd:/usr/sbin/nologin\n')
+    with Path('/etc/group').open('a') as f: f.write('nogroup:x:65534:\n')
+    Path('/etc/gshadow').write_text('root:!::\nrovunet:!::\nnogroup:!::\n')
+    os.chmod('/etc/gshadow', 0o600)
+    Path('/etc/pam.d').mkdir()
+    Path('/etc/pam.d/chpasswd').write_text('password required pam_unix.so sha512\n')
+    Path('/etc/ssh').mkdir()
+    calls.run('fixture-ssh-key', 'ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', '/etc/ssh/ssh_host_ed25519_key')
+    Path('/etc/ssh/sshd_config').write_text('HostKey /etc/ssh/ssh_host_ed25519_key\nUsePAM no\n')
+    # useradd is restricted to this namespace's private /etc, /home and logs.
     os.environ['OPENSSL_CONF'] = '/etc/openssl.cnf'
     calls.run('private-loopback', 'ip', 'link', 'set', 'lo', 'up')
     links = decode(calls.run('private-interfaces', 'ip', '-json', 'link', 'show'))
@@ -505,6 +518,73 @@ def initialize_upgrade_fixture(work, calls, releases):
     return files, before, trust_before, old_core_files
 
 
+def presentation_and_payload(link):
+    marker = '🇩🇪 [DE] '
+    for prefix in ('rovunet://', 'slipnet://', 'veyra://'):
+        if link.startswith(prefix):
+            fields = base64.b64decode(link[len(prefix):], validate=True).decode().split('|')
+            hits = [i for i, f in enumerate(fields) if f.startswith(marker)]
+            require(len(hits) <= 1, 'Multiple presentation fields changed')
+            for i in hits: fields[i] = fields[i][len(marker):]
+            return prefix + base64.b64encode('|'.join(fields).encode()).decode(), bool(hits)
+    from urllib.parse import unquote
+    body, sep, fragment = link.partition('#')
+    return body, bool(sep and unquote(fragment).startswith(marker))
+
+
+def new_account_provisioning(calls, existing, files, country=False):
+    # The new account must be created through the shipped CLI, not inserted
+    # directly into JSON or SQLite. All credentials here are synthetic.
+    user = 'fixturebob'
+    password = 'RovunetFixture-202611!'
+    old_trust = check_trust(files)
+    calls.run('create-new-user', INSTALLED, 'users', '--action', 'add', '--username', user,
+              '--days', '0', '--gb', '0', input=(password + '\n').encode(), timeout=180)
+    cfg = decode(CONFIG.read_bytes())
+    created = [u for u in cfg['users'] if u['username'] == user]
+    require(len(created) == 1, 'Real new-user command did not persist exactly one new account')
+    created = created[0]
+    prior = existing['users']
+    require([u for u in cfg['users'] if u['username'] != user] == prior,
+            'Creating a new user changed an existing account')
+    require(created['password'] == password and created.get('quota_gb', 0) == 0 and not created.get('expires_at') and
+            all(re.fullmatch('[0-9a-f]{32}', created.get(k, '')) for k in ('sub_token','account_id','period_id')),
+            'New user subscription/account/period credentials or unlimited scope invalid')
+    require(all(created[k] != u.get(k) for u in prior for k in ('sub_token','account_id','period_id')),
+            'New user reused an existing identity or token')
+    # A deterministic country override is a fixture; actual IP lookup is
+    # separately required in the exact-source live geo CI job.
+    if country:
+        calls.run('set-fixture-country', INSTALLED, 'geo-country', '--set', 'DE', timeout=120)
+    existing_after = account_snapshot(calls, 'after-new-user')
+    for key in ('server_id', 'tunnels', 'status', 'urls'):
+        require(existing_after[key] == existing[key], 'New user changed existing account state: ' + key)
+    for path, value in existing['usage_files'].items():
+        require(existing_after['usage_files'].get(path) == value, 'New user rewrote existing usage source')
+    require(check_trust(files) == old_trust, 'New user changed existing TLS identity')
+    for suffix in ('.json', '.windows.json'):
+        prior_feed = existing['feeds'][suffix]
+        after_feed = existing_after['feeds'][suffix]
+        require(set(after_feed) == set(prior_feed), 'New user or country label removed old profiles')
+        for ident, link in prior_feed.items():
+            require(presentation_and_payload(after_feed[ident])[0] == presentation_and_payload(link)[0],
+                    'Existing credentials/connection data changed while adding user or country')
+        new_feed = decode((SUBDIR / (created['sub_token'] + suffix)).read_bytes())
+        require(new_feed['name'] == user and new_feed['version'] == 1, 'New user feed metadata missing')
+        new_paths = {item['id']:item['link'] for item in new_feed['items']}
+        require(set(new_paths) == set(prior_feed), 'New user did not receive every existing eligible path')
+        for ident in ('managed-ss2022-aes128','managed-ss-aead-chacha20'):
+            require(presentation_and_payload(new_paths[ident])[0] != presentation_and_payload(after_feed[ident])[0],
+                    'New managed path reused existing user credentials')
+            if country:
+                require(presentation_and_payload(new_paths[ident])[1] and presentation_and_payload(after_feed[ident])[1],
+                        'Country flag missing for old or new eligible path')
+    return {'created_via_shipped_users_command': True, 'new_identity_and_token_distinct': True,
+            'existing_accounts_usage_and_connection_payload_preserved': True,
+            'android_and_windows_feeds_complete': True, 'new_per_user_shadowsocks_credentials': True,
+            'country_labels_verified': country}
+
+
 def upgrade_phase(work, calls, releases):
     previous = releases.previous
     files, before, trust_before, old_core_files = initialize_upgrade_fixture(work, calls, releases)
@@ -553,6 +633,7 @@ def upgrade_phase(work, calls, releases):
     for name in ('rovunet-naive.service', 'rovunet-slipstream-socks.service'):
         require(not any(line in service_calls for line in ('start ' + name, 'restart ' + name, 'stop ' + name)),
                 'Update changed an administratively inactive transport service')
+    new_account = new_account_provisioning(calls, after, files, country=True)
     return {
         'signed_menu_update': {'menu_choice': 8, 'transaction_phase': transaction['phase'],
             'previous_sha256': transaction['previous_sha256'], 'installed_sha256': transaction['installed_sha256'],
@@ -561,7 +642,7 @@ def upgrade_phase(work, calls, releases):
         'account_identity_and_usage': {'account_fields_preserved': True, 'server_identity_preserved': True,
             'config_sha256': after['config_sha256'], 'period_preserved': True, 'confirmed_bytes': 1217,
             'pending_bytes': 0, 'sqlite_binding_preserved': True, 'original_usage_sources_preserved': True,
-            'subscription_urls_preserved': True, 'unrelated_profile_links_preserved': True},
+            'subscription_urls_preserved': True, 'unrelated_profile_links_preserved': True, 'new_account_provisioning': new_account},
         'tls_trust_preservation': {'tls_key_and_certificate_hashes': trust_before['files'],
             'slipstream_certificate_sha256': trust_before['certificate_sha256'],
             'subscription_trust_sha256': trust_before['trust_sha256'],
@@ -595,6 +676,7 @@ def inside(args):
         if args.baseline_smoke:
             fresh = fresh_phase(args.work, calls, releases)
             files, before, trust, cores = initialize_upgrade_fixture(args.work, calls, releases)
+            onboarding = new_account_provisioning(calls, before, files, country=False)
             private_write(calls.root / 'https-requests.json', canonical(releases.requests))
             if (state / 'calls').exists():
                 shutil.copyfile(state / 'calls', calls.root / 'systemctl.log')
@@ -606,7 +688,7 @@ def inside(args):
                      'production_signature_verified': True, 'final_v211_acceptance': False,
                      'signed_baseline_fresh_installer': fresh['signed_fresh_install'],
                      'fixture': {'sqlite_confirmed_bytes': before['status']['confirmed_bytes'],
-                                 'active_predecessor_cores': sorted(cores), 'tls_trust_present': bool(trust)},
+                                 'active_predecessor_cores': sorted(cores), 'tls_trust_present': bool(trust), 'new_account_provisioning': onboarding},
                      'executions': calls.items}
             private_write(args.work / 'BASELINE-SMOKE.json', canonical(smoke))
             print(json.dumps({'baseline_smoke': 'PASS', 'tag': BASE_TAG, 'final_v211_acceptance': False}), flush=True)

@@ -379,6 +379,14 @@ def runtime_results(raw):
     return {name: sorted(case for case in cases if name + '/' + case in passed) for name, cases in RUNTIME_CASES.items()}
 
 
+def valid_new_account(proof, country):
+    return isinstance(proof, dict) and proof == {
+        'created_via_shipped_users_command': True, 'new_identity_and_token_distinct': True,
+        'existing_accounts_usage_and_connection_payload_preserved': True,
+        'android_and_windows_feeds_complete': True, 'new_per_user_shadowsocks_credentials': True,
+        'country_labels_verified': country}
+
+
 def baseline_smoke_summary(summary, panel_hash, installer_hash):
     if summary.get('schema') != 1 or summary.get('purpose') != 'rovunet-signed-baseline-harness-smoke' or \
             summary.get('status') != 'pass' or summary.get('tag') != BASE_TAG or \
@@ -396,7 +404,7 @@ def baseline_smoke_summary(summary, panel_hash, installer_hash):
             fresh.get('negative_cases_rejected') != ['signature', 'panel'] or \
             fresh.get('setup_pending') is not True or fresh.get('pending_repeat_preserved') is not True or \
             fixture.get('sqlite_confirmed_bytes') != 1217 or \
-            fixture.get('active_predecessor_cores') != ['managed-ss-aead-chacha20', 'managed-ss2022-aes128'] or fixture.get('tls_trust_present') is not True:
+            fixture.get('active_predecessor_cores') != ['managed-ss-aead-chacha20', 'managed-ss2022-aes128'] or fixture.get('tls_trust_present') is not True or not valid_new_account(fixture.get('new_account_provisioning'), False):
         raise ValueError('Signed baseline installer/accounting/TLS/predecessor-core fixture did not pass')
 
 
@@ -672,6 +680,8 @@ def retained_final_acceptance(work, manifest_raw, manifest):
                 proof.get('scope', {}).get('environment') != 'isolated-linux-namespaces' or \
                 proof.get('scope', {}).get('systemd') != 'simulated':
             raise ValueError('Final evidence is not from the exact reviewed signed acceptance runner')
+        if name == 'account_identity_and_usage' and not valid_new_account(proof.get('details', {}).get('new_account_provisioning'), True):
+            raise ValueError('Missing actual post-update user creation/preserved feeds and country labels')
         phase = 'fresh' if name == 'signed_fresh_install' else 'upgrade'
         execution_logs(work / 'final', proof.get('executions'), phase)
         log_root = work / 'final' / 'logs'
