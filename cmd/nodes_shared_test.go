@@ -5,10 +5,12 @@ import (
  "crypto/ed25519"
  "crypto/rand"
  "errors"
+ "net"
  "net/http/httptest"
  "os"
  "path/filepath"
  "strings"
+ "sync/atomic"
  "testing"
  "time"
 
@@ -99,4 +101,41 @@ func TestSharedQuotaCoordinatorTwoDurableNodes(t *testing.T){
  if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Renew(account,50,time.Now().Add(time.Hour),time.Now())});e!=nil{t.Fatal(e)}
  l,_,_=loadManager(dir);a=l.Account(account)
  if a.Token!=token||a.AvailableGB()!=50||a.Confirmed()!=0||len(a.History)!=1{t.Fatal("renewal lost identity or quota history")}
+}
+
+func TestSharedQuotaOccupiedListenerDoesNotSync(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"manager")
+ if e:=os.Mkdir(dir,0700);e!=nil{t.Fatal(e)}
+ key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{t.Fatal(e)}
+ l:=&sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(key.Public().(ed25519.PublicKey))}
+ if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
+ listener,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{t.Fatal(e)};defer listener.Close()
+ var calls atomic.Int32
+ ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
+ e=serveSharedUsing(ctx,dir,listener.Addr().String(),time.Millisecond,func(context.Context)error{calls.Add(1);return nil},func(string){})
+ if e==nil||calls.Load()!=0{t.Fatal("failed listener attempted remote synchronization")}
+}
+func TestSharedQuotaSyncReportsFailureRecoveryAndRedacts(t *testing.T){
+ ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
+ msgs:=make(chan string,4);done:=make(chan struct{})
+ calls:=0
+ go func(){
+  defer close(done)
+  runSharedSync(ctx,time.Millisecond,func(context.Context)error{
+   calls++;if calls<=2{return errors.New("synthetic private token")};return nil
+  },func(message string){msgs<-message})
+ }()
+ first,second:="",""
+ select{case first=<-msgs:case <-ctx.Done():t.Fatal("missing failure notice")}
+ select{case second=<-msgs:case <-ctx.Done():t.Fatal("missing recovery notice")}
+ cancel();<-done
+ if !strings.Contains(first,"reservations retained")||!strings.Contains(second,"recovered")||strings.Contains(first+second,"synthetic private token")||len(msgs)!=0{t.Fatal("incorrect or unsafe synchronization report")}
+}
+func TestSharedQuotaLockCancellation(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"manager")
+ unlock,e:=lockDirectory(dir);if e!=nil{t.Fatal(e)};defer unlock()
+ ctx,cancel:=context.WithTimeout(context.Background(),100*time.Millisecond);defer cancel()
+ second,e:=lockDirectoryContext(ctx,dir)
+ if second!=nil{second();t.Fatal("competing lock acquired")}
+ if !errors.Is(e,context.DeadlineExceeded){t.Fatalf("expected cancelled lock: %v",e)}
 }

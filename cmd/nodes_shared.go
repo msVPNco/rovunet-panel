@@ -47,12 +47,25 @@ func secureDirectory(dir string)error{
  return nil
 }
 func lockDirectory(dir string)(func(),error){
+ return lockDirectoryContext(context.Background(),dir)
+}
+func lockDirectoryContext(ctx context.Context,dir string)(func(),error){
+ if e:=ctx.Err();e!=nil{return nil,e}
  if e:=secureDirectory(dir);e!=nil{return nil,e}
  f,e:=os.OpenFile(filepath.Join(dir,"write.lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if e!=nil{return nil,e}
  st,e:=f.Stat();if e!=nil{f.Close();return nil,e};o,ok:=st.Sys().(*syscall.Stat_t)
  if !ok||o.Uid!=uint32(os.Geteuid())||o.Nlink!=1||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0{f.Close();return nil,errors.New("invalid lock file")}
- if e=syscall.Flock(int(f.Fd()),syscall.LOCK_EX);e!=nil{f.Close();return nil,e}
- return func(){_ = syscall.Flock(int(f.Fd()),syscall.LOCK_UN);f.Close()},nil
+ for{
+  if e=ctx.Err();e!=nil{f.Close();return nil,e}
+  e=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB)
+  if e==nil{break}
+  if e!=syscall.EWOULDBLOCK&&e!=syscall.EAGAIN&&e!=syscall.EINTR{f.Close();return nil,e}
+  timer:=time.NewTimer(50*time.Millisecond)
+  select{case <-ctx.Done():timer.Stop();f.Close();return nil,ctx.Err();case <-timer.C:}
+ }
+ unlock:=func(){_ = syscall.Flock(int(f.Fd()),syscall.LOCK_UN);f.Close()}
+ if e=ctx.Err();e!=nil{unlock();return nil,e}
+ return unlock,nil
 }
 func atomicJSON(path string,v any)error{
  b,e:=json.Marshal(v);if e!=nil{return e};if len(b)>sharedquota.MaxState{return errors.New("state exceeds size limit")}
@@ -114,7 +127,7 @@ type nodeTransport func(context.Context,sharedquota.Node,[]byte)([]byte,error)
 // before sending an open; a lost reply never frees it. Each successful reply
 // is independently committed before another remote side effect.
 func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
- release,e:=lockDirectory(dir);if e!=nil{return e};defer release()
+ release,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer release()
  l,key,e:=loadManager(dir);if e!=nil{return e}
  if e=l.Rebalance(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  var problems []error
@@ -159,14 +172,37 @@ func subscriptionHandler(dir string)http.Handler{
   http.NotFound(w,r)
  })
 }
+// Report changes in synchronization health without emitting node addresses,
+// tokens, private file paths or an underlying transport error to service logs.
+func runSharedSync(ctx context.Context, interval time.Duration, sync func(context.Context)error, report func(string)){
+ failed:=false
+ for ctx.Err()==nil{
+  e:=sync(ctx)
+  if ctx.Err()!=nil{return}
+  if e!=nil&&!failed{report("Shared quota sync incomplete; unconfirmed reservations retained. Check nodes status and nodes sync.");failed=true}
+  if e==nil&&failed{report("Shared quota sync recovered.");failed=false}
+  timer:=time.NewTimer(interval)
+  select{case <-ctx.Done():timer.Stop();return;case <-timer.C:}
+ }
+}
 func serveShared(ctx context.Context,dir,listen string)error{
+ return serveSharedUsing(ctx,dir,listen,time.Minute,func(c context.Context)error{return reconcile(c,dir,sshNode)},func(message string){fmt.Fprintln(os.Stderr,message)})
+}
+func serveSharedUsing(ctx context.Context,dir,listen string,interval time.Duration,sync func(context.Context)error,report func(string))error{
  addr,e:=net.ResolveTCPAddr("tcp",listen);if e!=nil||addr.IP==nil||!addr.IP.IsLoopback()||addr.Port==0{return errors.New("only an explicit loopback address and port are allowed")}
  if _,_,e=loadManager(dir);e!=nil{return e}
+ if e=ctx.Err();e!=nil{return e}
+ // Bind before starting reconciliation. A failed startup must not reserve
+ // quota, open remote grants, or attempt any remote operation.
+ listener,e:=net.ListenTCP("tcp",addr);if e!=nil{return e};defer listener.Close()
  ctx,cancel:=context.WithCancel(ctx);defer cancel()
- s:=&http.Server{Addr:listen,Handler:subscriptionHandler(dir),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:20*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:8192}
- go func(){for{_ = reconcile(ctx,dir,sshNode);timer:=time.NewTimer(time.Minute);select{case <-ctx.Done():timer.Stop();return;case <-timer.C:}}}()
+ s:=&http.Server{Handler:subscriptionHandler(dir),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:20*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:8192}
+ done:=make(chan struct{})
+ go func(){defer close(done);runSharedSync(ctx,interval,sync,report)}()
  go func(){<-ctx.Done();stop,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_ = s.Shutdown(stop)}()
- e=s.ListenAndServe();if errors.Is(e,http.ErrServerClosed){return nil};return e
+ e=s.Serve(listener)
+ cancel();<-done
+ if errors.Is(e,http.ErrServerClosed){return nil};return e
 }
 func sharedNodesCommand()*cobra.Command{
  var dir string

@@ -144,7 +144,7 @@ func (a Account) Feed(platform string,now time.Time)([]byte,error){
   if g.State!="active"||g.Last==nil||g.Last.Confirmed>=g.Grant.GB*GiB{continue}
   // A stale local node still has only its reserved quota; do not publish
   // stale credentials after a long outage.
-  if now.Unix()-g.Observed>int64((30*time.Minute)/time.Second){continue}
+  if g.Observed>now.Unix()||now.Unix()-g.Observed>int64((30*time.Minute)/time.Second){continue}
   src:=g.Last.Android;if platform=="windows"{src=g.Last.Windows};if src==nil{continue}
   for _,p:=range src.Items{
    id:="node:"+Derived(g.Grant.Node+"/"+p.ID)
