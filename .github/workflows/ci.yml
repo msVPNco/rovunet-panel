@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test']
   pull_request:
   release:
     types: [published]
@@ -75,7 +75,7 @@ jobs:
               export GOMAXPROCS=4 GOFLAGS=-p=4
               unset XRAY ROVUNET_REVIEWED_XRAY
               if test "$4" = unit; then
-                "$1" test ./internal/federation ./internal/handlers ./cmd -run "Test(SignedNode|MultiNode|Federation)" -count=1 -v
+                "$1" test ./internal/federation ./internal/sharedquota ./internal/quota ./internal/handlers ./cmd -run "Test(SignedNode|MultiNode|Federation|SharedQuota)" -count=1 -v
               fi
               if test "$4" = race; then
                 "$1" test -race ./...
