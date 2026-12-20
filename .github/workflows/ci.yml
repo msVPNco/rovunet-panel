@@ -110,7 +110,7 @@ jobs:
 
 
   geo-live:
-    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test')
+    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.1.1-candidate')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
