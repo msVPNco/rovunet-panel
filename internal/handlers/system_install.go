@@ -947,6 +947,10 @@ func handleSystemInstall(ctx *actions.Context) error {
 		return err
 	}
 
+	if binary.OfflineDir == "" {
+		if err := EnsureGeoTimer(); err != nil { out.Warning("Automatic country detection is pending; run rovunet geo-country --refresh") }
+	}
+
 	// ── Step 7: Summary ────────────────────────────────────────────
 	out.Print("")
 	out.Print("  ══════════════════════════════════════════════════════")

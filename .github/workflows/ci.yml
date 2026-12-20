@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test']
   pull_request:
   release:
     types: [published]
@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.5'
+      - name: Country detection and subscription label regression
+        run: go test ./internal/geocountry ./internal/clientexport -run "Test(LookupCountry|StateScope|CountryLabel|BuildCountry)" -count=1 -v
       - name: Install pinned review tools
         run: |
           mkdir -p "$RUNNER_TEMP/review-tools"
