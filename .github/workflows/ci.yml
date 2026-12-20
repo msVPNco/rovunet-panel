@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Install pinned review tools
         run: |
           mkdir -p "$RUNNER_TEMP/review-tools"
@@ -103,7 +103,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Authenticate the published runtime fixture
         env:
           GH_TOKEN: ${{ github.token }}
