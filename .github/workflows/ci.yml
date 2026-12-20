@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test']
   pull_request:
   release:
     types: [published]
@@ -74,6 +74,9 @@ jobs:
               export GOCACHE="$3" GOMODCACHE="$2" GOPROXY=off GOTOOLCHAIN=local GOENV=off
               export GOMAXPROCS=4 GOFLAGS=-p=4
               unset XRAY ROVUNET_REVIEWED_XRAY
+              if test "$4" = unit; then
+                "$1" test ./internal/federation ./internal/handlers ./cmd -run "Test(SignedNode|MultiNode|Federation)" -count=1 -v
+              fi
               if test "$4" = race; then
                 "$1" test -race ./...
               else
@@ -92,6 +95,19 @@ jobs:
           sudo python3 scripts/test-encrypted-backup-cli.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/encrypted-backup"
           sudo python3 scripts/test-router-systemd.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/router-systemd"
 
+
+  geo-live:
+    if: github.ref == 'refs/heads/rv-panel-nodes20-test'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Real public address and DB-IP lookup
+        run: ROVUNET_GEO_LIVE=1 go test ./internal/geocountry -run '^TestLiveDBIPCountry$' -count=1 -v
 
   published-runtime-acceptance:
     # Pre-publication exact-byte VM acceptance is performed by the local signer.
