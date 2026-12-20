@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'release/v2.1.1-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test']
   pull_request:
   release:
     types: [published]
@@ -52,6 +52,7 @@ jobs:
           bash scripts/check-shell.sh
           python3 scripts/test-release-auth.py
           python3 scripts/test-prepare-v2.1.0-release.py
+          python3 scripts/test-prepare-v2.1.1-release.py
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet

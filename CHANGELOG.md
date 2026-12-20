@@ -2,6 +2,17 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.1.1 (candidate; publication gated)
+
+Based on the successfully tested panel candidate 905c775a1a40aa8202f024fc1db0233069be6bf3, retaining the existing v2.1.0 production signing authority and Update path.
+
+- Country identification and country flags in supported client feeds; safe handling of stale observations.
+- Explicit opt-in multi-node and shared-quota administration; acknowledged reservations, cancellation, failure/recovery reporting, fail-closed credit reconciliation.
+- Optional TrustTunnel HTTP/2 and HTTP/3 preview; separate reviewed upstream runtime, not included or enabled automatically. Finite/time-limited accounts remain excluded.
+- Existing identities, saved subscriptions, account usage, TLS keys and installed protocol choices must survive upgrade.
+
+The draft is NOT an installable public release until the original owner signs its exact manifest and final authenticated installer/menu update acceptance passes. The source and runtime tests use isolated Linux AMD64 with simulated systemd; the ARM64 binary is built and authenticated, not physically executed. Actual multi-VPS acceptance, independent custody, complete fresh-target/provider recovery and physical ISP/client qualification remain open. Preview capabilities must not be enabled on production nodes prior to site-specific acceptance. Existing signed v2.1.0 remains Latest until all publication gates pass.
+
 ## v2.1.0
 
 Released **2026-11-22 (UTC)** as [v2.1.0](https://github.com/msVPNco/rovunet-panel/releases/tag/v2.1.0), from source [`eba8286f2aeb68792090332dd3f7a535ab95b99a`](https://github.com/msVPNco/rovunet-panel/commit/eba8286f2aeb68792090332dd3f7a535ab95b99a).
