@@ -527,6 +527,31 @@ def presentation_and_payload(link):
     return body, bool(sep and unquote(fragment).startswith(marker))
 
 
+def ss_credential(link, ident):
+    # The app's packed link contains the standard SIP002 URI as a base64
+    # field. Compare the actual authentication secret, not a username or label.
+    from urllib.parse import urlsplit, unquote
+    if not link.startswith('ss://'):
+        fields = base64.b64decode(link.split('://', 1)[1], validate=True).decode().split('|')
+        matches = []
+        for field in fields:
+            try:
+                raw = base64.b64decode(field, validate=True).decode()
+            except (ValueError, UnicodeError):
+                continue
+            if raw.startswith('ss://'):
+                matches.append(raw)
+        require(len(matches) == 1, 'Expected exactly one standard SS URI in the packed profile')
+        link = matches[0]
+    uri = urlsplit(link)
+    encoded = unquote(uri.netloc.rsplit('@', 1)[0])
+    method, sep, key = base64.b64decode(encoded + '=' * (-len(encoded) % 4), altchars=b'-_', validate=True).decode().partition(':')
+    expected = {'managed-ss2022-aes128': '2022-blake3-aes-128-gcm',
+                'managed-ss-aead-chacha20': 'chacha20-ietf-poly1305'}[ident]
+    require(sep and method == expected and key, 'Managed profile method or credential missing')
+    return (uri.hostname, uri.port, method), key
+
+
 def new_account_provisioning(calls, existing, files, country=False):
     # The new account must be created through the shipped CLI, not inserted
     # directly into JSON or SQLite. All credentials here are synthetic.
@@ -540,8 +565,19 @@ def new_account_provisioning(calls, existing, files, country=False):
     require(len(created) == 1, 'Real new-user command did not persist exactly one new account')
     created = created[0]
     prior = existing['users']
-    require([u for u in cfg['users'] if u['username'] != user] == prior,
-            'Creating a new user changed an existing account')
+    # Go UserConfig uses omitempty for these documented zero values.
+    # A regular config Save may omit an explicit quota_gb=0 (unlimited),
+    # expires_at="", donation=false or usage_base=0. Only those exact
+    # defaults are equivalent; all identities, credentials, nonzero quota
+    # and usage, SQLite binding and any other fields must be unchanged.
+    def persisted_user(value):
+        return dict({'quota_gb': 0, 'expires_at': '', 'donation': False, 'usage_base': 0}, **value)
+    old = [persisted_user(u) for u in prior]
+    new = [persisted_user(u) for u in cfg['users'] if u['username'] != user]
+    require(len(new) == len(old), 'Creating a new user changed the number of existing accounts')
+    for index, (before, after) in enumerate(zip(old, new)):
+        changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k) or (k in before) != (k in after))
+        require(not changed, 'Creating a new user changed existing account fields at index ' + str(index) + ': ' + ','.join(changed))
     require(created['password'] == password and created.get('quota_gb', 0) == 0 and not created.get('expires_at') and
             all(re.fullmatch('[0-9a-f]{32}', created.get(k, '')) for k in ('sub_token','account_id','period_id')),
             'New user subscription/account/period credentials or unlimited scope invalid')
@@ -569,8 +605,10 @@ def new_account_provisioning(calls, existing, files, country=False):
         new_paths = {item['id']:item['link'] for item in new_feed['items']}
         require(set(new_paths) == set(prior_feed), 'New user did not receive every existing eligible path')
         for ident in ('managed-ss2022-aes128','managed-ss-aead-chacha20'):
-            require(presentation_and_payload(new_paths[ident])[0] != presentation_and_payload(after_feed[ident])[0],
-                    'New managed path reused existing user credentials')
+            old_endpoint, old_key = ss_credential(after_feed[ident], ident)
+            new_endpoint, new_key = ss_credential(new_paths[ident], ident)
+            require(old_endpoint == new_endpoint and old_key != new_key,
+                    'New managed path did not retain the endpoint with a distinct real per-user secret')
             if country:
                 require(presentation_and_payload(new_paths[ident])[1] and presentation_and_payload(after_feed[ident])[1],
                         'Country flag missing for old or new eligible path')
