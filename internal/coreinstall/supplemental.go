@@ -2,6 +2,9 @@ package coreinstall
 
 import (
 	"context"
+ "crypto/tls"
+ "encoding/json"
+ "strings"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -74,6 +77,7 @@ func supplementalUnit(name, dir, protocol, condition, confirm string) *service.U
 	u := &service.Unit{Name: ServiceName(name), Description: "Rovunet Panel " + protocol + ": " + name, ExecCondition: condition, ExecStartPost: confirm, User: "root", Group: config.SystemGroup, After: "network-online.target", Restart: "on-failure", WorkingDir: dir}
 	if kind == "mihomo" {
  u.UMask = "0077"; u.NoNewPrivileges = true
+ if env,e:=trustTLSEnv(filepath.Join(dir,"server.json"));e==nil{u.Environment=env}
  u.ExecStart = supplementalPath(kind)+" -d "+dir+" -f "+filepath.Join(dir,"server.json")
  } else if kind == "sing-box" {
 		u.ExecStart = supplementalPath(kind) + " run -c " + filepath.Join(dir, "server.json")
@@ -95,7 +99,10 @@ func testSupplemental(path, protocol string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if kind == "mihomo" {
- cmd = exec.CommandContext(ctx,supplementalPath(kind),"-t","-d",filepath.Dir(path),"-f",path)
+ env,e:=trustTLSEnv(path);if e!=nil{return e}
+  cmd = exec.CommandContext(ctx,supplementalPath(kind),"-t","-d",filepath.Dir(path),"-f",path)
+  for _,v:=range os.Environ(){if !strings.HasPrefix(v,"SAFE_PATHS=")&&!strings.HasPrefix(v,"SKIP_SAFE_PATH_CHECK="){cmd.Env=append(cmd.Env,v)}}
+  cmd.Env=append(cmd.Env,env...)
  } else if kind == "sing-box" {
 		cmd = exec.CommandContext(ctx, supplementalPath(kind), "check", "-c", path)
 	} else {
@@ -128,3 +135,16 @@ while [ "$n" -lt 50 ]; do
 done
 exit 1
 `
+
+
+// Mihomo permits exact certificate and key paths without disabling its
+// safe-path check. Validate the pair before accepting a managed start.
+func trustTLSEnv(path string)([]string,error){
+ var config struct{Listeners []struct{Certificate string `json:"certificate"`;Key string `json:"private-key"`}}
+ b,e:=os.ReadFile(path);if e!=nil{return nil,e}
+ if json.Unmarshal(b,&config)!=nil||len(config.Listeners)!=1{return nil,fmt.Errorf("invalid TrustTunnel listener")}
+ l:=config.Listeners[0]
+ if !coreplan.TrustTLSPath(l.Certificate)||!coreplan.TrustTLSPath(l.Key){return nil,fmt.Errorf("unsafe TrustTunnel certificate path")}
+ if _,e=tls.LoadX509KeyPair(l.Certificate,l.Key);e!=nil{return nil,fmt.Errorf("invalid TrustTunnel certificate/key pair")}
+ return []string{"SAFE_PATHS="+l.Certificate+":"+l.Key,"SKIP_SAFE_PATH_CHECK=false"},nil
+}

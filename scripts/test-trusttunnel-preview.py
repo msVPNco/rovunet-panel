@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run(panel,"core-trusttunnel-runtime","--archive",archive)
     key, cert=str(root/"key.pem"),str(root/"cert.pem")
     run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=vpn.example.test","-addext","subjectAltName=DNS:vpn.example.test","-keyout",key,"-out",cert)
-    env=dict(os.environ,SSL_CERT_FILE=cert,DISABLE_LOOPBACK_DETECTOR="1")
+    env=dict(os.environ,SSL_CERT_FILE=cert,DISABLE_LOOPBACK_DETECTOR="1",SAFE_PATHS=cert+":"+key,SKIP_SAFE_PATH_CHECK="false")
     public=http.server.ThreadingHTTPServer(("93.184.216.34",18080),Handler)
     private=http.server.ThreadingHTTPServer(("127.0.0.1",18080),Handler)
     for service in (public,private):threading.Thread(target=service.serve_forever,daemon=True).start()
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
         port=19443+i
         run(panel,"core-plan","--protocol",proto,"--host","127.0.0.1","--sni","vpn.example.test","--cert",cert,"--key",key,"--port",str(port),"--output",str(d))
         uri=urllib.parse.urlsplit((d/"device-001.txt").read_text().strip())
-        run(engine,"-t","-d",str(d),"-f",str(d/"server.json"))
+        run(engine,"-t","-d",str(d),"-f",str(d/"server.json"),env=env)
         fixture=json.loads((d/"server.json").read_text());fixture["log-level"]="debug";(d/"server.json").write_text(json.dumps(fixture))
         processes=[]
         try:
