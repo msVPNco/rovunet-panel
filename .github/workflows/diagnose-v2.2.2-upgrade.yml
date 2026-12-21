@@ -1,0 +1,94 @@
+name: Diagnose signed v2.2.2 upgrade (no publication)
+
+on:
+  push:
+    branches: ['release-diagnostics/v2.2.2']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  GOTOOLCHAIN: local
+  GOTELEMETRY: 'off'
+
+jobs:
+  diagnose:
+    if: github.repository == 'msVPNco/rovunet-panel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Retain corrected diagnostic runner outside the signed checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/diagnostic-runner"
+          cp scripts/test-signed-v222-update.py scripts/test-complete-setup.py "$RUNNER_TEMP/diagnostic-runner/"
+      - name: Authenticate the existing Windows-vault signature
+        id: request
+        env:
+          REQUEST_SOURCE: ${{ inputs.source_commit }}
+          REQUEST_DRAFT: ${{ inputs.draft_id }}
+          REQUEST_MANIFEST: ${{ inputs.manifest_base64 }}
+          REQUEST_SIGNATURE: ${{ inputs.signature_base64 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, shutil
+          target = pathlib.Path(os.environ['RUNNER_TEMP']) / 'v2.2.2-publication-request.json'
+          if os.environ['GITHUB_EVENT_NAME'] == 'push':
+              shutil.copyfile('release-request-v2.2.2.json', target)
+          else:
+              request = dict(schema=1, tag='v2.2.2', previous_tag='v2.2.1',
+                  source_commit=os.environ['REQUEST_SOURCE'], draft_id=int(os.environ['REQUEST_DRAFT']),
+                  manifest_base64=os.environ['REQUEST_MANIFEST'], signature_base64=os.environ['REQUEST_SIGNATURE'],
+                  publish_latest=True)
+              target.write_text(json.dumps(request), encoding='utf-8')
+          PY
+          python3 scripts/prepare-v2.2.2-release.py validate-request --request "$RUNNER_TEMP/v2.2.2-publication-request.json"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.request.outputs.source }}
+          persist-credentials: false
+      - name: Stage authenticated signed candidate and official baseline
+        id: signed_stage
+        run: |
+          python3 scripts/prepare-v2.2.2-release.py stage-signed \
+            --request "$RUNNER_TEMP/v2.2.2-publication-request.json" \
+            --work "$RUNNER_TEMP/v2.2.2-signed-verification"
+      - name: Exercise production-signed installer and menu updater
+        timeout-minutes: 20
+        run: |
+          runtime="$RUNNER_TEMP/v2.2.2-signed-verification/runtime-metadata"
+          gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" --dir "$runtime" \
+            --pattern 'RELEASE-MANIFEST.json' --pattern 'RELEASE-MANIFEST.sig'
+          # Actual installer/updater bytes and original Ed25519 root. Private
+          # Linux namespaces simulate systemd; transport CA is fixture-only.
+          # The runner writes its receipt only after all required checks pass.
+          sudo python3 -u "$RUNNER_TEMP/diagnostic-runner/test-signed-v222-update.py" \
+            --candidate "$RUNNER_TEMP/v2.2.2-signed-verification/assets" \
+            --baseline "$RUNNER_TEMP/v2.2.2-signed-verification/base" \
+            --runtime-metadata "$runtime" \
+            --work "$RUNNER_TEMP/v2.2.2-signed-verification/final" \
+            --receipt "$RUNNER_TEMP/v2.2.2-signed-verification/FINAL-ACCEPTANCE.json"
+      - name: Retain readable public acceptance results
+        if: always() && steps.signed_stage.outcome == 'success'
+        run: |
+          final="$RUNNER_TEMP/v2.2.2-signed-verification/final"
+          receipt="$RUNNER_TEMP/v2.2.2-signed-verification/FINAL-ACCEPTANCE.json"
+          if sudo test -d "$final"; then sudo chown -R "$(id -u):$(id -g)" "$final"; fi
+          if sudo test -f "$receipt"; then sudo chown "$(id -u):$(id -g)" "$receipt"; fi
+      - name: Retain final signed acceptance evidence
+        if: always() && steps.signed_stage.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rovunet-v2.2.2-diagnostic-signed-acceptance
+          path: |
+            ${{ runner.temp }}/v2.2.2-signed-verification/FINAL-ACCEPTANCE.json
+            ${{ runner.temp }}/v2.2.2-signed-verification/final/evidence/*.json
+            ${{ runner.temp }}/v2.2.2-signed-verification/final/logs/**
+          if-no-files-found: error
+          retention-days: 30

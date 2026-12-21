@@ -628,7 +628,7 @@ def upgrade_phase(work, calls, releases):
             account_snapshot(calls, 'after-rejection') == before and check_trust(files) == trust_before and
             not INSTALLED.with_name('.rovunet-update-state.json').exists(), 'Rejected update changed account or installation state')
     releases.fault = None
-    menu = calls.run('signed-menu-update', INSTALLED, input=b'8\n', timeout=300)
+    menu = calls.run('signed-menu-update', INSTALLED, input=b'4\n1\n', timeout=300)
     require(b'Update complete!' in menu and b'Restart rovunet to use the new version.' in menu,
             'Actual menu update did not complete')
     current = releases.current
@@ -670,7 +670,7 @@ def upgrade_phase(work, calls, releases):
                 'Update changed an administratively inactive transport service')
     onboarding = new_account_provisioning(calls, after, files, country=True)
     return {
-        'signed_menu_update': {'menu_choice': 8, 'transaction_phase': transaction['phase'],
+        'signed_menu_update': {'menu_choices': [4, 1], 'transaction_phase': transaction['phase'],
             'previous_sha256': transaction['previous_sha256'], 'installed_sha256': transaction['installed_sha256'],
             'rejected_bad_signature': True, 'coherent_recovery_retained': True,
             'normal_update_retry_preserved': True, 'baseline_cores_preserved': proof},
