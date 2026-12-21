@@ -1,0 +1,26 @@
+Rovunet Panel 2.2.3: bounded functional update
+
+Immutable signed production baseline: v2.2.1, e2adf1dcfe08b405889ce869274c0539eb91cdad.
+Integrate reviewed country detection/cross-client display, opt-in federation and
+shared credit, and opt-in TrustTunnel; retain v2.2.1 security, donation export,
+accounting, installer and recovery functions. No automatic node enrollment.
+
+Required: exact-source CI including live DB-IP and pinned TrustTunnel runtime;
+authenticated runtime and system recovery/complete setup gates; exact signed
+fresh installer and v2.2.1 menu update including recovery, repeat update, existing
+user account identity, tokens, credentials, subscription URLs, quota/period and
+recorded usage, existing core and TLS trust bytes; real new user onboarding via
+the installed CLI, complete eligible Android/Windows subscription entries and
+distinct per-user credentials. Country labels may change presentation only.
+Old account / protocol IDs, keys and connection payloads must be preserved.
+
+The previous Latest remains public until the original production Windows-local
+authority signs the exact reviewed manifest and final isolated signed acceptance
+passes. No production key is created, exported or stored in CI.
+
+Isolation uses real Linux binaries, SQLite, HTTPS, Xray and sing-box, with
+simulated systemd. The live public IP lookup is a separate CI lane. No physical
+ARM64, ISP, real multi-VPS, physical client, complete provider recovery or
+live Caddy/Slipstream traffic certification. Preview features remain opt-in.
+
+Pre-signature gate: exercise the exact v2.2.1 Maintenance > Update menu route (4,1) on its authenticated same-version baseline and prove original account/TLS state unchanged. Final acceptance must exercise that same route with the signed candidate.

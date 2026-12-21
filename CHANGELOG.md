@@ -2,7 +2,11 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
-## v2.2.2
+## v2.2.3
+
+- Retain the reviewed functional changes in the unpublished v2.2.2 draft; correct signed release qualification to use the official v2.2.1 Maintenance > Update menu (4 → 1). Validate that route on the original baseline before signing, and require matching final evidence. No account/runtime policy change.
+
+## v2.2.2 (unpublished draft)
 
 - Integrate reviewed country detection and cross-client labels, opt-in federated nodes/shared quota, and opt-in TrustTunnel preview onto official v2.2.1.
 - Preserve v2.2.1 account, subscription trust, donation export, SSH and recovery safeguards.

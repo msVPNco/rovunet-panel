@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'release/v2.2.0-*', 'release/v2.2.1-*', 'release/v2.2.2-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'release/v2.2.0-*', 'release/v2.2.1-*', 'release/v2.2.2-*', 'release/v2.2.3-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test']
   pull_request:
   release:
     types: [published]
@@ -25,7 +25,7 @@ jobs:
       - name: Country detection and subscription label regression
         run: go test ./internal/geocountry ./internal/clientexport -run "Test(LookupCountry|StateScope|CountryLabel|BuildCountry)" -count=1 -v
       - name: TrustTunnel exact runtime (HTTP/2 and HTTP/3)
-        if: github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate'
+        if: github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate' || github.ref == 'refs/heads/release/v2.2.3-candidate'
         run: |
           archive="$RUNNER_TEMP/mihomo-v1.19.35.gz"
           curl --proto '=https' --tlsv1.2 --fail --location --retry 2 --max-time 120 --output "$archive" https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
@@ -54,6 +54,7 @@ jobs:
           python3 scripts/test-prepare-v2.1.0-release.py
           python3 scripts/test-prepare-v2.2.1-release.py
           python3 scripts/test-prepare-v2.2.2-release.py
+          python3 scripts/test-prepare-v2.2.3-release.py
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet
@@ -111,7 +112,7 @@ jobs:
 
 
   geo-live:
-    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate')
+    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate' || github.ref == 'refs/heads/release/v2.2.3-candidate')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
