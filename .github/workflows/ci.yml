@@ -55,6 +55,10 @@ jobs:
           python3 scripts/test-prepare-v2.2.1-release.py
           python3 scripts/test-prepare-v2.2.2-release.py
           python3 scripts/test-prepare-v2.2.3-release.py
+          if test -f scripts/test-prepare-v2.2.4-release.py; then
+            python3 scripts/test-prepare-v2.2.4-release.py
+            python3 scripts/check-functional-release.py --tag v2.2.4
+          fi
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet
@@ -100,7 +104,7 @@ jobs:
             ' ci-isolated "$go_bin" "$modcache" "$cache" "$suite"
           done
       - name: Build
-        run: make build-linux
+        run: make build-linux COMMIT="$GITHUB_SHA"
 
       - name: Isolated bootstrap, subscription containment and service restart
         run: |
@@ -110,6 +114,25 @@ jobs:
           sudo python3 scripts/test-encrypted-backup-cli.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/encrypted-backup"
           sudo python3 scripts/test-router-systemd.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/router-systemd"
 
+      - name: Retain exact-source unsigned CI binaries
+        if: github.ref == 'refs/heads/release/v2.2.4-candidate' && github.event_name == 'push'
+        run: |
+          test "$(make -s print-version)" = "2.2.4"
+          test "$(./rovunet-linux-amd64 --version)" = "rovunet v2.2.4 ($GITHUB_SHA)"
+          mkdir -p "$RUNNER_TEMP/v224-ci"
+          cp rovunet-linux-amd64 rovunet-linux-arm64 "$RUNNER_TEMP/v224-ci/"
+          cd "$RUNNER_TEMP/v224-ci"
+          printf '%s\n' "$GITHUB_SHA" > SOURCE-COMMIT.txt
+          sha256sum rovunet-linux-amd64 rovunet-linux-arm64 > SHA256SUMS
+          printf '%s\n' 'Unsigned CI binaries only; NOT the production signing package. Use the separate reviewed preparation workflow.' > README.txt
+      - name: Upload unsigned CI binaries
+        if: github.ref == 'refs/heads/release/v2.2.4-candidate' && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rovunet-panel-v2.2.4-ci-unsigned
+          path: ${{ runner.temp }}/v224-ci/*
+          if-no-files-found: error
+          retention-days: 14
 
   geo-live:
     if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate' || github.ref == 'refs/heads/release/v2.2.3-candidate' || github.ref == 'refs/heads/release/v2.2.4-candidate')

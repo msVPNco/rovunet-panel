@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "tag": "v2.2.4",
+  "profile": "owner-authorized-functional-update",
+  "authorization_date": "2026-12-22",
+  "authorization": "Owner requested additive upgrade of existing and new eligible user subscriptions, preservation of accounts, country-label corrections and preparation of a signed panel update using the existing local production authority.",
+  "full_qualification": "not-certified; physical-client/ISP, external custody and complete fresh-target/provider recovery gates remain open",
+  "source_base": "9ebc065529bce20d878a583c48c6e9ea279d2fe7",
+  "runtime_release": "v2.0.2",
+  "requirements": [
+    "Preserve v2.2.3 accounts, IDs, tokens, URLs, credentials, existing profile payloads, usage, quota, expiry, TLS identity, core options and ports; new profiles are additive.",
+    "Verify exact-source CI, authenticated immutable v2.2.3 assets, isolated system/recovery tests and production-signed fresh install and official v2.2.3 Maintenance > Update (4,1) acceptance.",
+    "Test country-label regression including Mieru TCP/UDP and TrustTunnel H2/H3; actual runtime authentication and rejection; existing and new eligible accounts on both Android and Windows feeds.",
+    "TrustTunnel is optional, requires explicit administrator opt-in, pinned runtime, valid TLS and separate host egress isolation, and remains unavailable to metered or expiring accounts.",
+    "Keep the original production Ed25519 root, Windows-local signing only; retain the public baseline until final exact-byte acceptance succeeds."
+  ],
+  "excluded": [
+    "app Free catalog release or activation",
+    "physical Android/macOS/Windows or every ISP reachability certification",
+    "diagnosis of the owner's live certificate/connection failures without client evidence",
+    "physical ARM64 certification; emulation is identified",
+    "independent off-site signing-key custody certification",
+    "complete fresh-target restoration of all runtimes, Caddy, firewall and provider state",
+    "WARP provider registration guarantee",
+    "exact simultaneous device limit",
+    "bit-identical independent toolchain rebuild certification",
+    "Certification of production multi-VPS operation or public enablement of preview capabilities",
+    "Automatic TrustTunnel activation without explicit prior administrator admission; automatic federation enrollment",
+    "Physical VPS/ISP proof of host egress isolation, live TrustTunnel opt-in provisioning and client operation"
+  ],
+  "unchanged_files_sha256": {
+    "internal/coreinstall/reviewed-release-runtime-pins.json": "e47bf4f15c8335765b79baf6e4f97261f257f8a813e64019dfd27aa01c899d5a",
+    "internal/binary/transport-catalog.json": "5520392179408881a4c21d217244714b2ac2be9d91bdedf776fe80ef021b4960",
+    "internal/coreinstall/reviewed-go-runtime-pins.json": "568c381ccb245ac197068fde6b5c6284b18ef475d12eed4c8c9fbfa58847b68b",
+    "internal/releaseauth/production-keys.json": "c0082e9fe3b41333a71ba5a5a3cc8b3a7428fb5ad6c6f2278b1ca7959a6a17a1"
+  },
+  "policy_change": "Additive country metadata and opt-in automatic TrustTunnel provisioning for unlimited nonexpiring accounts; preserve all accounting restrictions and existing identities. No implicit runtime admission or multi-node enrollment.",
+  "final_exact_byte_acceptance_required": true,
+  "publication_status": "Unsigned draft only until exact-source CI, authenticated baseline and candidate runtime gates, existing-key signature and signed acceptance succeed.",
+  "client_contract": "docs/contracts/panel-integration-v1.md"
+}

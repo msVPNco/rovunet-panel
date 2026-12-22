@@ -240,7 +240,7 @@ def authenticate_base(directory):
         raise ValueError('The reviewed v2.2.3 manifest bytes changed')
     manifest = authenticate_manifest(raw, (directory / 'RELEASE-MANIFEST.sig').read_bytes(), BASE_COMMIT, BASE_TAG)
     expected = {x['name'] for x in manifest['assets']} | {'RELEASE-MANIFEST.json', 'RELEASE-MANIFEST.sig'}
-    if len(manifest['assets']) != 38 or set(entries) != expected:
+    if len(manifest['assets']) != 39 or set(entries) != expected:
         raise ValueError('The complete immutable v2.2.3 bundle is required')
     for item in manifest['assets']:
         entry = entries[item['name']]
