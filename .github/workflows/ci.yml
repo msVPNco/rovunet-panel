@@ -118,7 +118,7 @@ jobs:
         if: github.ref == 'refs/heads/release/v2.2.4-candidate' && github.event_name == 'push'
         run: |
           test "$(make -s print-version)" = "2.2.4"
-          test "$(./rovunet-linux-amd64 --version)" = "rovunet v2.2.4 ($GITHUB_SHA)"
+          test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v2.2.4 ($GITHUB_SHA)"
           mkdir -p "$RUNNER_TEMP/v224-ci"
           cp rovunet-linux-amd64 rovunet-linux-arm64 "$RUNNER_TEMP/v224-ci/"
           cd "$RUNNER_TEMP/v224-ci"
