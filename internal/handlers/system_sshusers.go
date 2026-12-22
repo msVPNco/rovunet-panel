@@ -503,6 +503,14 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	if err := coreinstall.Sync(cfg.Users); err != nil {
 		return fmt.Errorf("account saved; core synchronization pending (run core-sync-users): %w", err)
 	}
+	// The first eligible account after opt-in may need the new listeners.
+	// A missing optional prerequisite must not lose the already saved account
+	// or prevent publication of its existing usable profiles.
+	if trustEligible(nu) {
+		if err := EnsureAdmittedTrustSetup(cfg, out); err != nil {
+			out.Warning("TrustTunnel setup pending: " + err.Error())
+		}
+	}
 	if err := WriteSubscriptions(cfg, out); err != nil {
 		return fmt.Errorf("account saved; subscription publication pending (run subscriptions-refresh): %w", err)
 	}

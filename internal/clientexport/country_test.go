@@ -18,9 +18,14 @@ func TestCountryLabelKeepsNativePayloadAndStandardParameters(t *testing.T){
   result:=labelCountry(original,"PL","vless");raw,e:=base64.StdEncoding.DecodeString(strings.TrimPrefix(result,prefix));if e!=nil{t.Fatal(e)};out:=strings.Split(string(raw),"|")
   if out[clientcfg.FName]!="🇵🇱 [PL] VLESS"{t.Fatal("native name missing")};out[clientcfg.FName]=fields[clientcfg.FName];if strings.Join(out,"|")!=strings.Join(fields,"|"){t.Fatal("native payload changed")}
  }
- for _,scheme:=range []string{"vless","ss","trojan","hysteria2","tuic","anytls","mieru","wireguard"}{
+ for _,scheme:=range []string{"vless","ss","trojan","hysteria2","hy2","tuic","anytls","mieru","mierus","trusttunnel","wireguard","socks5","ssh","naive+https"}{
   original:=scheme+"://user@host:443?z=%2F&a=a%2Bb#Original";result:=labelCountry(original,"DE","test")
   if !strings.HasPrefix(result,strings.Split(original,"#")[0]+"#"){t.Fatal("URI parameters changed")};u,e:=url.Parse(result);if e!=nil||u.Fragment!="🇩🇪 [DE] Original"{t.Fatal("URI name lost")}
+ }
+ for _,raw:=range []string{"mierus://alice:secret@192.0.2.10?profile=Mieru&port=34444&protocol=TCP#Mieru%20TCP","mierus://alice:secret@192.0.2.10?profile=Mieru&port=35444&protocol=UDP#Mieru%20UDP","trusttunnel://alice:secret@server.example:38444?quic=false&sni=server.example#TrustTunnel%20HTTP%2F2","trusttunnel://alice:secret@server.example:39444?quic=true&sni=server.example#TrustTunnel%20HTTP%2F3"}{
+  result:=labelCountry(raw,"US","test");before,_,_:=strings.Cut(raw,"#");after,_,_:=strings.Cut(result,"#")
+  u,e:=url.Parse(result);if e!=nil||before!=after||!strings.HasPrefix(u.Fragment,"🇺🇸 [US] "){t.Fatalf("country/URI payload mismatch: %s",u.Scheme)}
+  if labelCountry(result,"US","test")!=result{t.Fatal("repeated refresh changed country label")}
  }
  if labelCountry("[Interface]\nPrivateKey=secret","DE","wg")!="[Interface]\nPrivateKey=secret"{t.Fatal("file changed")}
 }

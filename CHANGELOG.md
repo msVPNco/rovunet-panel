@@ -2,6 +2,11 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.2.4
+
+- Export country labels for actual Mieru and TrustTunnel URI schemes, consistently in both Android and Windows feeds.
+- Add explicitly admitted automatic TrustTunnel HTTP/2 and HTTP/3 setup with pinned official runtime download, TLS and port validation, backup, retries, and additive subscriptions for existing and new eligible accounts. Retain all existing credentials, URLs, IDs and quota policy; timed/metered accounts remain ineligible.
+
 ## v2.2.3
 
 - Retain the reviewed functional changes in the unpublished v2.2.2 draft; correct signed release qualification to use the official v2.2.1 Maintenance > Update menu (4 → 1). Validate that route on the original baseline before signing, and require matching final evidence. No account/runtime policy change.
