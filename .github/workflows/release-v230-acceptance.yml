@@ -3,19 +3,22 @@ on:
   push:
     branches: [release-acceptance/v2.3.0]
 permissions:
-  contents: read
+  contents: write
 jobs:
   signed-update:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      GH_TOKEN: ${{ github.token }}
       DRAFT: '495291468'
       SOURCE_COMMIT: 85ce4a4615f4b8c075d90fe9e22033fbfc6d2d9a
       MANIFEST_HASH: 3c1940c698516e6f537e7d1e32b0b301fcba5913972eb8a3a7d27118536f7c7d
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: Fetch and authenticate signed packages
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
