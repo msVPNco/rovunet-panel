@@ -46,9 +46,9 @@ var completeCoreSpecs = []completeCoreSpec{
 	{"managed-xhttp-reality", "xhttp-reality", []int{37444, 37445, 37446}},
 }
 
-// No plain public SOCKS5 listener is needed for the 30-profile setup.
+// No plain public SOCKS5 listener is needed for the 28-profile setup.
 func completeTransports() []string {
-	return []string{config.TransportDNSTT, config.TransportSlipstream, config.TransportVayDNS,
+	return []string{config.TransportDNSTT, config.TransportVayDNS,
 		config.TransportSoar, config.TransportNaive, config.TransportStunTLS, config.TransportVLESS, config.TransportSSH}
 }
 
@@ -431,7 +431,7 @@ func reportCompleteProfiles(cfg *config.Config, out actions.OutputWriter) error 
 			out.Info("Traffic-limited account: restricted protocol set retained")
 			continue
 		}
-		required := 30
+		required := 28
 		if u.ExpiresAt != "" {
 			required--
 		} // shared-key Soar Direct is excluded for timed accounts

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
 	"github.com/msVPNco/rovunet-panel/internal/coreplan"
@@ -167,6 +168,43 @@ func TestReleasedClientCapabilitiesAndAccountPolicy(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestRetiredSlipstreamBothBackendsNeverExport(t *testing.T) {
+	old := coreinstall.Root
+	coreinstall.Root = t.TempDir()
+	t.Cleanup(func() { coreinstall.Root = old })
+	cfg := &config.Config{PublicAddress: "192.0.2.1", Backends: config.DefaultBackends()}
+	u := config.UserConfig{Username: "alice", Password: "fixture"}
+	tunnels := []config.TunnelConfig{
+		{Tag: "custom-socks", Enabled: true, Transport: config.TransportSlipstream, Backend: config.BackendSOCKS, Domain: "s.example.test"},
+		{Tag: "custom-ssh", Enabled: true, Transport: config.TransportSlipstream, Backend: config.BackendSSH, Domain: "ss.example.test"},
+		{Tag: "keep-ssh", Enabled: true, Transport: config.TransportSSH, Backend: config.BackendSSH},
+	}
+	for _, format := range []string{"auto", "rovunet", "veyra", "legacy", "standard"} {
+		for _, client := range []string{"android", "windows"} {
+			set := tunnels
+			if format == "standard" {
+				// SSH has no lossless standard URI. A retired-only set still
+				// must be skipped without attempting generation.
+				set = tunnels[:2]
+			}
+			profiles, err := Build(cfg, u, set, Options{Format: format, Client: client, All: true, CompatibleSubscription: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if format == "standard" {
+				if len(profiles) != 0 { t.Fatal("retired transport exported") }
+			} else if len(profiles) != 1 || profiles[0].ID != "keep-ssh" {
+				t.Fatal("retired transport exported or unrelated profile lost")
+			}
+		}
+	}
+	for _, tunnel := range tunnels[:2] {
+		if link, err := clientcfg.GeneratePortableURI(&tunnel, cfg.GetBackend(tunnel.Backend), cfg, clientcfg.URIOptions{Username:u.Username,Password:u.Password}, "rovunet"); err == nil || link != "" {
+			t.Fatal("direct share exported retired transport")
 		}
 	}
 }

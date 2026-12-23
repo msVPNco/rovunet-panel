@@ -71,7 +71,7 @@ func handleSystemInstall(ctx *actions.Context) error {
 	case plan != nil && plan.Profile == setup.ProfileFull:
 		complete = true
 		out.Print("")
-		out.Info("Complete setup: both DNS backends and all 15 protocol cores (30 Android / 30 Windows profiles for an unrestricted account)")
+		out.Info("Complete setup: both DNS backends and all 15 protocol cores (28 Android / 28 Windows profiles for an unrestricted account)")
 	case plan != nil:
 		transports = plan.TransportList()
 		out.Print("")

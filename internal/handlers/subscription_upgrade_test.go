@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/msVPNco/rovunet-panel/internal/actions"
+	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
 	"github.com/msVPNco/rovunet-panel/internal/coreplan"
@@ -143,8 +144,8 @@ func TestSubscriptionUpgradeKeepsExistingURLAndTwentyProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := savedSubscription(t, user, "android")
-	if len(before.Items) != 20 {
-		t.Fatalf("baseline profiles=%d, want 20", len(before.Items))
+	if len(before.Items) != 18 {
+		t.Fatalf("baseline profiles=%d, want 18", len(before.Items))
 	}
 	addManagedSubscriptionFixture(t, cfg)
 	for refresh := 0; refresh < 2; refresh++ {
@@ -152,8 +153,8 @@ func TestSubscriptionUpgradeKeepsExistingURLAndTwentyProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		after := savedSubscription(t, user, "android")
-		if len(after.Items) != 24 {
-			t.Fatalf("updated profiles=%d, want 24", len(after.Items))
+		if len(after.Items) != 22 {
+			t.Fatalf("updated profiles=%d, want 22", len(after.Items))
 		}
 		members := map[string]string{}
 		for _, item := range after.Items {
@@ -169,7 +170,7 @@ func TestSubscriptionUpgradeKeepsExistingURLAndTwentyProfiles(t *testing.T) {
 				t.Fatalf("missing new profile %s", id)
 			}
 		}
-		if got := len(savedSubscription(t, user, "windows").Items); got != 24 {
+		if got := len(savedSubscription(t, user, "windows").Items); got != 22 {
 			t.Fatalf("Windows profiles=%d, want 24", got)
 		}
 		cfg, err = config.LoadFrom(path)
@@ -313,4 +314,44 @@ func TestQuotaNoticeDoesNotCountExcludedCoresAsUsable(t *testing.T) {
 	if out.count("No counted protocol is installed") != 1 {
 		t.Fatal("quota notice treated a counted-but-excluded core as a usable quota path")
 	}
+}
+
+func TestSubscriptionRefreshRemovesExistingSlipstreamWithoutChangingOtherLinks(t *testing.T) {
+	cfg, path := twentyProfileSubscriptionFixture(t)
+	u := cfg.Users[0]
+	url, win := SubscriptionURL(cfg, u), WindowsSubscriptionURL(cfg, u)
+	original, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	if err := WriteSubscriptions(cfg, discardOutput{}); err != nil { t.Fatal(err) }
+	before := map[string]subFeed{}
+	for _, client := range []string{"android","windows"} {
+		feed := savedSubscription(t, u, client)
+		before[client] = feed
+		// Model an installed pre-retirement generation with both actual
+		// legacy Slipstream transports, including existing stored credentials.
+		for i := range cfg.Tunnels {
+			tunnel := &cfg.Tunnels[i]
+			if tunnel.Transport != config.TransportSlipstream { continue }
+			link, err := clientcfg.GenerateURI(tunnel, cfg.GetBackend(tunnel.Backend), cfg, clientcfg.URIOptions{Username:u.Username,Password:u.Password})
+			if err != nil { t.Fatal(err) }
+			feed.Items = append(feed.Items, subItem{ID:tunnel.Tag, Link:link})
+		}
+		if len(feed.Items) != len(before[client].Items)+2 { t.Fatal("old fixture missing both variants") }
+		b, err := json.MarshalIndent(feed, "", "  ")
+		if err != nil { t.Fatal(err) }
+		suffix := ".json"
+		if client == "windows" { suffix = ".windows.json" }
+		if err := os.WriteFile(filepath.Join(publicDir(),u.SubToken+suffix),b,0644); err != nil { t.Fatal(err) }
+	}
+	if err := WriteSubscriptions(cfg, discardOutput{}); err != nil { t.Fatal(err) }
+	for _, client := range []string{"android","windows"} {
+		after := savedSubscription(t,u,client)
+		if len(after.Items) != len(before[client].Items) || after.Name != before[client].Name { t.Fatal("membership or identity mismatch") }
+		for i, item := range after.Items {
+			if item != before[client].Items[i] { t.Fatal("unrelated link changed") }
+		}
+	}
+	unchanged, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	if string(original)!=string(unchanged) || SubscriptionURL(cfg,u)!=url || WindowsSubscriptionURL(cfg,u)!=win { t.Fatal("old config, credential or URL changed") }
 }

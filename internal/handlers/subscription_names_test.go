@@ -27,13 +27,13 @@ func TestApprovedTwentyFourNamesKeepSubscriptionIdentity(t *testing.T) {
 		"direct-ssh": "SSH · Direct", "hy2": "Hysteria 2", "wireguard": "WireGuard", "managed-awg": "AmneziaWG",
 		"managed-ss2022": "Shadowsocks 2022", "soar": "Soar · Direct", "soar-ssh": "Soar · SSH",
 		"dnstt-socks": "DNSTT · SOCKS5", "noizdns-socks": "NoizDNS · SOCKS5", "dnstt-ssh": "DNSTT · SSH", "noizdns-ssh": "NoizDNS · SSH",
-		"vaydns-socks": "VayDNS · SOCKS5", "vaydns-ssh": "VayDNS · SSH", "slipstream-socks": "Slipstream · SOCKS5", "slipstream-ssh": "Slipstream · SSH",
+		"vaydns-socks": "VayDNS · SOCKS5", "vaydns-ssh": "VayDNS · SSH",
 	}
 	for refresh := 0; refresh < 2; refresh++ {
 		if err := WriteSubscriptions(cfg, discardOutput{}); err != nil {
 			t.Fatal(err)
 		}
-		for client, count := range map[string]int{"android": 24, "windows": 24} {
+		for client, count := range map[string]int{"android": 22, "windows": 22} {
 			feed := savedSubscription(t, user, client)
 			if len(feed.Items) != count || feed.Name != user.Username {
 				t.Fatalf("%s subscription membership/name changed", client)

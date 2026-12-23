@@ -12,7 +12,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 )
 
@@ -61,41 +60,12 @@ func publicSlipCertificate(path string, now time.Time) (subscriptionTrustItem, e
 }
 
 func buildSubscriptionTrust(cfg *config.Config, u config.UserConfig) ([]byte, error) {
-	items, err := subscriptionItemsForClient(cfg, u, "")
-	if err != nil {
+	// The Slipstream family has been retired from exports. Return an explicit
+	// empty, account-bound trust document, not a stale certificate or 404.
+	// Keep the existing identity/signature contract and propagate feed errors.
+	if _, err := subscriptionItemsForClient(cfg, u, ""); err != nil {
 		return nil, err
 	}
-	allowed := map[string]bool{}
-	for _, item := range items {
-		allowed[item.ID] = true
-	}
 	v := subscriptionTrust{Version: 1, Server: cfg.ServerID, Account: u.AccountID, Period: u.PeriodID, Items: []subscriptionTrustItem{}}
-	var certErr error
-	for _, t := range cfg.Tunnels {
-		if !t.Enabled || t.Transport != config.TransportSlipstream || t.Slipstream == nil {
-			continue
-		}
-		var cert *subscriptionTrustItem
-		for _, variant := range clientcfg.Variants(&t) {
-			if !allowed[variant.Tag] {
-				continue
-			}
-			if cert == nil {
-				c, e := publicSlipCertificate(t.Slipstream.Cert, time.Now())
-				if e != nil {
-					certErr = e
-					break
-				}
-				cert = &c
-			}
-			item := *cert
-			item.Profile = variant.Tag
-			item.Domain = t.Domain
-			v.Items = append(v.Items, item)
-		}
-	}
-	if len(v.Items) == 0 && certErr != nil {
-		return nil, certErr
-	}
 	return json.MarshalIndent(v, "", "  ")
 }

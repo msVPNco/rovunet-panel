@@ -95,13 +95,32 @@ func TestSignedSlipstreamTrustIsolatesBackendAndAdvancesRevision(t *testing.T) {
 			}
 		}
 	}
-	read("1", "slipstream-socks", "slipstream-ssh")
-	read("1", "slipstream-socks", "slipstream-ssh")
+	// Simulate the last signed trust hash of an installed pre-retirement
+	// version. Its revision must advance once, then remain stable even if
+	// the old certificate files disappear or change.
+	read("1") // establish the account's status/revision record first
+	registry, before, err := readRevision(cfg)
+	ok16(t, err)
+	u := cfg.Users[0]
+	scope := digest([]byte(cfg.ServerID + "/" + u.AccountID + "/" + u.PeriodID))
+	rec, ok := registry.Records[scope]
+	if !ok { t.Fatal("missing account revision") }
+	oldItem, err := publicSlipCertificate(path, time.Now())
+	ok16(t, err)
+	oldItem.Profile, oldItem.Domain = "slipstream-socks", "socks.example.test"
+	oldSSH := oldItem
+	oldSSH.Profile, oldSSH.Domain = "slipstream-ssh", "ssh.example.test"
+	oldBody, err := json.MarshalIndent(subscriptionTrust{Version:1, Server:cfg.ServerID, Account:u.AccountID, Period:u.PeriodID, Items:[]subscriptionTrustItem{oldItem,oldSSH}}, "", "  ")
+	ok16(t, err)
+	rec.TrustHash = digest(oldBody)
+	rec.TrustRevision = 4
+	registry.Records[scope] = rec
+	ok16(t, persistRevision(cfg, before, registry))
+	read("5")
 	ok16(t, os.WriteFile(path, []byte("invalid certificate"), 0600))
-	read("2", "slipstream-ssh")
-	ok16(t, os.WriteFile(path, certificate, 0600))
+	read("5")
 	ok16(t, os.Remove(independent))
-	read("3", "slipstream-socks")
-	ok16(t, os.WriteFile(independent, certificate, 0600))
-	read("4", "slipstream-socks", "slipstream-ssh")
+	read("5")
+	ok16(t, os.WriteFile(path, certificate, 0600))
+	read("5")
 }

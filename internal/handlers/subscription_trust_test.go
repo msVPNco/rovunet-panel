@@ -45,7 +45,7 @@ func TestTrustPublicOnlyAndStableFeed(t *testing.T) {
 	}
 	var v subscriptionTrust
 	ok16(t, json.Unmarshal(b, &v))
-	if len(v.Items) != 1 || v.Items[0].Profile != "slipstream-socks" || v.Items[0].Certificate != string(cert) || len(v.Items[0].SHA256) != 64 || strings.Contains(string(b), "DO-NOT-READ") {
+	if v.Items == nil || len(v.Items) != 0 || v.Server != c.ServerID || v.Account != u.AccountID || v.Period != u.PeriodID || strings.Contains(string(b), "DO-NOT-READ") {
 		t.Fatalf("wrong public trust document: %+v", v)
 	}
 	after, e := buildFeed(c, u)
@@ -53,10 +53,20 @@ func TestTrustPublicOnlyAndStableFeed(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("legacy feed changed")
 	}
+	item, e := publicSlipCertificate(p, time.Now())
+	ok16(t, e)
+	if item.Certificate != string(cert) || len(item.SHA256) != 64 {
+		t.Fatal("legacy public certificate validation changed")
+	}
 	for _, bad := range [][]byte{[]byte("garbage"), append(append([]byte{}, cert...), []byte("-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n")...), append([]byte("private-prefix\n"), cert...)} {
 		ok16(t, os.WriteFile(p, bad, 0600))
-		if _, e := buildSubscriptionTrust(c, u); e == nil {
-			t.Fatal("invalid or mixed secret certificate published")
+		if _, e := publicSlipCertificate(p, time.Now()); e == nil {
+			t.Fatal("invalid or mixed secret certificate accepted")
+		}
+		empty, e := buildSubscriptionTrust(c, u)
+		ok16(t, e)
+		if string(empty) != string(b) {
+			t.Fatal("retired certificate changed the empty trust document")
 		}
 	}
 }

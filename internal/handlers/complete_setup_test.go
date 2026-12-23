@@ -213,7 +213,7 @@ func testAutomaticUpgradeReplacements(t *testing.T, withTUIC bool) {
 		t.Fatal(err)
 	}
 	before := savedSubscription(t, u, "android")
-	wantBefore := 20
+	wantBefore := 18
 	if withTUIC {
 		wantBefore++
 	}
@@ -230,7 +230,7 @@ func testAutomaticUpgradeReplacements(t *testing.T, withTUIC bool) {
 			t.Fatal(err)
 		}
 		after := savedSubscription(t, u, "android")
-		if len(after.Items) != 30 || len(savedSubscription(t, u, "windows").Items) != 30 {
+		if len(after.Items) != 28 || len(savedSubscription(t, u, "windows").Items) != 28 {
 			t.Fatal("complete counts were not exported")
 		}
 		links := map[string]string{}
@@ -301,7 +301,7 @@ func TestTimedCompleteAccountUsesEligibleTwentyNineWithoutFalsePending(t *testin
 	if err := ensureCompleteSetupWith(cfg, discardOutput{}, ops); err != nil {
 		t.Fatal(err)
 	}
-	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 29 || len(savedSubscription(t, cfg.Users[0], "windows").Items) != 29 {
+	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 27 || len(savedSubscription(t, cfg.Users[0], "windows").Items) != 27 {
 		t.Fatal("timed eligibility was replaced with a fabricated full set")
 	}
 }
@@ -333,7 +333,7 @@ func TestFreshCompleteSetupExportsThirtyWithFixedReplacementPorts(t *testing.T) 
 	if len(installed) != 15 || backups != 1 {
 		t.Fatalf("fresh setup installed %v, backups=%d", installed, backups)
 	}
-	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 30 || len(savedSubscription(t, cfg.Users[0], "windows").Items) != 30 {
+	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 28 || len(savedSubscription(t, cfg.Users[0], "windows").Items) != 28 {
 		t.Fatal("fresh complete setup counts differ")
 	}
 	assertCompleteShadowsocks(t, "managed-ss2022-aes128", "ss2022-aes128", "2022-blake3-aes-128-gcm", 51820)
@@ -468,7 +468,7 @@ func TestAutomaticSetupPreservesTrafficRestrictions(t *testing.T) {
 func TestCompletingPartialBaseKeepsExistingBackend(t *testing.T) {
 	cfg, _ := twentyProfileSubscriptionFixture(t)
 	if !completeBaseTunnels(cfg) {
-		t.Fatal("the 20-profile baseline was not recognized as complete")
+		t.Fatal("the legacy 20-profile installation was not recognized as complete")
 	}
 	var kept []config.TunnelConfig
 	for _, tunnel := range cfg.Tunnels {

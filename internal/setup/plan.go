@@ -47,7 +47,7 @@ func (p Profile) Title() string {
 	case ProfileFast:
 		return "fast — one domain, fewest moving parts"
 	case ProfileDNS:
-		return "DNS only — DNSTT, Slipstream, VayDNS and Soar"
+		return "DNS only — DNSTT, VayDNS and Soar"
 	case ProfileManual:
 		return "manual — pick transports yourself"
 	}
@@ -247,9 +247,9 @@ func chooseProfile(out actions.OutputWriter, args map[string]string) (Profile, e
 	out.Print("")
 	out.Print("  What kind of server do you want?")
 	choice, err := prompt.Select("Install profile", []actions.SelectOption{
-		{Value: string(ProfileFull), Label: "Full — both DNS backends and every protocol core (30 profiles, recommended)"},
+		{Value: string(ProfileFull), Label: "Full — both DNS backends and every protocol core (28 profiles, recommended)"},
 		{Value: string(ProfileFast), Label: "Fast — one domain, fewest moving parts (NaiveProxy + DNSTT + VLESS + REALITY)"},
-		{Value: string(ProfileDNS), Label: "DNS only — DNSTT, Slipstream, VayDNS and Soar"},
+		{Value: string(ProfileDNS), Label: "DNS only — DNSTT, VayDNS and Soar"},
 		{Value: string(ProfileManual), Label: "Manual — pick transports and answer every value yourself"},
 	})
 	if err != nil {
@@ -408,7 +408,6 @@ func profileTunnels(p Profile) []Tunnel {
 	case ProfileFull:
 		return []Tunnel{
 			{config.TransportDNSTT, []string{socks, ssh}},
-			{config.TransportSlipstream, []string{socks, ssh}},
 			{config.TransportVayDNS, []string{socks, ssh}},
 			{config.TransportSoar, []string{direct, ssh}},
 			{config.TransportNaive, []string{socks}},
@@ -427,7 +426,6 @@ func profileTunnels(p Profile) []Tunnel {
 	case ProfileDNS:
 		return []Tunnel{
 			{config.TransportDNSTT, []string{socks, ssh}},
-			{config.TransportSlipstream, []string{socks, ssh}},
 			{config.TransportVayDNS, []string{socks, ssh}},
 			{config.TransportSoar, []string{direct, ssh}},
 		}

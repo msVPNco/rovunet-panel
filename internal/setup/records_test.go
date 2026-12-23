@@ -17,8 +17,8 @@ func TestRecordsFromPlanDNS(t *testing.T) {
 		Domains: deriveDomains("example.com", profileTunnels(ProfileDNS)),
 	}
 	records := RecordsFromPlan(plan, "203.0.113.10")
-	if len(records) != 9 {
-		t.Fatalf("got %d records, want 9: %#v", len(records), records)
+	if len(records) != 7 {
+		t.Fatalf("got %d records, want 7: %#v", len(records), records)
 	}
 	if records[0].Kind != "A" || records[0].Name != "ns.example.com" || records[0].Value != "203.0.113.10" {
 		t.Errorf("first record = %#v, want the ns A record", records[0])
@@ -29,7 +29,7 @@ func TestRecordsFromPlanDNS(t *testing.T) {
 			ns[r.Name] = r.Value
 		}
 	}
-	for _, name := range []string{"t.example.com", "ts.example.com", "s.example.com", "ss.example.com", "v.example.com", "vs.example.com", "r.example.com", "rs.example.com"} {
+	for _, name := range []string{"t.example.com", "ts.example.com", "v.example.com", "vs.example.com", "r.example.com", "rs.example.com"} {
 		if ns[name] != "ns.example.com" {
 			t.Errorf("NS %s = %q, want ns.example.com", name, ns[name])
 		}

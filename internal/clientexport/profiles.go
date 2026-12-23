@@ -113,6 +113,11 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 		}
 	}
 	for _, t := range tunnels {
+		// Retired at the owner's request: never advertise either Slipstream backend,
+		// including custom tags and explicit --all exports.
+		if t.Transport == config.TransportSlipstream {
+			continue
+		}
 		protocol := t.Transport
 		if protocol == config.TransportSoar && t.Backend == config.BackendDirect {
 			protocol = "soar-direct"

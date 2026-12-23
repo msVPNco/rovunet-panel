@@ -15,8 +15,6 @@ func TestDeriveDomains(t *testing.T) {
 	want := map[string]string{
 		domainKey(config.TransportDNSTT, config.BackendSOCKS):      "t.example.com",
 		domainKey(config.TransportDNSTT, config.BackendSSH):        "ts.example.com",
-		domainKey(config.TransportSlipstream, config.BackendSOCKS): "s.example.com",
-		domainKey(config.TransportSlipstream, config.BackendSSH):   "ss.example.com",
 		domainKey(config.TransportVayDNS, config.BackendSOCKS):     "v.example.com",
 		domainKey(config.TransportVayDNS, config.BackendSSH):       "vs.example.com",
 		domainKey(config.TransportSoar, config.BackendDirect):      "r.example.com",
@@ -95,15 +93,14 @@ func TestTransportList(t *testing.T) {
 	plan := &Plan{Tunnels: profileTunnels(ProfileDNS)}
 	want := []string{
 		config.TransportDNSTT,
-		config.TransportSlipstream,
 		config.TransportVayDNS,
 		config.TransportSoar,
 	}
 	if got := plan.TransportList(); !reflect.DeepEqual(got, want) {
 		t.Errorf("TransportList = %v, want %v", got, want)
 	}
-	if plan.TunnelCount() != 8 {
-		t.Errorf("TunnelCount = %d, want 8", plan.TunnelCount())
+	if plan.TunnelCount() != 6 {
+		t.Errorf("TunnelCount = %d, want 6", plan.TunnelCount())
 	}
 }
 
@@ -193,5 +190,15 @@ func TestDefaultUsernameSkipsTaken(t *testing.T) {
 	got := defaultUsername(cfg)
 	if got == "user1" {
 		t.Fatalf("defaultUsername = %q, want a free name", got)
+	}
+}
+
+func TestRetiredSlipstreamNotProvisionedByAnyProfile(t *testing.T) {
+	for _, profile := range []Profile{ProfileFull, ProfileFast, ProfileDNS} {
+		for _, tunnel := range profileTunnels(profile) {
+			if tunnel.Transport == config.TransportSlipstream {
+				t.Fatalf("retired Slipstream in %s", profile)
+			}
+		}
 	}
 }
