@@ -15,6 +15,9 @@ on:
       - 'internal/config/tunnel.go'
       - 'internal/config/federation_pool.go'
       - 'internal/transport/vless.go'
+      - 'internal/transport/naive.go'
+      - 'internal/transport/federated_naive*.go'
+      - 'internal/binary/federated_naive*.go'
       - 'internal/transport/federated_native_test.go'
       - 'internal/proxy/vless.go'
       - 'internal/proxy/federated_native_test.go'
@@ -69,6 +72,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Verify reviewed Naive engine, atomic installation journal and actual Caddy validation
+        env:
+          ROVUNET_DEDICATED_NAIVE_FIXTURE: ${{ runner.temp }}/rovunet-dedicated-naive
+        run: |
+          go test ./internal/binary -run 'TestSharedQuotaDedicatedRuntime' -count=1 -v
+          go test ./internal/transport -run 'TestSharedQuotaDedicatedFront' -count=1 -v
       - name: Validate remote bootstrap shell syntax
         run: |
           bash -n internal/vpsbootstrap/prepare-signed.sh

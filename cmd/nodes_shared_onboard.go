@@ -144,3 +144,18 @@ func checkFreshNativeState()error{
  }
  return nil
 }
+
+func newPrepareNativeEngineCommand()*cobra.Command{
+ return &cobra.Command{Use:"prepare-native-engine",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  // Reject an unconfigured server without creating even the node lock.
+  if _,e:=os.Lstat(config.DefaultConfigFile);e!=nil{return errors.New("dedicated native configuration required")}
+  if _,e:=os.Lstat(filepath.Join(nodeRoot,"empty-pool.server"));e!=nil{return errors.New("dedicated pool receipt required")}
+  unlock,e:=lockDirectoryContext(c.Context(),nodeRoot);if e!=nil{return e};defer unlock()
+  cfg,e:=config.Load();if e!=nil{return e}
+  saved,e:=privateRead(filepath.Join(nodeRoot,"empty-pool.server"),64)
+  if e!=nil||string(saved)!=cfg.ServerID{return errors.New("dedicated pool identity receipt mismatch")}
+  if e=handlers.PrepareNativeFederationEngine(c.Context());e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"reviewed naive runtime prepared; services and TLS not started")
+  return nil
+ }}
+}

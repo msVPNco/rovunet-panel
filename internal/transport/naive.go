@@ -38,12 +38,8 @@ func createNaiveService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 			tunnel.Naive.DecoyURL = existingDecoy(string(old))
 		}
 	}
-	caddyfile := buildCaddyfile(tunnel, cfg.Users, vlessRoutes(cfg, tunnel.Tag))
-	if cfg.SubscriptionV2 {
-		caddyfile = withV2Route(caddyfile)
-	} else {
-		caddyfile = withDisabledV2Route(caddyfile)
-	}
+	caddyfile,err := buildNaiveForConfig(tunnel,cfg)
+ if err!=nil{return err}
 	if old, e := os.ReadFile(caddyfilePath); e == nil {
 		caddyfile = preserveLockedAuth(string(old), caddyfile)
 	}
@@ -290,12 +286,8 @@ func SyncNaive(cfg *config.Config) error {
 		if t.Naive.DecoyURL == "" {
 			t.Naive.DecoyURL = existingDecoy(string(old))
 		}
-		next := buildCaddyfile(t, cfg.Users, vlessRoutes(cfg, t.Tag))
-		if cfg.SubscriptionV2 {
-			next = withV2Route(next)
-		} else {
-			next = withDisabledV2Route(next)
-		}
+		next,err := buildNaiveForConfig(t,cfg)
+  if err!=nil{if firstErr==nil{firstErr=err};continue}
 		next = preserveLockedAuth(string(old), next)
 		if next == string(old) {
 			continue
