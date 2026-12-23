@@ -34,7 +34,8 @@ func TestSharedQuotaVPSMenuSnapshot(t *testing.T){
 }
 
 func TestSharedQuotaVPSAccountAndLegacyAudit(t *testing.T){
- dir:=t.TempDir();now:=time.Now()
+ dir:=filepath.Join(t.TempDir(),"manager");now:=time.Now()
+ if e:=os.Mkdir(dir,0700);e!=nil{t.Fatal(e)}
  key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{t.Fatal(e)}
  l:=&sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(key.Public().(ed25519.PublicKey))}
  if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
