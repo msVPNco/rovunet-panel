@@ -61,6 +61,9 @@ jobs:
             if sudo test -f "$logs/$phase-runner.log"; then
               sudo grep -E '^Final signed acceptance stopped:' "$logs/$phase-runner.log" || true
               sudo ls -1 "$logs/$phase"
+              if sudo test -f "$logs/$phase/signed-menu-update.log"; then
+                sudo grep -iE "error|failed|post-update|rollback|recovery|status|update complete" "$logs/$phase/signed-menu-update.log" || true
+              fi
             fi
           done
       - name: Retain acceptance receipt
