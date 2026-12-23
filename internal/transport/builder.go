@@ -21,6 +21,11 @@ func RegenerateService(tunnel *config.TunnelConfig, cfg *config.Config) error {
 }
 
 func createService(tunnel *config.TunnelConfig, cfg *config.Config, preserve bool) error {
+	if tunnel.Transport == config.TransportNaive {
+		release, err := cfg.BeginSharedFrontWriter()
+		if err != nil { return err }
+		defer release()
+	}
 	// Units for panel-backed transports run the panel binary itself. When the
 	// installer was started from an uninstalled copy that path is not under
 	// /usr/local/bin, and the unit dies with 203/EXEC once it moves. Place the

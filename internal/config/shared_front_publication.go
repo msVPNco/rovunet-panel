@@ -108,6 +108,8 @@ func publishSharedFrontJournal(path string,j sharedFrontJournal)error{
 }
 // Prepare records both exact versions before changing either active file.
 // The current Config must have been loaded before the candidate was rendered.
+// A production caller must hold LockSharedFrontOperation from preflight through
+// runtime confirmation and Finish (also across recovery of a pending journal).
 func PrepareSharedFrontPublication(cfg *Config,frontPath,tag string,oldFront,newFront []byte)error{
  if cfg==nil||len(oldFront)==0||len(newFront)==0||len(oldFront)>sharedFrontFileLimit||len(newFront)>sharedFrontFileLimit||bytes.Equal(oldFront,newFront){return errors.New("invalid shared front candidate")}
  path:=cfg.Path()

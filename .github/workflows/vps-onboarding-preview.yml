@@ -17,12 +17,15 @@ on:
       - 'internal/config/persistence.go'
       - 'internal/config/quiesced_commit.go'
       - 'internal/config/shared_front_publication*.go'
+      - 'internal/config/shared_front_operation*.go'
       - 'internal/transport/shared_subscription_activation*.go'
       - 'internal/config/validation.go'
       - 'internal/transport/shared_subscription_route*.go'
       - 'internal/config/federation_pool.go'
       - 'internal/transport/vless.go'
       - 'internal/transport/naive.go'
+      - 'internal/transport/builder.go'
+      - 'internal/transport/shared_front_writer*.go'
       - 'internal/transport/federated_naive*.go'
       - 'internal/binary/federated_naive*.go'
       - 'internal/transport/federated_native_test.go'
@@ -51,7 +54,7 @@ jobs:
       - name: Test shared quota and coordinator reconciliation
         run: go test -race ./internal/sharedquota ./internal/federation ./internal/handlers ./cmd ./internal/config -run 'TestSharedQuota|TestSharedFrontRuntimeIdentity' -count=1 -v
       - name: Verify empty native systemd command and first real grant traffic
-        run: go test -race ./internal/transport ./internal/proxy -run 'TestSharedQuota|TestSharedSubscriptionActivationPlan|TestFiniteAndUnlimitedShareListenerWithoutBudgetBypass' -count=1 -v
+        run: go test -race ./internal/transport ./internal/proxy -run 'TestSharedQuota|TestSharedSubscriptionActivationPlan|TestRejectedCaddyConfigKeepsWorkingSubscriptionRoute|TestFiniteAndUnlimitedShareListenerWithoutBudgetBypass' -count=1 -v
       - name: Verify actual OpenSSH restricted management transport
         run: |
           if ! command -v sshd >/dev/null; then

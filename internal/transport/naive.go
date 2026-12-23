@@ -1,9 +1,13 @@
 package transport
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,17 +37,17 @@ func createNaiveService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 
 	// Build Caddyfile. Keep an earlier random decoy so a rewrite (e.g. a
 	// user change) doesn't flip the decoy site on every restart.
-	if tunnel.Naive.DecoyURL == "" {
-		if old, err := os.ReadFile(caddyfilePath); err == nil {
-			tunnel.Naive.DecoyURL = existingDecoy(string(old))
-		}
+	digest, err := cfg.WithSnapshotDigest()
+	if err != nil { return err }
+	old, exists, err := readManagedNaiveFile(caddyfilePath)
+	if err != nil { return err }
+	if tunnel.Naive.DecoyURL == "" && exists {
+		tunnel.Naive.DecoyURL = existingDecoy(string(old))
 	}
 	caddyfile,err := buildNaiveForConfig(tunnel,cfg)
- if err!=nil{return err}
-	if old, e := os.ReadFile(caddyfilePath); e == nil {
-		caddyfile = preserveLockedAuth(string(old), caddyfile)
-	}
-	if err := validateAndWriteCaddy(filepath.Join(config.DefaultBinDir, "caddy-naive"), caddyfilePath, []byte(caddyfile)); err != nil {
+	if err!=nil{return err}
+	if exists { caddyfile = preserveLockedAuth(string(old), caddyfile) }
+	if err := publishManagedNaive(cfg, digest, filepath.Join(config.DefaultBinDir, "caddy-naive"), caddyfilePath, old, exists, []byte(caddyfile)); err != nil {
 		return err
 	}
 
@@ -273,60 +277,68 @@ func existingDecoy(caddyfile string) string {
 // SyncNaive rewrites every NaiveProxy Caddyfile with the current users and
 // fronted VLESS paths, and restarts the service when it changed.
 func SyncNaive(cfg *config.Config) error {
-	var firstErr error
+	hasFront := false
 	for i := range cfg.Tunnels {
 		t := &cfg.Tunnels[i]
-		if t.Transport != config.TransportNaive || t.Naive == nil {
-			continue
-		}
+		if t.Transport == config.TransportNaive && t.Naive != nil { hasFront = true; break }
+	}
+	if !hasFront { return nil }
+	release, err := cfg.BeginSharedFrontWriter()
+	if err != nil { return err }
+	defer release()
+	digest,err:=cfg.WithSnapshotDigest();if err!=nil{return err}
+	var firstErr error
+	record := func(e error) { if firstErr == nil { firstErr = e } }
+	for i := range cfg.Tunnels {
+		t := &cfg.Tunnels[i]
+		if t.Transport != config.TransportNaive || t.Naive == nil { continue }
 		path := filepath.Join(config.TunnelDir(t.Tag), "Caddyfile")
-		old, err := os.ReadFile(path)
-		if err != nil {
-			continue // not installed on this host
-		}
-		if t.Naive.DecoyURL == "" {
-			t.Naive.DecoyURL = existingDecoy(string(old))
-		}
+		old, exists, err := readManagedNaiveFile(path)
+		if err != nil { record(err); continue }
+		if !exists { continue }
+		if t.Naive.DecoyURL == "" { t.Naive.DecoyURL = existingDecoy(string(old)) }
 		next,err := buildNaiveForConfig(t,cfg)
-  if err!=nil{if firstErr==nil{firstErr=err};continue}
+		if err != nil { record(err); continue }
 		next = preserveLockedAuth(string(old), next)
-		if next == string(old) {
-			continue
+		if next == string(old) { continue }
+		if err := publishManagedNaive(cfg,digest, filepath.Join(config.DefaultBinDir,"caddy-naive"),path,old,true,[]byte(next)); err != nil {
+			record(err); continue
 		}
-		// Validate a candidate first: a bad Caddyfile would take NaiveProxy
-		// (and everything it fronts) down on restart.
-		candidate := path + ".new"
-		if err := os.WriteFile(candidate, []byte(next), 0600); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		bin := filepath.Join(config.DefaultBinDir, "caddy-naive")
-		if outB, err := exec.Command(bin, "validate", "--config", candidate, "--adapter", "caddyfile").CombinedOutput(); err != nil {
-			_ = os.Remove(candidate)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("new Caddyfile rejected, kept the old one: %v: %s", err, lastLine(string(outB)))
-			}
-			continue
-		}
-		// Keep the old file's owner: with WARP, Caddy runs as its own user
-		if fi, err := os.Stat(path); err == nil {
-			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-				_ = os.Chown(candidate, int(st.Uid), int(st.Gid))
-			}
-		}
-		if err := os.Rename(candidate, path); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if err := service.Restart(service.TunnelServiceName(t.Tag)); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		if err := service.Restart(service.TunnelServiceName(t.Tag)); err != nil { record(err) }
 	}
 	return firstErr
+}
+
+// Capture a complete expected file (or absence) without following a symlink.
+// WARP-managed files may have a different owner; safefile.Write preserves it.
+func readManagedNaiveFile(path string)([]byte,bool,error){
+	f,e:=os.OpenFile(path,os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0)
+	if os.IsNotExist(e){return nil,false,nil}
+	if e!=nil{return nil,false,errors.New("managed Caddyfile unavailable")}
+	defer f.Close()
+	st,e:=f.Stat()
+	if e!=nil||!st.Mode().IsRegular()||st.Size()>16<<20{return nil,false,errors.New("unsafe managed Caddyfile")}
+	own,ok:=st.Sys().(*syscall.Stat_t)
+	if !ok||own.Nlink!=1{return nil,false,errors.New("unsafe managed Caddyfile")}
+	b,e:=io.ReadAll(io.LimitReader(f,(16<<20)+1))
+	if e!=nil||int64(len(b))!=st.Size(){return nil,false,errors.New("managed Caddyfile changed during read")}
+	return b,true,nil
+}
+
+// Validation runs outside the config lock. At publication, compare both
+// the exact persisted config snapshot and the old Caddyfile. Do not write
+// or restart from a stale renderer, even when validation took a long time.
+func publishManagedNaive(cfg *config.Config,digest [32]byte,bin,path string,old []byte,exists bool,next []byte)error{
+	if e:=validateCaddyCandidate(bin,path,next);e!=nil{return e}
+	configPath:=cfg.Path()
+	return cfg.WithCurrentFile(func()error{
+		if config.SharedFrontPublicationPending(configPath){return config.ErrSharedFrontPending}
+		raw,e:=os.ReadFile(configPath);if e!=nil||sha256.Sum256(raw)!=digest{return config.ErrConcurrentChange}
+		current,present,e:=readManagedNaiveFile(path)
+		if e!=nil{return e}
+		if present!=exists||!bytes.Equal(current,old){return config.ErrConcurrentChange}
+		return safefile.Write(path,next,0600)
+	})
 }
 
 func lastLine(s string) string {
@@ -351,6 +363,10 @@ func fileExists(p string) bool {
 // A rejected candidate must not remove the existing subscription route or
 // replace its healthy Caddyfile. Engine diagnostics may contain private data.
 func validateAndWriteCaddy(bin, path string, body []byte) error {
+	if e:=validateCaddyCandidate(bin,path,body);e!=nil{return e}
+	return safefile.Write(path,body,0600)
+}
+func validateCaddyCandidate(bin, path string, body []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".Caddyfile-validate-*")
 	if err != nil {
 		return err
@@ -366,7 +382,7 @@ func validateAndWriteCaddy(bin, path string, body []byte) error {
 	if err := exec.Command(bin, "validate", "--config", tmp.Name(), "--adapter", "caddyfile").Run(); err != nil {
 		return fmt.Errorf("Caddy rejected the private configuration; existing Caddyfile and subscription route were retained")
 	}
-	return safefile.Write(path, body, 0600)
+	return nil
 }
 
 func withV2Route(body string) string {
