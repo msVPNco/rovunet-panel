@@ -42,7 +42,8 @@ jobs:
           python3 scripts/verify-release.py --assets "$root/candidate" --tag v2.3.0 --commit "$SOURCE_COMMIT"
           gh release download v2.2.4 --repo "$GITHUB_REPOSITORY" --dir "$root/baseline" \
             -p 'RELEASE-MANIFEST.*' -p install.sh -p rovunet-linux-amd64 -p caddy-naive-linux-amd64 \
-            -p slipstream-server-linux-amd64 -p xray-linux-amd64 -p sing-box-linux-amd64
+            -p slipstream-server-linux-amd64 -p xray-linux-amd64 -p sing-box-linux-amd64 \
+            -p amneziawg-go-linux-amd64 -p awg-linux-amd64 -p mita-linux-amd64
           gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" --dir "$root/runtime" -p 'RELEASE-MANIFEST.*'
       - name: Run isolated signed fresh install and menu upgrade
         shell: bash
