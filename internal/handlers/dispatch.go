@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/msVPNco/rovunet-panel/internal/actions"
+	"github.com/msVPNco/rovunet-panel/internal/config"
 )
 
 type handlerFunc func(ctx *actions.Context) error
@@ -20,7 +22,29 @@ func Dispatch(id string, ctx *actions.Context) error {
 	if !ok {
 		return fmt.Errorf("no handler registered for action %q", id)
 	}
+	return dispatchWithSharedFrontMaintenance(id,ctx,fn)
+}
+
+func dispatchWithSharedFrontMaintenance(id string,ctx *actions.Context,fn handlerFunc)error{
+	if cfg,ok:=ctx.Config.(*config.Config);ok&&cfg!=nil&&sharedFrontMaintenanceAction(id){
+		release,err:=config.LockSharedFrontMaintenance(cfg.Path(),false)
+		if err!=nil{return err};defer release()
+		// An interactive menu may have been open before an activation.
+		if err=cfg.RefreshIfChanged();err!=nil {
+			if !os.IsNotExist(err)||(id!=actions.SystemInstall&&id!=actions.QuickWizard&&id!=actions.SystemRestore){return err}
+		}
+	}
 	return fn(ctx)
+}
+
+// Only actions known to be read-only bypass the maintenance lease. Backup,
+// share, diagnostics and doctor may publish, collect or repair state.
+func sharedFrontMaintenanceAction(id string)bool{
+	switch id{
+	case actions.TunnelStatus,actions.TunnelLogs,actions.RouterStatus,actions.ConfigExport:
+		return false
+	default:return true
+	}
 }
 
 func init() {

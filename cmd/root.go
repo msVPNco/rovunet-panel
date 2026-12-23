@@ -46,6 +46,8 @@ var rootCmd = &cobra.Command{
 		}
 		// post-update runs the migration itself, with its own error policy.
 		if cmd.Name() != "post-update" && migrate.Needed() && os.Geteuid() == 0 {
+			release,e:=config.LockSharedFrontMaintenance(config.DefaultConfigFile,false)
+			if e!=nil{return e};defer release()
 			return migrate.Run(func(s string) { fmt.Println(s) })
 		}
 		return nil
@@ -255,5 +257,6 @@ func loadOrDefaultConfig() (*config.Config, error) {
 
 // Execute runs the root command.
 func Execute() error {
+	guardSharedFrontDirectCommands(rootCmd)
 	return rootCmd.Execute()
 }
