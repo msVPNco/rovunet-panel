@@ -35,8 +35,8 @@ func runVPSAccounts(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
   state,e:=ops.List()
   if e!=nil||!state.Initialized{vpsText(w,i18n.VPSStateError);return nil}
   for i,a:=range state.Accounts{
-   status:=i18n.VPSAccountActive;if a.Revoked||a.Expired{status=i18n.VPSAccountStopped}
-   policy:=i18n.VPSAccountManual;if a.AllNodes{policy=i18n.VPSAccountAllNodes}
+   status:=i18n.Key(i18n.VPSAccountActive);if a.Revoked||a.Expired{status=i18n.VPSAccountStopped}
+   policy:=i18n.Key(i18n.VPSAccountManual);if a.AllNodes{policy=i18n.VPSAccountAllNodes}
    fmt.Fprintf(w,"%d) %s [%s] %s %s\n",i+1,vpsAccountName(a.Name),a.ID,i18n.T(status),i18n.T(policy))
    fmt.Fprintf(w,i18n.T(i18n.VPSAccountStats)+"\n",a.QuotaGB,a.ReservedGB,float64(a.UsedBytes)/(1<<30),a.Expires)
   }
