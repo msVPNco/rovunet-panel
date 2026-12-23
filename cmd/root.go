@@ -12,6 +12,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/menu"
 	"github.com/msVPNco/rovunet-panel/internal/migrate"
 	"github.com/msVPNco/rovunet-panel/internal/version"
+	"github.com/msVPNco/rovunet-panel/internal/vpsbootstrap"
 	"github.com/spf13/cobra"
 
 	// Register all actions
@@ -63,6 +64,8 @@ func init() {
 	rootCmd.AddCommand(&cobra.Command{Use: "upgrade-installed TARGET", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return handlers.UpgradeInstalled(args[0])
 	}})
+	rootCmd.AddCommand(&cobra.Command{Use: "vps-check", Short: "Read-only VPS SSH readiness check (preview)", Args: cobra.NoArgs, PersistentPreRunE: func(cmd *cobra.Command,args []string) error { return nil }, RunE: func(cmd *cobra.Command,args []string) error { return vpsbootstrap.InteractiveCheck(cmd.Context()) }})
+
 	// Register action-based subcommands
 	registerActionCommands()
 	registerReportCommands()

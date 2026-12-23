@@ -80,6 +80,7 @@ const (
 	MenuTunnels         = "menu.tunnels"
 	MenuUsers           = "menu.users"
 	MenuMaintenance     = "menu.maintenance"
+	MenuVPSPreview      = "menu.vps_preview"
 	MenuQuit            = "menu.quit"
 	MenuChoice          = "menu.choice"
 	MenuContinue        = "menu.continue"
@@ -146,6 +147,10 @@ var catalog = map[Key]map[Lang]string{
 	MenuMaintenance: {
 		EN: "Maintenance",
 		FA: "نگهداری",
+	},
+	MenuVPSPreview: {
+		EN: "VPS connection check (preview)",
+		FA: "بررسی اتصال VPS (آزمایشی)",
 	},
 	MenuQuit: {
 		EN: "Quit",

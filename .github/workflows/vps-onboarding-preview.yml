@@ -1,0 +1,32 @@
+name: VPS onboarding preview CI
+
+on:
+  push:
+    branches: ['feature/v2.3.0-vps-onboarding']
+    paths:
+      - 'internal/vpsbootstrap/**'
+      - 'internal/menu/**'
+      - 'internal/i18n/**'
+      - 'cmd/root.go'
+      - '.github/workflows/vps-onboarding-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ssh-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Test SSH identity, credential and read-only probe gates
+        run: go test -race ./internal/vpsbootstrap -count=1 -v
+      - name: Compile menu and run localization and menu regressions
+        run: go test ./internal/menu ./internal/i18n -count=1
+      - name: Compile the CLI without publication
+        run: go build -o "${RUNNER_TEMP}/rovunet" .
