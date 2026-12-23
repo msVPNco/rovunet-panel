@@ -230,6 +230,7 @@ func sharedNodesCommand()*cobra.Command{
   var key ed25519.PrivateKey
   if _,e=os.Lstat(path);os.IsNotExist(e){key,e=newSeed(path)}else if e==nil{key,e=readSeed(path)}
   if e!=nil{return e}
+  if e=safefile.SyncDir(nodeRoot);e!=nil{return e}
   fmt.Fprintln(c.OutOrStdout(),"node_id:",cfg.ServerID,"public_key:",base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)));return nil
  }}
  nodeInit.Flags().StringVar(&controllerKey,"controller-key","","Pinned coordinator public key (Base64)");_ = nodeInit.MarkFlagRequired("controller-key")
@@ -309,7 +310,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,create,allocate,release,revoke,renew,sync,status,link,serve,auto)
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newOnboardReadyCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto)
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}
