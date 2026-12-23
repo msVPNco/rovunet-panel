@@ -10,6 +10,7 @@ on:
       - 'cmd/root.go'
       - 'cmd/shared_front_maintenance*.go'
       - 'internal/handlers/dispatch.go'
+      - 'internal/handlers/publication_boot*.go'
       - 'internal/handlers/shared_front_maintenance*.go'
       - 'cmd/nodes_shared*.go'
       - 'internal/sharedquota/**'
