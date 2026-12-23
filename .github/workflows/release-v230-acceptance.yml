@@ -1,0 +1,60 @@
+name: Signed Rovunet v2.3.0 acceptance
+on:
+  push:
+    branches: [release-acceptance/v2.3.0]
+permissions:
+  contents: read
+jobs:
+  signed-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRAFT: '495291468'
+      SOURCE_COMMIT: 85ce4a4615f4b8c075d90fe9e22033fbfc6d2d9a
+      MANIFEST_HASH: 3c1940c698516e6f537e7d1e32b0b301fcba5913972eb8a3a7d27118536f7c7d
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Fetch and authenticate signed packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rovunet-v230"
+          mkdir -p "$root"/{candidate,baseline,runtime,evidence}
+          for attempt in {1..30}; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT" > "$root/draft.json"
+            if jq -e '[.assets[] | select(.state == "uploaded")] | length == 40' "$root/draft.json"; then
+              break
+            fi
+            sleep 10
+          done
+          jq -e '[.assets[] | select(.state == "uploaded")] | length == 40' "$root/draft.json"
+          jq -e --arg source "$SOURCE_COMMIT" '.draft and .tag_name == "v2.3.0" and .target_commitish == $source' "$root/draft.json"
+          jq -r '.assets[] | [.id,.name] | @tsv' "$root/draft.json" |
+            while IFS=$'\t' read -r id name; do
+              [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]+$ ]]
+              gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$root/candidate/$name"
+            done
+          printf '%s  %s\n' "$MANIFEST_HASH" "$root/candidate/RELEASE-MANIFEST.json" | sha256sum --check
+          python3 scripts/verify-release.py --assets "$root/candidate" --tag v2.3.0 --commit "$SOURCE_COMMIT"
+          gh release download v2.2.4 --repo "$GITHUB_REPOSITORY" --dir "$root/baseline" \
+            -p 'RELEASE-MANIFEST.*' -p install.sh -p rovunet-linux-amd64 -p caddy-naive-linux-amd64 \
+            -p slipstream-server-linux-amd64 -p xray-linux-amd64 -p sing-box-linux-amd64
+          gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" --dir "$root/runtime" -p 'RELEASE-MANIFEST.*'
+      - name: Run isolated signed fresh install and menu upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rovunet-v230"
+          sudo python3 -u scripts/test-signed-v230-update.py \
+            --candidate "$root/candidate" --baseline "$root/baseline" --runtime-metadata "$root/runtime" \
+            --work "$root/acceptance" --receipt "$root/evidence/ACCEPTANCE.json"
+      - name: Retain acceptance receipt
+        if: success()
+        run: sudo chmod a+r "$RUNNER_TEMP/rovunet-v230/evidence/ACCEPTANCE.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: v2.3.0-signed-acceptance
+          path: ${{ runner.temp }}/rovunet-v230/evidence/ACCEPTANCE.json
+          if-no-files-found: error
