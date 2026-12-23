@@ -86,6 +86,7 @@ func sharedVPSMenuOperations(dir string)menu.VPSOperations{
    return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Retire(id)})
   },
   Sync:boundedSync,
+  InstallService:func()error{if e:=root();e!=nil{return e};ctx,cancel:=context.WithTimeout(context.Background(),2*time.Minute);defer cancel();return installCoordinatorService(ctx,dir)},
   Check:func()error{return vpsbootstrap.InteractiveCheck(context.Background())},
  }
 }

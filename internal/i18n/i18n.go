@@ -89,6 +89,9 @@ const (
 	MenuUnknown         = "menu.unknown"
 
 	MenuVPSManage = "menu.vps_manage"
+	VPSInstallService = "vps.install_service"
+	VPSServiceConfirm = "vps.service_confirm"
+	VPSServiceInstalled = "vps.service_installed"
 	VPSActive = "vps.active"
 	VPSRetiredList = "vps.retired_list"
 	VPSNone = "vps.none"
@@ -162,6 +165,9 @@ const (
 )
 
 var catalog = map[Key]map[Lang]string{
+	VPSInstallService: {EN: "Enable persistent coordinator service", FA: "فعال‌سازی سرویس دائمی پنل مادر"},
+	VPSServiceConfirm: {EN: "Start the private loopback service at boot (yes/no)? No public route changes.", FA: "سرویس خصوصی هنگام بوت فعال شود؟ مسیر عمومی تغییر نمی‌کند (yes/بله)"},
+	VPSServiceInstalled: {EN: "Persistent private coordinator verified; public TLS route still required.", FA: "سرویس خصوصی دائمی تأیید شد؛ مسیر TLS عمومی هنوز لازم است."},
 	MenuVPSManage: {EN: "VPS management (preview)", FA: "مدیریت VPS (آزمایشی)"},
 	VPSActive: {EN: "Active roster", FA: "لیست سرورهای فعال"},
 	VPSRetiredList: {EN: "Removed nodes / unsettled reservations", FA: "سرورهای حذف‌شده / رزرو تسویه‌نشده"},

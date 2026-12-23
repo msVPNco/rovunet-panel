@@ -15,6 +15,7 @@ import (
  "net/http"
  "os"
  "os/exec"
+ "os/signal"
  "path/filepath"
  "regexp"
  "strconv"
@@ -318,7 +319,7 @@ func sharedNodesCommand()*cobra.Command{
  }}
  link.Flags().StringVar(&account,"account","","Account ID");_ = link.MarkFlagRequired("account")
  var listen string
- serve:=&cobra.Command{Use:"serve",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{return serveShared(c.Context(),dir,listen)}}
+ serve:=&cobra.Command{Use:"serve",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{ctx,stop:=signal.NotifyContext(c.Context(),os.Interrupt,syscall.SIGTERM);defer stop();return serveShared(ctx,dir,listen)}}
  serve.Flags().StringVar(&listen,"listen","127.0.0.1:17895","Explicit loopback listener behind authenticated TLS reverse proxy")
  var autoAccount string;var autoNodes []string;var autoChunk int64;var autoOff,autoAll bool
  auto:=&cobra.Command{Use:"auto",Short:"Opt into conservative automatic allocation of available quota",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
@@ -333,7 +334,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove)
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir))
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}

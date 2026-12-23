@@ -34,3 +34,11 @@ func TestVPSManagementInitializationAndLanguage(t *testing.T){
  if e:=runVPSMenu(bufio.NewReader(strings.NewReader("4\n1\n2\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
  if calls!=0||inits!=1{t.Fatal("corrupt state allowed mutation")}
 }
+
+func TestVPSPersistentServiceConfirmation(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.EN)
+ var w bytes.Buffer;calls:=0
+ ops:=VPSOperations{List:func()(VPSState,error){return VPSState{Initialized:true},nil},Init:func()error{return nil},Add:func(VPSAdd)error{return nil},Remove:func(string)error{return nil},Sync:func()error{return nil},Check:func()error{return nil},InstallService:func()error{calls++;return nil}}
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("6\nno\n6\nyes\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if calls!=1||!strings.Contains(w.String(),"public TLS route still required"){t.Fatal("persistent service confirmation or limitation missing")}
+}

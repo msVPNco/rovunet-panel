@@ -32,6 +32,7 @@ type VPSOperations struct {
  Remove func(string)error
  Sync func()error
  Check func()error
+ InstallService func()error
 }
 var VPSManager VPSOperations // wired in cmd, like Dispatcher
 
@@ -92,6 +93,7 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    fmt.Fprintln(w,"1) "+i18n.T(i18n.VPSAddNode))
    fmt.Fprintln(w,"2) "+i18n.T(i18n.VPSRemoveNode))
    fmt.Fprintln(w,"3) "+i18n.T(i18n.VPSSync))
+   if ops.InstallService!=nil{fmt.Fprintln(w,"6) "+i18n.T(i18n.VPSInstallService))}
   }else if e==nil{
    fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))
   }
@@ -119,6 +121,10 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    fmt.Fprintf(w,"%s [%s]\n",row.Host,row.ID)
    yes,e:=vpsYes(r,w,i18n.VPSRemoveConfirm);if e!=nil{return e};if !yes{continue}
    if ops.Remove(row.ID)!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSRemoved)}
+  case "6":
+   if ops.InstallService==nil{continue}
+   yes,e:=vpsYes(r,w,i18n.VPSServiceConfirm);if e!=nil{return e};if !yes{continue}
+   if ops.InstallService()!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSServiceInstalled)}
   case "3":
    if ops.Sync()!=nil{vpsText(w,i18n.VPSSyncIncomplete)}else{vpsText(w,i18n.VPSSynced)}
   }
