@@ -6,6 +6,8 @@ import("errors";"time")
 // when a node has gone offline. Order is the administrator's preference.
 type AutoPolicy struct {
  Nodes []string `json:"nodes"`
+ // AllNodes follows future enrolled nodes. Explicit lists remain fixed.
+ AllNodes bool `json:"all_nodes,omitempty"`
  ChunkGB int64 `json:"chunk_gb"`
 }
 func(l *Ledger) SetAuto(account string,policy *AutoPolicy)error{
@@ -18,7 +20,11 @@ func(l *Ledger) Rebalance(now time.Time)error{
  if e:=l.Validate();e!=nil{return e}
  for i:=range l.Accounts{
   a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||a.Expires<=now.Unix(){continue}
-  for _,node:=range a.Auto.Nodes{
+  nodes:=a.Auto.Nodes
+  if a.Auto.AllNodes{
+   nodes=make([]string,0,len(l.Nodes));for _,n:=range l.Nodes{nodes=append(nodes,n.ID)}
+  }
+  for _,node:=range nodes{
    occupied:=false
    for j:=range a.Grants{
     g:=&a.Grants[j]

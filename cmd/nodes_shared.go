@@ -283,15 +283,16 @@ func sharedNodesCommand()*cobra.Command{
  var listen string
  serve:=&cobra.Command{Use:"serve",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{return serveShared(c.Context(),dir,listen)}}
  serve.Flags().StringVar(&listen,"listen","127.0.0.1:17895","Explicit loopback listener behind authenticated TLS reverse proxy")
- var autoAccount string;var autoNodes []string;var autoChunk int64;var autoOff bool
+ var autoAccount string;var autoNodes []string;var autoChunk int64;var autoOff,autoAll bool
  auto:=&cobra.Command{Use:"auto",Short:"Opt into conservative automatic allocation of available quota",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
-  if autoOff&&(len(autoNodes)>0||autoChunk!=0){return errors.New("--off cannot be combined with a policy")}
+  if autoOff&&(len(autoNodes)>0||autoChunk!=0||autoAll){return errors.New("--off cannot be combined with a policy")}
   var policy *sharedquota.AutoPolicy
-  if !autoOff{policy=&sharedquota.AutoPolicy{Nodes:autoNodes,ChunkGB:autoChunk}}
+  if !autoOff{policy=&sharedquota.AutoPolicy{Nodes:autoNodes,ChunkGB:autoChunk,AllNodes:autoAll}}
   return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.SetAuto(autoAccount,policy)})
  }}
  auto.Flags().StringVar(&autoAccount,"account","","Account ID")
  auto.Flags().StringSliceVar(&autoNodes,"nodes",nil,"Ordered enrolled node IDs")
+ auto.Flags().BoolVar(&autoAll,"all-nodes",false,"Follow all current and future enrolled nodes (instead of --nodes)")
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")

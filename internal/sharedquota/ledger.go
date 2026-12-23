@@ -61,7 +61,7 @@ func (l *Ledger) Validate()error{
  for _,a:=range l.Accounts{
   if !federation.ID(a.ID)||!federation.ID(a.Period)||!federation.ID(a.Token)||accounts[a.ID]||tokens[a.Token]||strings.TrimSpace(a.Name)==""||len([]rune(a.Name))>120||a.QuotaGB<1||a.QuotaGB>MaxGB||a.Expires<=0||a.Revision<1||len(a.Grants)>256||len(a.History)>1000{return errors.New("invalid account state")}
   if a.Auto!=nil {
-   if a.Auto.ChunkGB<1||a.Auto.ChunkGB>MaxGB||len(a.Auto.Nodes)==0||len(a.Auto.Nodes)>32{return errors.New("invalid auto allocation policy")}
+   if a.Auto.ChunkGB<1||a.Auto.ChunkGB>MaxGB||(!a.Auto.AllNodes&&len(a.Auto.Nodes)==0)||(a.Auto.AllNodes&&len(a.Auto.Nodes)!=0)||len(a.Auto.Nodes)>32{return errors.New("invalid auto allocation policy")}
    seen:=map[string]bool{}
    for _,id:=range a.Auto.Nodes{if !nodes[id]||seen[id]{return errors.New("invalid auto allocation node")};seen[id]=true}
   }
