@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
+ "github.com/msVPNco/rovunet-panel/internal/federation"
 	"github.com/msVPNco/rovunet-panel/internal/keys"
 	"github.com/msVPNco/rovunet-panel/internal/quota"
 )
@@ -109,7 +110,8 @@ type VLESSServer struct {
 	users     atomic.Pointer[map[[16]byte]string] // id → username
 	limits    atomic.Pointer[map[[16]byte]int64]
 	finite    atomic.Pointer[map[[16]byte]bool]
-	usersStat atomic.Value // fileStamp of the last load
+	dedicated atomic.Bool // once dedicated, never admit ordinary users on this running listener
+ usersStat atomic.Value // fileStamp of the last load
 
 	httpSrv      *http.Server
 	serveContext context.Context
@@ -194,7 +196,22 @@ func (s *VLESSServer) ReloadUsers() (int, error) {
 	users := make(map[[16]byte]string, len(cfg.Users))
 	limits := make(map[[16]byte]int64)
 	finite := make(map[[16]byte]bool)
-	for _, u := range cfg.Users {
+ var dedicatedBinding *config.SQLiteBinding
+ for _,tun:=range cfg.Tunnels{
+  if tun.Enabled&&tun.VLESS!=nil&&tun.VLESS.Path==s.opts.Path&&tun.VLESS.FederationPool!=nil{
+   s.dedicated.Store(true)
+   dedicatedBinding=tun.VLESS.FederationPool
+  }
+ }
+ dedicated:=s.dedicated.Load()
+ dedicatedOK:=!dedicated
+ if dedicated&&dedicatedBinding!=nil&&s.opts.QuotaStore!=nil{
+  canonical:=config.CanonicalFederationPool(cfg.Path(),cfg.ServerID)
+  dedicatedOK=*dedicatedBinding==canonical&&s.opts.QuotaStore.MatchesBinding(canonical.Directory,cfg.ServerID,canonical.Store)
+ }
+ for _, u := range cfg.Users {
+  if dedicated&&(!dedicatedOK||!federation.ID(u.FederationGrant)||u.Donation||u.QuotaGB<=0||u.SQLiteMeter==nil||*u.SQLiteMeter!=*dedicatedBinding){continue}
+
 		if u.Expired(time.Now()) || (u.QuotaGB > 0 && config.FiniteUpgradePending(s.opts.UsersFile, u.Username)) {
 			continue
 		}
@@ -214,6 +231,7 @@ func (s *VLESSServer) ReloadUsers() (int, error) {
 	s.users.Store(&users)
 	s.usersStat.Store(fileStamp{st.ModTime(), st.Size()})
 	s.dropRevoked(users)
+ if !dedicatedOK{return 0,errors.New("dedicated native quota authority unavailable")}
 	return len(users), nil
 }
 

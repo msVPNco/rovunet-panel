@@ -81,3 +81,16 @@ func TestSharedQuotaEmptyPoolRejectsExistingOrUnsafeNode(t *testing.T){
   entries,e:=os.ReadDir(target);ok16(t,e);if len(entries)!=0{t.Fatal("symlink target changed")}
  })
 }
+
+func TestSharedQuotaEmptyPoolBindingIsDurable(t *testing.T){
+ c:=freshSharedQuotaConfig(t)
+ ctx:=context.Background()
+ ok16(t,BindEmptyFederationNative(ctx,c,true))
+ fresh,e:=config.LoadFrom(c.Path());ok16(t,e)
+ native:=fresh.GetTunnel("vless")
+ b:=config.CanonicalFederationPool(c.Path(),c.ServerID)
+ if native==nil||native.VLESS.FederationPool==nil||*native.VLESS.FederationPool!=b||len(fresh.Users)!=0{t.Fatal("empty native authority not persisted")}
+ ok16(t,BindEmptyFederationNative(ctx,fresh,false))
+ ok16(t,os.Rename(filepath.Dir(b.Directory),filepath.Dir(b.Directory)+".retained"))
+ if BindEmptyFederationNative(ctx,fresh,true)==nil{t.Fatal("persisted binding allowed pool recreation")}
+}

@@ -68,6 +68,15 @@ func buildVLESSExecStart(tunnel *config.TunnelConfig, cfg *config.Config) (strin
 		"--block-ports", v.ResolvedBlockPorts(),
 	}
 	var sqlBinding *config.SQLiteBinding
+ if v.FederationPool!=nil{
+  b:=config.CanonicalFederationPool(cfg.Path(),cfg.ServerID)
+  front:=cfg.VLESSFront(tunnel)
+  if *v.FederationPool!=b||front==nil||!front.Enabled{return "",fmt.Errorf("dedicated native quota pool or enabled front mismatch")}
+  for _,u:=range cfg.Users{
+   if !u.Expired(time.Now())&&(u.QuotaGB<=0||u.SQLiteMeter==nil||*u.SQLiteMeter!=b){return "",fmt.Errorf("dedicated native listener cannot serve unbound or unlimited users")}
+  }
+  sqlBinding=&b
+ }
 	for _, u := range cfg.Users {
 		if u.SQLiteMeter != nil && u.QuotaGB > 0 && !u.Expired(time.Now()) {
 			if sqlBinding == nil {

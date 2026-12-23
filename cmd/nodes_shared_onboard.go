@@ -77,9 +77,9 @@ func newPrepareEmptyPoolCommand()*cobra.Command{
   cfg,e:=config.Load();if e!=nil{return errors.New("candidate configuration unavailable")}
   unlock,e:=lockDirectoryContext(c.Context(),nodeRoot);if e!=nil{return e};defer unlock()
   if e=prepareEmptyPoolState(nodeRoot,cfg.ServerID,func(mayCreate bool)error{
-   return handlers.PrepareEmptyFederationPool(c.Context(),cfg,mayCreate)
+   return handlers.BindEmptyFederationNative(c.Context(),cfg,mayCreate)
   });e!=nil{return e}
-  fmt.Fprintln(c.OutOrStdout(),"dedicated finite quota pool available");return nil
+  fmt.Fprintln(c.OutOrStdout(),"dedicated finite quota pool bound; regenerate native service before enrollment");return nil
  }}
 }
 

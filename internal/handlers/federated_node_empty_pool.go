@@ -47,9 +47,13 @@ func PrepareEmptyFederationPool(ctx context.Context,cfg *config.Config,mayCreate
     }
    }
    if !fronted{return errors.New("enabled native TLS-fronted quota listener required")}
-   dir:=finiteLedgerDirectory(cfg,path)
-   id:=digest([]byte(cfg.ServerID+"/finite-pool-v1"))[:32]
-   return ensureEmptyFederationStore(ctx,dir,cfg.ServerID,id,mayCreate)
+   binding:=config.CanonicalFederationPool(path,cfg.ServerID)
+   if native.VLESS.FederationPool!=nil{
+    if *native.VLESS.FederationPool!=binding{return errors.New("dedicated native pool binding drift")}
+    // The configuration itself is also a durable receipt.
+    mayCreate=false
+   }
+   return ensureEmptyFederationStore(ctx,binding.Directory,cfg.ServerID,binding.Store,mayCreate)
   })
  })
 }
@@ -92,4 +96,23 @@ func ensureEmptyFederationStore(ctx context.Context,dir,server,id string,mayCrea
  // Reopen using the canonical store identity after publication.
  s,e=quota.Open(ctx,dir,server,id);if e!=nil{return e}
  return s.Close()
+}
+
+// BindEmptyFederationNative makes the existing sealed pool an explicit input
+// to the generated native systemd unit. No user is needed to select strict
+// mode. Save is a CAS, so a concurrent account/config change is not lost.
+func BindEmptyFederationNative(ctx context.Context,cfg *config.Config,mayCreate bool)error{
+ if e:=PrepareEmptyFederationPool(ctx,cfg,mayCreate);e!=nil{return e}
+ b:=config.CanonicalFederationPool(cfg.Path(),cfg.ServerID)
+ for i:=range cfg.Tunnels{
+  t:=&cfg.Tunnels[i]
+  if !t.Enabled||t.VLESS==nil{continue}
+  if t.VLESS.FederationPool!=nil{
+   if *t.VLESS.FederationPool!=b{return errors.New("dedicated native pool binding drift")}
+   return cfg.VerifyCurrentSnapshot()
+  }
+  t.VLESS.FederationPool=&b
+  return cfg.Save()
+ }
+ return errors.New("required native quota listener missing")
 }

@@ -33,6 +33,10 @@ func (n FederatedNode) pool(r sharedquota.NodeRecord,ready bool)(*quota.Store,co
  if ready&&native==nil{return nil,config.SQLiteBinding{},"",fmt.Errorf("strict native quota listener required")}
  dir:=finiteLedgerDirectory(c,c.Path())
  binding:=config.SQLiteBinding{Directory:dir,Store:digest([]byte(c.ServerID+"/finite-pool-v1"))[:32]}
+ if native!=nil&&native.VLESS.FederationPool!=nil{
+  canonical:=config.CanonicalFederationPool(c.Path(),c.ServerID)
+  if *native.VLESS.FederationPool!=canonical||binding!=canonical{return nil,binding,"",fmt.Errorf("dedicated native pool binding drift")}
+ }
  for _,u:=range c.Users{
   if ready&&u.QuotaGB>0&&(u.SQLiteMeter==nil||*u.SQLiteMeter!=binding){return nil,binding,"",fmt.Errorf("complete the native finite-account migration before federation")}
  }
@@ -124,7 +128,12 @@ func (federationQuiet) Print(string){}
 func(n FederatedNode) CheckReadiness(ctx context.Context,node string)error{
  return n.checkReadiness(node,func(name string)error{
   c,cancel:=context.WithTimeout(ctx,10*time.Second);defer cancel()
-  if e:=exec.CommandContext(c,"systemctl","is-active","--quiet",service.TunnelServiceName(name)+".service").Run();e!=nil{return fmt.Errorf("required tunnel service not active")}
+  unit:=service.TunnelServiceName(name)+".service"
+  if e:=exec.CommandContext(c,"systemctl","is-active","--quiet",unit).Run();e!=nil{return fmt.Errorf("required tunnel service not active")}
+  if t:=n.Cfg.GetTunnel(name);t!=nil&&t.VLESS!=nil{
+   b:=config.SQLiteBinding{Directory:finiteLedgerDirectory(n.Cfg,n.Cfg.Path()),Store:digest([]byte(n.Cfg.ServerID+"/finite-pool-v1"))[:32]}
+   return verifyNativeMainProcess(c,unit,n.Cfg,t,b)
+  }
   return nil
  })
 }

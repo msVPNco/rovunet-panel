@@ -183,6 +183,8 @@ type VLESSConfig struct {
 	// VLESS path on its own port (443) with its real Let's Encrypt
 	// certificate. The VLESS server then listens on localhost only.
 	Front string `json:"front,omitempty"`
+ // FederationPool pins a dedicated strict native listener even before its first grant.
+ FederationPool *SQLiteBinding `json:"federation_pool,omitempty"`
 }
 
 // Fronted reports whether the tunnel is served through a NaiveProxy Caddy.
