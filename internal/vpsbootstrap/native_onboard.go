@@ -71,16 +71,34 @@ func nativeCommandTimeout(command string)time.Duration{
 // doesn't use the older signed v2.2.4 artifact as a compatible candidate.
 // The caller still MUST reconnect key-only and gate ledger enrollment.
 func PrepareNativeCompatibleNode(ctx context.Context,r NativeBootstrapRequest,digest string,controller ed25519.PublicKey,confirm ConfirmHost,password Password,prove NodeProof,management ManagementKey)(CompatibleNode,error){
+ return prepareNativeCandidateNode(ctx,r,digest,"",controller,confirm,password,prove,management)
+}
+
+// PrepareNativeCompatibleNodeWithCandidate adds no-replace upload of the
+// exact independently trusted local preview artifact before configuration.
+// This is an explicit development/onboarding path, not production signing.
+func PrepareNativeCompatibleNodeWithCandidate(ctx context.Context,r NativeBootstrapRequest,digest,path string,controller ed25519.PublicKey,confirm ConfirmHost,password Password,prove NodeProof,management ManagementKey)(CompatibleNode,error){
+ if path==""{return CompatibleNode{},errors.New("candidate file is required")}
+ return prepareNativeCandidateNode(ctx,r,digest,path,controller,confirm,password,prove,management)
+}
+func prepareNativeCandidateNode(ctx context.Context,r NativeBootstrapRequest,digest,path string,controller ed25519.PublicKey,confirm ConfirmHost,password Password,prove NodeProof,management ManagementKey)(CompatibleNode,error){
  r,e:=r.canonical();if e!=nil{return CompatibleNode{},e}
  if !validCandidateHash(digest)||len(controller)!=ed25519.PublicKeySize||prove==nil||management==nil{return CompatibleNode{},errors.New("trusted candidate digest and onboarding callbacks required")}
  addr,e:=endpoint(r.IP);if e!=nil{return CompatibleNode{},e}
+ var candidate nativeCandidate
+ timeout:=13*time.Minute
+ if path!=""{
+  candidate,e=loadNativeCandidate(path,digest);if e!=nil{return CompatibleNode{},e}
+  timeout=19*time.Minute
+ }
  var result CompatibleNode
- e=withVerifiedClientPinned(ctx,addr,confirm,password,13*time.Minute,func(client *ssh.Client,raw net.Conn,host ssh.PublicKey)error{
+ e=withVerifiedClientPinned(ctx,addr,confirm,password,timeout,func(client *ssh.Client,raw net.Conn,host ssh.PublicKey)error{
   p,e:=probeClient(client,raw);if e!=nil{return e}
-  if p.Fresh||!p.Systemd||!p.Tools{return errors.New("trusted installed candidate, supported Linux systemd and prerequisites required; no configuration changed")}
+  if !p.Systemd||!p.Tools||(p.Fresh&&path==""){return errors.New("trusted candidate, supported Linux systemd and prerequisites required; no configuration changed")}
   run:=func(command string,input []byte,limit int)([]byte,error){
-   return candidateSessionTimeout(client,raw,command,input,limit,nativeCommandTimeout(command))
+   return candidateSessionTimeout(client,raw,command,input,limit,nativeCandidateTimeout(command))
   }
+  if path!=""{if e=deliverNativeCandidate(run,candidate,p.Architecture);e!=nil{return e}}
   var err error
   result,err=prepareNativeCompatible(run,r,digest,controller,prove,func()(ssh.PublicKey,error){return management(host)},func(key ssh.PublicKey)error{_,e:=installManagementKey(client,raw,key);return e})
   return err

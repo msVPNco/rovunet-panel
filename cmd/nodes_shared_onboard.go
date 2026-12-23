@@ -64,9 +64,9 @@ func newOnboardReadyCommand(dir *string)*cobra.Command{return newOnboardCommand(
 func newOnboardNativeCommand(dir *string)*cobra.Command{return newOnboardCommand(dir,true)}
 
 func newOnboardCommand(dir *string,native bool)*cobra.Command{
- var ip,digest,fingerprint,domain,email string
+ var ip,digest,fingerprint,domain,email,candidateFile string
  use,short:="onboard-ready","Enroll an already prepared dedicated candidate (preview; no service installation)"
- if native{use,short="onboard-native","Configure and enroll a fresh dedicated VPS with an independently trusted candidate already installed (preview)"}
+ if native{use,short="onboard-native","Configure and enroll a fresh dedicated VPS using an independently trusted candidate (preview)"}
  command:=&cobra.Command{Use:use,Short:short,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   tty,e:=os.OpenFile("/dev/tty",os.O_RDWR,0);if e!=nil{return errors.New("onboarding requires an interactive terminal")}
   isTTY:=term.IsTerminal(int(tty.Fd()));tty.Close();if !isTTY{return errors.New("onboarding requires an interactive terminal")}
@@ -85,7 +85,12 @@ func newOnboardCommand(dir *string,native bool)*cobra.Command{
   }
   var result vpsbootstrap.CompatibleNode
   if native{
-   result,e=vpsbootstrap.PrepareNativeCompatibleNode(c.Context(),vpsbootstrap.NativeBootstrapRequest{IP:ip,Domain:domain,ACMEEmail:email},digest,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
+   request:=vpsbootstrap.NativeBootstrapRequest{IP:ip,Domain:domain,ACMEEmail:email}
+   if candidateFile!=""{
+    result,e=vpsbootstrap.PrepareNativeCompatibleNodeWithCandidate(c.Context(),request,digest,candidateFile,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
+   }else{
+    result,e=vpsbootstrap.PrepareNativeCompatibleNode(c.Context(),request,digest,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
+   }
   }else{
    result,e=vpsbootstrap.PrepareCompatibleNode(c.Context(),ip,digest,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
   }
@@ -102,6 +107,7 @@ func newOnboardCommand(dir *string,native bool)*cobra.Command{
  command.Flags().StringVar(&fingerprint,"fingerprint","","Exact SSH SHA256 fingerprint from provider console")
  for _,name:=range []string{"ip","sha256","fingerprint"}{_ = command.MarkFlagRequired(name)}
  if native{
+  command.Flags().StringVar(&candidateFile,"candidate-file","","Local exact trusted preview ELF to upload without replacing an installation; omission requires it already installed")
   command.Flags().StringVar(&domain,"domain","","Explicit owner-controlled DNS hostname already pointing to the VPS")
   command.Flags().StringVar(&email,"acme-email","","Explicit owner-authorized ACME contact email")
   for _,name:=range []string{"domain","acme-email"}{_ = command.MarkFlagRequired(name)}

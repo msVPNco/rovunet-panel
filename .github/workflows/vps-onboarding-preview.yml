@@ -90,6 +90,15 @@ jobs:
           mkdir -m 700 "${RUNNER_TEMP}/native-systemd-fixture"
           bash -n internal/vpsbootstrap/test-native-systemd-fixture.sh
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-native-systemd-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "${RUNNER_TEMP}/native-systemd-fixture.test" "${RUNNER_TEMP}/native-systemd-fixture"
+      - name: Prove exact candidate transfer and interrupted publication over real OpenSSH
+        run: |
+          if ! command -v sshd >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          go test -c ./internal/vpsbootstrap -o "${RUNNER_TEMP}/native-upload-fixture.test"
+          bash -n internal/vpsbootstrap/test-native-candidate-fixture.sh
+          sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-native-candidate-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/native-upload-fixture.test"
       - name: Validate remote bootstrap shell syntax
         run: |
           bash -n internal/vpsbootstrap/prepare-signed.sh
