@@ -45,6 +45,7 @@ type Account struct{
  Grants []Allocation `json:"grants"`
  Auto *AutoPolicy `json:"auto,omitempty"`
  History []PeriodSummary `json:"history,omitempty"`
+ Legacy *LegacyEscrow `json:"legacy_escrow,omitempty"`
 }
 type Ledger struct{
  Version int `json:"version"`
@@ -77,10 +78,10 @@ func(l *Ledger) RecordHealth(id string,ready bool,now time.Time)error{
 }
 func (l *Ledger) Account(id string)*Account{for i:=range l.Accounts{if l.Accounts[i].ID==id{return &l.Accounts[i]}};return nil}
 func (a *Account) Allocation(id string)*Allocation{for i:=range a.Grants{if a.Grants[i].Grant.ID==id{return &a.Grants[i]}};return nil}
-func (a Account) ReservedGB()int64{var n int64;for _,g:=range a.Grants{if g.State=="closed"{n+=g.Charged}else{n+=g.Grant.GB}};return n}
+func (a Account) ReservedGB()int64{var n int64;if a.Legacy!=nil{if !a.Legacy.Ready{return a.QuotaGB};n=a.Legacy.LocalGB};for _,g:=range a.Grants{if g.State=="closed"{n+=g.Charged}else{n+=g.Grant.GB}};return n}
 func (a Account) AvailableGB()int64{return a.QuotaGB-a.ReservedGB()}
-func (a Account) Confirmed()int64{var n int64;for _,g:=range a.Grants{if g.Last!=nil{n+=g.Last.Confirmed}};return n}
-func (a Account) Pending()int64{var n int64;for _,g:=range a.Grants{if g.Last!=nil&&g.State!="closed"{n+=g.Last.Pending}};return n}
+func (a Account) Confirmed()int64{var n int64;if a.Legacy!=nil{n=a.Legacy.Confirmed};for _,g:=range a.Grants{if g.Last!=nil{n+=g.Last.Confirmed}};return n}
+func (a Account) Pending()int64{var n int64;if a.Legacy!=nil{n=a.Legacy.Pending};for _,g:=range a.Grants{if g.Last!=nil&&g.State!="closed"{n+=g.Last.Pending}};return n}
 func (l *Ledger) Validate()error{
  if l.Version!=1||!federation.ID(l.Controller)||len(l.Nodes)>256||len(l.Accounts)>1000{return errors.New("invalid coordinator state")}
  nodes,keys:=map[string]bool{},map[string]bool{}
@@ -89,6 +90,7 @@ func (l *Ledger) Validate()error{
  for _,n:=range l.Nodes{if !n.Retired{activeNodes++};if !federation.ID(n.ID)||len(n.PublicKey)!=32||nodes[n.ID]||keys[string(n.PublicKey)]||n.Port<1||n.Port>65535||n.Host==""||n.SSHKey==""||n.KnownHosts==""{return errors.New("invalid or duplicate enrolled node")};if n.Health==""{if n.HealthAt!=0||n.HealthEpoch!=0{return errors.New("invalid unverified node health")}}else if (n.Health!="ready"&&n.Health!="unavailable")||n.HealthAt<=0||n.HealthEpoch<=0{return errors.New("invalid node health")};epochs[n.ID]=n.HealthEpoch;nodes[n.ID]=true;keys[string(n.PublicKey)]=true}
  if activeNodes>32{return errors.New("too many active nodes")}
  accounts,tokens,grants:=map[string]bool{},map[string]bool{},map[string]bool{}
+ legacyOperations:=map[string]bool{};periods:=map[string]int{};for _,a:=range l.Accounts{periods[a.Period]++}
  for _,a:=range l.Accounts{
   if !federation.ID(a.ID)||!federation.ID(a.Period)||!federation.ID(a.Token)||accounts[a.ID]||tokens[a.Token]||strings.TrimSpace(a.Name)==""||len([]rune(a.Name))>120||a.QuotaGB<1||a.QuotaGB>MaxGB||a.Expires<=0||a.Revision<1||len(a.Grants)>256||len(a.History)>1000{return errors.New("invalid account state")}
   if a.Auto!=nil {
@@ -98,6 +100,7 @@ func (l *Ledger) Validate()error{
   }
   accounts[a.ID]=true;tokens[a.Token]=true
   var reserved int64
+  if a.Legacy!=nil{if e:=validateLegacyEscrow(a);e!=nil{return e};if legacyOperations[a.Legacy.Operation]||periods[a.Period]!=1{return errors.New("duplicate legacy operation or period")};legacyOperations[a.Legacy.Operation]=true;if a.Legacy.Ready{reserved=a.Legacy.LocalGB}else{reserved=a.QuotaGB}}
   for _,g:=range a.Grants{
    s:=g.Grant
    if s.Validate()!=nil||s.Controller!=l.Controller||s.Account!=a.ID||s.Period!=a.Period||s.Expires!=a.Expires||!nodes[s.Node]||grants[s.ID]||g.Charged<0||g.Charged>s.GB||g.HealthEpoch<0||g.HealthEpoch>epochs[s.Node]||(g.HealthEpoch>0&&g.Last==nil){return errors.New("invalid allocation binding")}
@@ -142,7 +145,7 @@ func (l *Ledger) CreateAllNodes(name string,gb,chunk int64,expires,now time.Time
  return id,nil
 }
 func (l *Ledger) Allocate(account,node string,gb int64,now time.Time)(string,error){
- a:=l.Account(account);if a==nil||l.Node(node)==nil||l.Node(node).Retired||a.Revoked||a.Expires<=now.Unix()||gb<1||gb>a.AvailableGB(){return "",errors.New("allocation exceeds available account credit or account is inactive")}
+ a:=l.Account(account);if a==nil||l.Node(node)==nil||l.Node(node).Retired||a.Revoked||(a.Legacy!=nil&&!a.Legacy.Ready)||a.Expires<=now.Unix()||gb<1||gb>a.AvailableGB(){return "",errors.New("allocation exceeds available account credit or account is inactive")}
  for _,g:=range a.Grants{if g.Grant.Node==node&&g.State!="closed"{return "",errors.New("release the node's existing grant before replacing it")}}
  g:=Grant{ID:ID(),Controller:l.Controller,Node:node,Account:a.ID,Period:a.Period,GB:gb,Expires:a.Expires}
  a.Grants=append(a.Grants,Allocation{Grant:g,State:"pending"});a.Revision++
@@ -153,13 +156,13 @@ func (l *Ledger) Release(account,grant string)error{
  g:=a.Allocation(grant);if g.State!="closed"&&g.State!="closing"{g.State="closing";a.Revision++};return nil
 }
 func (l *Ledger) Revoke(account string)error{
- a:=l.Account(account);if a==nil{return errors.New("account not found")}
+ a:=l.Account(account);if a==nil{return errors.New("account not found")};if a.Legacy!=nil{return errors.New("legacy account requires coordinated local and remote revocation")}
  if !a.Revoked{a.Revoked=true;a.Revision++}
  for i:=range a.Grants{if a.Grants[i].State!="closed"{a.Grants[i].State="closing"}}
  return nil
 }
 func (l *Ledger) Renew(account string,gb int64,expires time.Time,now time.Time)error{
- a:=l.Account(account);if a==nil||gb<1||gb>MaxGB||!expires.After(now){return errors.New("invalid renewal")}
+ a:=l.Account(account);if a==nil||gb<1||gb>MaxGB||!expires.After(now){return errors.New("invalid renewal")};if a.Legacy!=nil{return errors.New("legacy account requires coordinated local and remote renewal")}
  if !a.Revoked&&a.Expires>now.Unix(){return errors.New("revoke previous period before renewal")}
  for _,g:=range a.Grants{if g.State!="closed"{return errors.New("old grants must acknowledge closure before renewing")}}
  a.History=append(a.History,PeriodSummary{a.Period,a.QuotaGB,a.Confirmed(),a.ReservedGB()})
@@ -190,12 +193,15 @@ func (l *Ledger) Apply(q Request,r Report,now time.Time)error{
 // Feed is the coordinator publication boundary. A fresh signed grant
 // receipt in the current health epoch is required after any outage.
 func(l *Ledger) Feed(account,platform string,now time.Time)([]byte,error){
- a:=l.Account(account);if a==nil{return nil,errors.New("account not found")}
+ a:=l.Account(account);if a==nil{return nil,errors.New("account not found")};if a.Legacy!=nil{return nil,errors.New("legacy subscription requires combined authority")}
+ return l.visibleRemoteFeed(a,platform,now)
+}
+func(l *Ledger) visibleRemoteFeed(a *Account,platform string,now time.Time)([]byte,error){
  visible:=*a;visible.Grants=nil
  for _,g:=range a.Grants{if n:=l.Node(g.Grant.Node);n!=nil&&n.Ready(now)&&g.HealthEpoch==n.HealthEpoch{visible.Grants=append(visible.Grants,g)}}
  return visible.feed(platform,now,true)
 }
-func (a Account) Feed(platform string,now time.Time)([]byte,error){return a.feed(platform,now,false)}
+func (a Account) Feed(platform string,now time.Time)([]byte,error){if a.Legacy!=nil{return nil,errors.New("legacy subscription requires combined authority")};return a.feed(platform,now,false)}
 func (a Account) feed(platform string,now time.Time,allowEmpty bool)([]byte,error){
  if a.Revoked||a.Expires<=now.Unix(){return nil,errors.New("account stopped")}
  if platform!="android"&&platform!="windows"{return nil,errors.New("invalid platform")}
@@ -234,6 +240,7 @@ type Status struct{
 }
 func (a Account) Status(controller string,now time.Time)Status{
  state:="active";if a.Revoked||a.Expires<=now.Unix(){state="expired"}else if a.Confirmed()>=a.QuotaGB*GiB{state="limit_reached"}
+ if a.Legacy!=nil{controller=a.Legacy.Server}
  return Status{1,controller,a.ID,a.Period,state,time.Unix(a.Expires,0).UTC().Format(time.RFC3339),a.QuotaGB*GiB,a.Confirmed(),"partial",nil,now.UTC().Format(time.RFC3339),a.Revision}
 }
 func (a Account) Summary()string{return fmt.Sprintf("%s %s: %d GiB total, %d GiB reserved/charged, %d GiB assignable, %d bytes confirmed, %d pending",a.ID,a.Name,a.QuotaGB,a.ReservedGB(),a.AvailableGB(),a.Confirmed(),a.Pending())}

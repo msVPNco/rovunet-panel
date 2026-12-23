@@ -146,6 +146,7 @@ func verifiedVPSAccountLinks(ctx context.Context,dir,id string)([]string,error){
  if e=checkInstalledSharedFront(ctx,tag,t.Domain,filepath.Join(config.TunnelDir(tag),"Caddyfile"));e!=nil{return nil,e}
  l,_,e:=loadManager(dir);if e!=nil{return nil,e};a:=l.Account(id)
  if a==nil||a.Revoked||a.Expires<=time.Now().Unix()||!federation.ID(a.Token){return nil,errors.New("account is not active")}
+ if a.Legacy!=nil{return nil,errors.New("use the existing legacy link; combined authority required")}
  if owns,e:=legacyOwnsSubscriptionToken(config.DefaultConfigFile,a.Token);e!=nil||owns{return nil,errors.New("subscription authority conflict")}
  public,local,done:=sharedFrontProbeClients(t.Domain);defer done()
  for _,suffix:=range sharedFrontProbeSuffixes{

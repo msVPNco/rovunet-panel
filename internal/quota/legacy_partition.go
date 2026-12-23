@@ -66,3 +66,13 @@ func (s *Store) PartitionLegacyNative(ctx context.Context,k Key,op string,expect
  if !current.Partitioned||current.Limit!=localLimit||current.Expires!=expires||current.Confirmed<expected.Confirmed||current.Sequence<=expected.Sequence{return LegacyNativeBalance{},ErrConflict}
  return current,nil
 }
+
+// Existing lifecycle shortcuts cannot reset a partition's local budget while
+// remote escrow might still be outstanding. A coordinated migration lifecycle
+// must explicitly settle both authorities before replacing the period.
+func rejectLegacyPartition(ctx context.Context,c *sql.Conn,k Key)error{
+ var exists int
+ if e:=c.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM receipts WHERE account=? AND kind=?)",k.Account,legacyPartitionKind).Scan(&exists);e!=nil{return e}
+ if exists!=0{return ErrConflict}
+ return nil
+}

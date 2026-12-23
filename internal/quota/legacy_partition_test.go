@@ -33,6 +33,11 @@ func TestSharedQuotaLegacyNativePartition(t *testing.T){
  if e=s.ReserveNative(ctx,k,"over","up",1);e==nil{t.Fatal("local cap bypassed")}
  must(t,s.Settle(ctx,k,"rest",465))
  if e=s.NewPeriod(ctx,k,1000);e==nil{t.Fatal("old limit reopened")}
+ if e=s.Renew(ctx,k,"legacy-renew","replacement",1000);e==nil{t.Fatal("uncoordinated renewal replaced escrow")}
+ if e=s.CarryPeriod(ctx,k,"legacy-carry","replacement");e==nil{t.Fatal("uncoordinated carry replaced escrow")}
+ if e=s.CloseFederatedPeriod(ctx,k,"legacy-close",600,expiry);e==nil{t.Fatal("uncoordinated closure accepted")}
+ if e=s.Observe(ctx,k,"legacy-sample","core","epoch","up",0,10,1,false);e==nil{t.Fatal("new sampled authority accepted")}
+ if e=s.ImportOpening(ctx,cp(k));e==nil{t.Fatal("new opening balance accepted")}
  recovered,e:=Open(ctx,dir,"test-server","test-store");must(t,e);defer recovered.Close()
  after,e:=recovered.InspectLegacyNative(ctx,k);must(t,e)
  if after.Confirmed!=600||after.Pending!=0||after.Limit!=600||!after.Partitioned{t.Fatal("partition lost after reopen")}

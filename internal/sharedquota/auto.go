@@ -11,7 +11,7 @@ type AutoPolicy struct {
  ChunkGB int64 `json:"chunk_gb"`
 }
 func(l *Ledger) SetAuto(account string,policy *AutoPolicy)error{
- a:=l.Account(account);if a==nil{return errors.New("account not found")}
+ a:=l.Account(account);if a==nil{return errors.New("account not found")};if a.Legacy!=nil{return errors.New("legacy account requires coordinated policy change")}
  old:=a.Auto;a.Auto=policy
  if e:=l.Validate();e!=nil{a.Auto=old;return e}
  a.Revision++;return nil
@@ -23,7 +23,7 @@ func(l *Ledger) RebalanceReady(now time.Time)error{return l.rebalance(now,true)}
 func(l *Ledger) rebalance(now time.Time,requireReady bool)error{
  if e:=l.Validate();e!=nil{return e}
  for i:=range l.Accounts{
-  a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||a.Expires<=now.Unix(){continue}
+  a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||(a.Legacy!=nil&&!a.Legacy.Ready)||a.Expires<=now.Unix(){continue}
   nodes:=a.Auto.Nodes
   if a.Auto.AllNodes{
    nodes=make([]string,0,len(l.Nodes));for _,n:=range l.Nodes{nodes=append(nodes,n.ID)}

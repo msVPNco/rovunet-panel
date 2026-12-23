@@ -185,6 +185,9 @@ func subscriptionHandlerWithLegacy(dir,legacyPath string)http.Handler{
   l,_,e:=loadManager(dir);if e!=nil{http.Error(w,"coordinator unavailable",http.StatusServiceUnavailable);return}
   for _,a:=range l.Accounts{
    if subtle.ConstantTimeCompare([]byte(token),[]byte(a.Token))!=1{continue}
+   // An account staged/imported from legacy must never fall back to a
+   // remote-only status or feed, even if its old static files disappear.
+   if a.Legacy!=nil{http.NotFound(w,r);return}
    // Until a reviewed migration explicitly transfers authority, a token
    // still owned by an active or archived local account can never disclose
    // coordinator credentials, even when its static resource is absent.
@@ -327,6 +330,7 @@ func sharedNodesCommand()*cobra.Command{
  }}
  link:=&cobra.Command{Use:"link",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   l,_,e:=loadManager(dir);if e!=nil{return e};a:=l.Account(account);if a==nil{return errors.New("account not found")}
+  if a.Legacy!=nil{return errors.New("use the existing legacy subscription URL; combined authority required")}
   fmt.Fprintln(c.OutOrStdout(),"/sub/"+a.Token+".json");fmt.Fprintln(c.OutOrStdout(),"/sub/"+a.Token+".windows.json");return nil
  }}
  link.Flags().StringVar(&account,"account","","Account ID");_ = link.MarkFlagRequired("account")
