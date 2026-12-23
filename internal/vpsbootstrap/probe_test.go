@@ -40,9 +40,14 @@ func TestProbeStrictResponse(t *testing.T) {
 	if _,e:=io.Copy(&b,strings.NewReader(strings.Repeat("x",513))); e==nil { t.Fatal("unbounded output") }
 }
 
-type sshFixture struct { addr, fingerprint string; passwords, commands atomic.Int32 }
+type sshFixture struct { addr, fingerprint string; passwords, commands, prepares atomic.Int32; payloadOK atomic.Bool }
 
 func fixture(t *testing.T, response string) *sshFixture {
+	t.Helper()
+	return fixtureWithPrepare(t, response, "", 0)
+}
+
+func fixtureWithPrepare(t *testing.T, response, preparation string, prepExit uint32) *sshFixture {
 	t.Helper()
 	_,key,e:=ed25519.GenerateKey(rand.Reader); if e!=nil { t.Fatal(e) }
 	signer,e:=ssh.NewSignerFromKey(key); if e!=nil { t.Fatal(e) }
@@ -66,13 +71,21 @@ func fixture(t *testing.T, response string) *sshFixture {
 			ch,reqs,e:=incoming.Accept(); if e!=nil{return}
 			for req:=range reqs {
 				var payload struct{Command string}
-				if req.Type!="exec" || ssh.Unmarshal(req.Payload,&payload)!=nil || payload.Command!=probeCommand {
+				if req.Type!="exec" || ssh.Unmarshal(req.Payload,&payload)!=nil || (payload.Command!=probeCommand && (preparation=="" || payload.Command!=prepareCommand)) {
 					_ = req.Reply(false,nil);continue
 				}
-				f.commands.Add(1)
 				_ = req.Reply(true,nil)
-				_,_ = io.WriteString(ch,response)
-				_,_ = ch.SendRequest("exit-status",false,ssh.Marshal(struct{Status uint32}{0}))
+				if payload.Command == probeCommand {
+					f.commands.Add(1)
+					_,_ = io.WriteString(ch,response)
+					_,_ = ch.SendRequest("exit-status",false,ssh.Marshal(struct{Status uint32}{0}))
+				} else {
+					f.prepares.Add(1)
+					data, e := io.ReadAll(io.LimitReader(ch, int64(len(prepareScript)+1)))
+					f.payloadOK.Store(e == nil && string(data) == prepareScript)
+					_,_ = io.WriteString(ch,preparation)
+					_,_ = ch.SendRequest("exit-status",false,ssh.Marshal(struct{Status uint32}{prepExit}))
+				}
 				_ = ch.Close()
 				break
 			}
@@ -108,4 +121,38 @@ func TestWrongPasswordDoesNotProbeOrLeak(t *testing.T) {
 	f:=fixture(t,"x86_64\nfresh\nsystemd\ntools\n")
 	_,e:=checkAddress(context.Background(),f.addr,func(string)(bool,error){return true,nil},func()(string,error){return "wrong-fixture-secret",nil})
 	if e==nil || strings.Contains(e.Error(),"wrong-fixture-secret") || f.commands.Load()!=0 || f.passwords.Load()!=1 { t.Fatal("failed authentication leaked or ran a command") }
+}
+
+func TestPrepareUsesOneVerifiedConnection(t *testing.T) {
+	f:=fixtureWithPrepare(t,"x86_64\nfresh\nsystemd\ntools\n","prepared\n",0)
+	r,e:=prepareAddress(context.Background(),f.addr,func(fp string)(bool,error){return fp==f.fingerprint,nil},func()(string,error){return "fixture-only",nil})
+	if e!=nil || r.Architecture!="amd64" || r.AlreadyPrepared || f.passwords.Load()!=1 || f.commands.Load()!=1 || f.prepares.Load()!=1 || !f.payloadOK.Load() {
+		t.Fatalf("signed preparation exchange failed: %v %v",r,e)
+	}
+}
+
+func TestPrepareRecognizesExactRetryResponse(t *testing.T) {
+	f:=fixtureWithPrepare(t,"aarch64\nexisting\nsystemd\ntools\n","already-prepared\n",0)
+	r,e:=prepareAddress(context.Background(),f.addr,func(fp string)(bool,error){return fp==f.fingerprint,nil},func()(string,error){return "fixture-only",nil})
+	if e!=nil || r.Architecture!="arm64" || !r.AlreadyPrepared || f.passwords.Load()!=1 || !f.payloadOK.Load() { t.Fatalf("retry response: %v %v",r,e) }
+}
+
+func TestPrepareMissingToolsNeverSendsScript(t *testing.T) {
+	f:=fixtureWithPrepare(t,"x86_64\nfresh\nsystemd\nno-tools\n","prepared\n",0)
+	_,e:=prepareAddress(context.Background(),f.addr,func(string)(bool,error){return true,nil},func()(string,error){return "fixture-only",nil})
+	if e==nil || f.prepares.Load()!=0 { t.Fatal("missing tools did not fail before preparation") }
+}
+
+func TestPrepareRejectsHostBeforePassword(t *testing.T) {
+	f:=fixtureWithPrepare(t,"x86_64\nfresh\nsystemd\ntools\n","prepared\n",0)
+	_,e:=prepareAddress(context.Background(),f.addr,func(string)(bool,error){return false,nil},func()(string,error){t.Error("password requested for rejected host"); return "fixture-only",nil})
+	if e==nil || f.passwords.Load()!=0 || f.commands.Load()!=0 || f.prepares.Load()!=0 { t.Fatal("unverified prepare proceeded") }
+}
+
+func TestPrepareRejectsFailedOrUnexpectedOutput(t *testing.T) {
+	for _,test:=range []struct{out string; status uint32}{{"fixture-secret\n",1},{"fixture-secret\n",0},{"prepared\n",1}} {
+		f:=fixtureWithPrepare(t,"x86_64\nfresh\nsystemd\ntools\n",test.out,test.status)
+		r,e:=prepareAddress(context.Background(),f.addr,func(string)(bool,error){return true,nil},func()(string,error){return "fixture-only",nil})
+		if e==nil || strings.Contains(e.Error(),"fixture-secret") || r.Architecture!="" { t.Fatal("failed preparation passed or leaked output") }
+	}
 }

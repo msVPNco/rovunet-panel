@@ -45,3 +45,32 @@ func InteractiveCheck(ctx context.Context) error {
 	}
 	return nil
 }
+
+
+// InteractivePrepare is an explicit CLI preview, not the general VPS menu.
+// It never configures services or adds the VPS to the coordinator.
+func InteractivePrepare(ctx context.Context) error {
+	if os.Geteuid() != 0 { return errors.New("run the VPS preparation as root") }
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil { return errors.New("VPS preparation requires a real terminal") }
+	isTTY := term.IsTerminal(int(tty.Fd()))
+	tty.Close()
+	if !isTTY { return errors.New("VPS preparation requires a real terminal") }
+	fmt.Println(label("Preview: prepare signed binary only; no node enrollment or account setup.", "پیش‌نمایش: فقط آماده‌سازی باینری امضاشده؛ بدون ثبت نود یا ایجاد حساب."))
+	ip, err := prompt.String(label("VPS IP", "آدرس IP سرور"), "")
+	if err != nil { return err }
+	if ip == "" { return nil }
+	ok, err := prompt.Confirm(label("Prepare the signed v2.2.4 binary on this dedicated VPS?", "باینری امضاشدهٔ v2.2.4 روی این VPS اختصاصی آماده شود؟"))
+	if err != nil { return err }
+	if !ok { return nil }
+	result, err := Prepare(ctx, ip, func(fp string) (bool, error) {
+		fmt.Println(label("SSH host fingerprint (verify with the VPS provider before accepting):", "اثر انگشت SSH را پیش از تأیید با پنل ارائه‌دهنده تطبیق دهید:"))
+		fmt.Println(fp)
+		return prompt.Confirm(label("Fingerprint verified?", "اثر انگشت را تطبیق دادید؟"))
+	}, func() (string,error) {
+		return prompt.Password(label("VPS root password (not saved)", "رمز root سرور (ذخیره نمی‌شود)"))
+	})
+	if err != nil { return err }
+	fmt.Println(label("Exact signed binary prepared; no service, node or subscription changes.", "باینری دقیق امضاشده آماده است؛ هیچ سرویس، نود یا سابسکریپشنی تغییر نکرده است."), result.Architecture)
+	return nil
+}

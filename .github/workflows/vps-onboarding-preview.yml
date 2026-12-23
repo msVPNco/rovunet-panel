@@ -16,7 +16,7 @@ permissions:
 jobs:
   ssh-preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -24,9 +24,32 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.27.5'
-      - name: Test SSH identity, credential and read-only probe gates
+      - name: Test SSH identity, credentials, preflight and signed preparation exchange
         run: go test -race ./internal/vpsbootstrap -count=1 -v
       - name: Compile menu and run localization and menu regressions
         run: go test ./internal/menu ./internal/i18n -count=1
       - name: Compile the CLI without publication
         run: go build -o "${RUNNER_TEMP}/rovunet" .
+
+  signed-binary-fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate remote bootstrap shell syntax
+        run: |
+          bash -n internal/vpsbootstrap/prepare-signed.sh
+          bash -n internal/vpsbootstrap/test-signed-fixture.sh
+      - name: Verify actual signed installer and binary on isolated ${{ matrix.architecture }}
+        run: |
+          sudo unshare --mount --fork -- /bin/bash internal/vpsbootstrap/test-signed-fixture.sh "$PWD/internal/vpsbootstrap/prepare-signed.sh"

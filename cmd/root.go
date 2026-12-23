@@ -65,6 +65,7 @@ func init() {
 		return handlers.UpgradeInstalled(args[0])
 	}})
 	rootCmd.AddCommand(&cobra.Command{Use: "vps-check", Short: "Read-only VPS SSH readiness check (preview)", Args: cobra.NoArgs, PersistentPreRunE: func(cmd *cobra.Command,args []string) error { return nil }, RunE: func(cmd *cobra.Command,args []string) error { return vpsbootstrap.InteractiveCheck(cmd.Context()) }})
+	rootCmd.AddCommand(&cobra.Command{Use: "vps-prepare", Short: "Prepare only the signed VPS binary (preview; no enrollment)", Args: cobra.NoArgs, PersistentPreRunE: func(cmd *cobra.Command,args []string) error { return nil }, RunE: func(cmd *cobra.Command,args []string) error { return vpsbootstrap.InteractivePrepare(cmd.Context()) }})
 
 	// Register action-based subcommands
 	registerActionCommands()
