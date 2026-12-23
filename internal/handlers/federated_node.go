@@ -3,7 +3,10 @@ package handlers
 import (
  "context"
  "fmt"
+ "net"
+ "strconv"
  "os/exec"
+ "path/filepath"
  "time"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
@@ -132,9 +135,19 @@ func(n FederatedNode) CheckReadiness(ctx context.Context,node string)error{
   if e:=exec.CommandContext(c,"systemctl","is-active","--quiet",unit).Run();e!=nil{return fmt.Errorf("required tunnel service not active")}
   if t:=n.Cfg.GetTunnel(name);t!=nil&&t.VLESS!=nil{
    b:=config.SQLiteBinding{Directory:finiteLedgerDirectory(n.Cfg,n.Cfg.Path()),Store:digest([]byte(n.Cfg.ServerID+"/finite-pool-v1"))[:32]}
-   return verifyNativeMainProcess(c,unit,n.Cfg,t,b)
+   if e:=verifyNativeMainProcess(c,unit,n.Cfg,t,b);e!=nil{return e}
+   return verifyNativeLoopback(c,unit,t.VLESS.Port)
   }
-  return nil
+  if t:=n.Cfg.GetTunnel(name);t!=nil&&t.Naive!=nil{
+   for i:=range n.Cfg.Tunnels{
+    native:=&n.Cfg.Tunnels[i]
+    if native.VLESS!=nil&&native.VLESS.Front==name&&native.VLESS.FederationPool!=nil{
+     if e:=verifyDedicatedFrontProcess(c,unit,filepath.Join(config.TunnelDir(name),"Caddyfile"));e!=nil{return e}
+    }
+   }
+   return verifyPublicTLSAt(c,net.JoinHostPort("127.0.0.1",strconv.Itoa(t.Naive.Port)),t.Domain,nil)
+  }
+  return fmt.Errorf("unexpected readiness service")
  })
 }
 func(n FederatedNode) checkReadiness(node string,active func(string)error)error{

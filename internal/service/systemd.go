@@ -37,8 +37,8 @@ type Unit struct {
 	BindPaths       []string
 }
 
-// Create writes a systemd unit file and reloads the daemon.
-func Create(u *Unit) error {
+// RenderUnit produces the exact bytes used for managed unit publication.
+func RenderUnit(u *Unit) string {
 	content := fmt.Sprintf(`[Unit]
 Description=%s
 After=%s
@@ -89,8 +89,13 @@ LogRateLimitBurst=100
 
 	content += "\n[Install]\nWantedBy=multi-user.target\n"
 
-	path := filepath.Join(systemdDir, u.Name+".service")
-	if err := safefile.Write(path, []byte(content), 0644); err != nil {
+	return content
+}
+
+// Create writes a systemd unit file and reloads the daemon.
+func Create(u *Unit) error {
+ path:=filepath.Join(systemdDir,u.Name+".service")
+	if err := safefile.Write(path, []byte(RenderUnit(u)), 0644); err != nil {
 		return fmt.Errorf("write unit file: %w", err)
 	}
 

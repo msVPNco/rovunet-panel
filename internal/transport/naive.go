@@ -88,6 +88,7 @@ func createNaiveService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 		Environment:  env,
 	}
 
+ if isDedicatedNaive(tunnel,cfg){unit=dedicatedNaiveUnit(tunnel,selfPath,caddyfilePath)}
 	return service.Apply(unit, preserve)
 }
 

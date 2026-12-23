@@ -19,6 +19,8 @@ on:
       - 'internal/transport/federated_naive*.go'
       - 'internal/binary/federated_naive*.go'
       - 'internal/transport/federated_native_test.go'
+      - 'internal/transport/federated_native_services*.go'
+      - 'internal/service/systemd.go'
       - 'internal/proxy/vless.go'
       - 'internal/proxy/federated_native_test.go'
       - '.github/workflows/vps-onboarding-preview.yml'

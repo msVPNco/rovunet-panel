@@ -159,3 +159,16 @@ func newPrepareNativeEngineCommand()*cobra.Command{
   return nil
  }}
 }
+
+func newStartNativeServicesCommand()*cobra.Command{
+ return &cobra.Command{Use:"start-native-services",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if _,e:=os.Lstat(filepath.Join(nodeRoot,"empty-pool.server"));e!=nil{return errors.New("dedicated pool receipt required")}
+  unlock,e:=lockDirectoryContext(c.Context(),nodeRoot);if e!=nil{return e};defer unlock()
+  cfg,e:=config.Load();if e!=nil{return e}
+  saved,e:=privateRead(filepath.Join(nodeRoot,"empty-pool.server"),64)
+  if e!=nil||string(saved)!=cfg.ServerID{return errors.New("dedicated pool identity receipt mismatch")}
+  if e=handlers.StartNativeFederationServices(c.Context());e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"dedicated native services active; public TLS readiness still required before enrollment")
+  return nil
+ }}
+}

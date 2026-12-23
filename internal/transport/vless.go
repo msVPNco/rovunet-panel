@@ -28,6 +28,7 @@ func createVLESSService(tunnel *config.TunnelConfig, cfg *config.Config, preserv
 		Restart:    "always",
 	}
 
+ if tunnel.VLESS.FederationPool!=nil{unit=dedicatedVLESSUnit(tunnel,execStart)}
 	return service.Apply(unit, preserve)
 }
 
