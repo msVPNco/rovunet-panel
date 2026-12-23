@@ -110,6 +110,34 @@ func sharedVPSMenuOperations(dir string)menu.VPSOperations{
    if e:=root();e!=nil{return menu.VPSLegacyAudit{},e};if dir!=managerRoot{return menu.VPSLegacyAudit{},errors.New("canonical installed coordinator required")}
    cfg,e:=config.Load();if e!=nil{return menu.VPSLegacyAudit{},e};l,_,e:=loadManager(dir);if e!=nil{return menu.VPSLegacyAudit{},e};return legacyVPSAudit(cfg,l),nil
   },
+  LegacyInventory:func()([]menu.VPSLegacyRow,*menu.VPSLegacyPlan,error){
+   if e:=root();e!=nil{return nil,nil,e};if dir!=managerRoot{return nil,nil,errors.New("canonical installed coordinator required")}
+   j,e:=readLegacyCutover(dir);if e!=nil{return nil,nil,e}
+   if j!=nil{s:=j.Stage;return nil,&menu.VPSLegacyPlan{ID:s.Account,Operation:s.Operation,Expires:time.Unix(s.Expires,0).UTC().Format(time.RFC3339),TotalGB:s.TotalGB,LocalGB:s.LocalGB,RemoteGB:s.TotalGB-s.LocalGB,Confirmed:s.Confirmed},nil}
+   cfg,e:=config.Load();if e!=nil||config.LegacyPartitionPending(config.DefaultConfigFile){return nil,nil,errors.New("installed legacy state unavailable")}
+   var rows []menu.VPSLegacyRow
+   for _,u:=range cfg.Users{if u.QuotaGB>1&&u.SQLiteMeter!=nil&&u.SharedLegacyOperation==""&&!u.Donation&&u.FederationGrant==""&&federation.ID(u.AccountID){rows=append(rows,menu.VPSLegacyRow{ID:u.AccountID,Name:u.Username,TotalGB:int64(u.QuotaGB)})}}
+   return rows,nil,nil
+  },
+  LegacyPlan:func(id string,gb int64)(menu.VPSLegacyPlan,error){
+   var view menu.VPSLegacyPlan
+   if e:=root();e!=nil{return view,e};if dir!=managerRoot{return view,errors.New("canonical installed coordinator required")}
+   j,e:=readLegacyCutover(dir);if e!=nil||j!=nil{return view,errors.New("migration pending")}
+   cfg,e:=config.Load();if e!=nil||cfg.SharedSubscriptionFront==""||cfg.ValidateImported()!=nil||config.LegacyPartitionPending(config.DefaultConfigFile){return view,errors.New("installed shared front unavailable")}
+   l,_,e:=loadManager(dir);if e!=nil{return view,e}
+   ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+   p,e:=planLegacyMigration(ctx,cfg,l,id,gb,time.Now());if e!=nil{return view,e}
+   if e=cfg.VerifyCurrentSnapshot();e!=nil{return view,e}
+   return menu.VPSLegacyPlan{ID:p.Account,Operation:sharedquota.ID(),Expires:time.Unix(p.Expires,0).UTC().Format(time.RFC3339),TotalGB:p.TotalGB,LocalGB:p.LocalGB,RemoteGB:p.RemoteGB,Confirmed:p.Baseline.Confirmed},nil
+  },
+  LegacyMigrate:func(p menu.VPSLegacyPlan)error{
+   if e:=root();e!=nil{return e}
+   return runVPSMenuCommand(context.Background(),dir,"migrate-legacy","--account="+p.ID,"--operation="+p.Operation,fmt.Sprintf("--local-gb=%d",p.LocalGB),"--confirm")
+  },
+  LegacyCancel:func(p menu.VPSLegacyPlan)error{
+   if e:=root();e!=nil{return e}
+   return runVPSMenuCommand(context.Background(),dir,"cancel-legacy-stage","--account="+p.ID,"--operation="+p.Operation,"--confirm")
+  },
   Check:func()error{return vpsbootstrap.InteractiveCheck(context.Background())},
  }
 }

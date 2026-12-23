@@ -68,8 +68,7 @@ func combinedLegacyResponseSnapshot(ctx context.Context,legacyPath string,l *sha
  expires,e:=time.Parse(time.RFC3339,u.ExpiresAt);if e!=nil||expires.Unix()!=a.Expires{return nil,errors.New("local expiry differs")}
  if e=handlers.CheckLegacyNativeExport(cfg,*u);e!=nil{return nil,e}
  ctx,cancel:=context.WithTimeout(ctx,5*time.Second);defer cancel()
- db,e:=quota.Open(ctx,u.SQLiteMeter.Directory,x.Server,x.Store);if e!=nil{return nil,e};defer db.Close()
- b,e:=db.InspectPartitionedLegacy(ctx,quota.Key{Account:a.ID,Period:a.Period},x.Operation);if e!=nil{return nil,e}
+ b,e:=quota.ReadPartitionedLegacy(ctx,u.SQLiteMeter.Directory,x.Server,x.Store,quota.Key{Account:a.ID,Period:a.Period},x.Operation);if e!=nil{return nil,e}
  p:=sharedquota.LocalPartitionProof{Account:a.ID,Period:a.Period,Server:b.Server,Store:b.Store,Operation:b.PartitionOperation,Limit:b.Limit,Confirmed:b.Confirmed,Pending:b.Pending,Sequence:b.Sequence,Expires:b.Expires}
  // The request owns its loaded ledger snapshot. No HTTP request writes quota
  // authority or the coordinator state; a later durable observation cannot

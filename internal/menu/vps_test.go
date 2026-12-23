@@ -64,3 +64,24 @@ func TestVPSSharedAccountAndFrontMenu(t *testing.T){
  state.FrontState="pending"
  if e:=runVPSMenu(bufio.NewReader(strings.NewReader("7\nno\n7\nyes\n0\n")),&w,ops);e!=nil||recovered!=1{t.Fatal("recovery confirmation failed",e)}
 }
+
+func TestVPSLegacyMigrationMenu(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.EN)
+ id:=strings.Repeat("a",32);op:=strings.Repeat("b",32)
+ plan:=VPSLegacyPlan{ID:id,Operation:op,TotalGB:5,LocalGB:2,RemoteGB:3,Confirmed:500,Expires:"2027-01-01T00:00:00Z"}
+ var pending *VPSLegacyPlan
+ plans,migrations,cancels,syncs:=0,0,0,0
+ ops:=VPSOperations{
+  List:func()(VPSState,error){return VPSState{Initialized:true,FrontState:"enabled",FrontTag:"naive"},nil},Init:func()error{return nil},Add:func(VPSAdd)error{return nil},Remove:func(string)error{return nil},Sync:func()error{syncs++;return nil},Check:func()error{return nil},
+  LegacyInventory:func()([]VPSLegacyRow,*VPSLegacyPlan,error){return []VPSLegacyRow{{ID:id,Name:"fixture",TotalGB:5}},pending,nil},
+  LegacyPlan:func(got string,gb int64)(VPSLegacyPlan,error){plans++;if got!=id||gb!=2{t.Fatal("wrong account or split")};return plan,nil},
+  LegacyMigrate:func(got VPSLegacyPlan)error{migrations++;if got!=plan{t.Fatal("wrong operation")};return nil},
+  LegacyCancel:func(got VPSLegacyPlan)error{cancels++;if got!=plan{t.Fatal("wrong pending operation")};return nil},
+ }
+ var w bytes.Buffer
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("10\n2\n10\n1\n5\n10\n1\n2\nno\n10\n1\n2\nyes\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if plans!=2||migrations!=1||cancels!=0||syncs!=1{t.Fatal("migration confirmation or invalid selection differed")}
+ pending=&plan
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("10\n2\nno\n10\n1\nyes\n10\n2\nyes\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if plans!=2||migrations!=2||cancels!=1||syncs!=2{t.Fatal("pending operation was not recovered exactly")}
+}

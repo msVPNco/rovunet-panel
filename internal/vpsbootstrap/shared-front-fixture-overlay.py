@@ -27,7 +27,7 @@ def overlay(rel, old, new):
 ns = "/run/netns/rovunet-shared-front-fixture"
 overlay("internal/service/systemd.go",
         'content += "\\n[Install]\\nWantedBy=multi-user.target\\n"',
-        'if u.Name == "rovunet-naive" { content += "NetworkNamespacePath=' + ns + '\\n" }\n\tcontent += "\\n[Install]\\nWantedBy=multi-user.target\\n"')
+        'if u.Name == "rovunet-naive" || u.Name == "rovunet-vless" { content += "NetworkNamespacePath=' + ns + '\\n" }\n\tcontent += "\\n[Install]\\nWantedBy=multi-user.target\\n"')
 overlay("cmd/nodes_shared_service.go",
         "ReadWritePaths=/var/lib/rovunet-quota/federation-manager\n[Install]",
         "ReadWritePaths=/var/lib/rovunet-quota/federation-manager\nNetworkNamespacePath=" + ns + "\n[Install]")

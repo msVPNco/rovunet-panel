@@ -41,6 +41,10 @@ type VPSOperations struct {
  RevokeAccount func(string)error
  RenewAccount func(string,int64,int)error
  LegacyAudit func()(VPSLegacyAudit,error)
+ LegacyInventory func()([]VPSLegacyRow,*VPSLegacyPlan,error)
+ LegacyPlan func(string,int64)(VPSLegacyPlan,error)
+ LegacyMigrate func(VPSLegacyPlan)error
+ LegacyCancel func(VPSLegacyPlan)error
 }
 var VPSManager VPSOperations // wired in cmd, like Dispatcher
 
@@ -108,6 +112,7 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    }
    if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{fmt.Fprintln(w,"8) "+i18n.T(i18n.VPSAccounts))}
    if ops.LegacyAudit!=nil{fmt.Fprintln(w,"9) "+i18n.T(i18n.VPSLegacyAudit))}
+   if state.FrontState=="enabled"&&ops.LegacyInventory!=nil&&ops.LegacyPlan!=nil&&ops.LegacyMigrate!=nil&&ops.LegacyCancel!=nil{fmt.Fprintln(w,"10) "+i18n.T(i18n.VPSLegacyMigrate))}
   }else if e==nil{
    fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))
   }
@@ -143,6 +148,8 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{if e=runVPSAccounts(r,w,ops);e!=nil{return e}}
   case "9":
    if ops.LegacyAudit!=nil{audit,e:=ops.LegacyAudit();if e!=nil{vpsText(w,i18n.VPSActionFailed)}else{fmt.Fprintf(w,i18n.T(i18n.VPSLegacySummary)+"\n",audit.Active,audit.Archived,audit.BoundFinite,audit.UnboundFinite,audit.UnlimitedOrSpecial,audit.IdentityConflict);vpsText(w,i18n.VPSLegacyNoChange)}}
+  case "10":
+   if state.FrontState=="enabled"&&ops.LegacyInventory!=nil&&ops.LegacyPlan!=nil&&ops.LegacyMigrate!=nil&&ops.LegacyCancel!=nil{if e=runVPSLegacyMigration(r,w,ops);e!=nil{return e}}
   case "6":
    if ops.InstallService==nil{continue}
    yes,e:=vpsYes(r,w,i18n.VPSServiceConfirm);if e!=nil{return e};if !yes{continue}

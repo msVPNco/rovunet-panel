@@ -28,6 +28,9 @@ func TestSharedQuotaLegacyNativePartition(t *testing.T){
  if !out.Partitioned||out.Key!=k||out.Confirmed!=135||out.Pending!=0||out.Limit!=600||out.Expires!=expiry||out.Sequence!=b.Sequence+1{t.Fatal("partition did not preserve existing identity/usage")}
  if proof,e:=s.InspectPartitionedLegacy(ctx,k,"cut");e!=nil||proof!=out||proof.PartitionOperation!="cut"{t.Fatal("partition receipt not readable",e)}
  if _,e=s.InspectPartitionedLegacy(ctx,k,"foreign-cut");e==nil{t.Fatal("foreign partition receipt accepted")}
+ if proof,e:=ReadPartitionedLegacy(ctx,dir,"test-server","test-store",k,"cut");e!=nil||proof!=out{t.Fatal("read-only partition proof differs",e)}
+ if _,e:=ReadPartitionedLegacy(ctx,dir,"test-server","foreign",k,"cut");e==nil{t.Fatal("read-only foreign database accepted")}
+ if _,e:=ReadPartitionedLegacy(ctx,dir,"test-server","test-store",k,"foreign-cut");e==nil{t.Fatal("read-only foreign receipt accepted")}
  if retry,e:=s.PartitionLegacyNative(ctx,k,"cut",b,600,expiry);e!=nil||retry!=out{t.Fatal("exact retry failed",e)}
  if _,e=s.PartitionLegacyNative(ctx,k,"cut",b,601,expiry);e==nil{t.Fatal("changed replay accepted")}
  if _,e=s.PartitionLegacyNative(ctx,k,"cut-again",out,500,expiry);e==nil{t.Fatal("second partition accepted")}

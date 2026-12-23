@@ -3,6 +3,10 @@ package quota
 import (
  "context"
  "database/sql"
+ "errors"
+ "net/url"
+ "os"
+ "path/filepath"
  "time"
 )
 
@@ -89,4 +93,43 @@ func rejectLegacyPartition(ctx context.Context,c *sql.Conn,k Key)error{
  if e:=c.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM receipts WHERE account=? AND kind=?)",k.Account,legacyPartitionKind).Scan(&exists);e!=nil{return e}
  if exists!=0{return ErrConflict}
  return nil
+}
+
+// ReadPartitionedLegacy is the coordinator's observation-only entry point.
+// Its service has a read-only mount of the native quota directory. Never
+// open the writer, acquire its write lock, or change SQLite journal settings.
+// SQLite reads committed WAL data, not an immutable/stale copy. A missing
+// or inaccessible WAL sidecar fails closed instead of creating authority.
+func ReadPartitionedLegacy(ctx context.Context,dir,server,id string,k Key,operation string)(LegacyNativeBalance,error){
+ var zero LegacyNativeBalance
+ if !valid(server)||!valid(id)||!valid(operation){return zero,ErrConflict}
+ ctx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel()
+ path,e:=filepath.Abs(filepath.Join(dir,"ledger.sqlite"));if e!=nil{return zero,e}
+ real,e:=filepath.EvalSymlinks(filepath.Dir(path));if e!=nil||real!=filepath.Dir(path){return zero,ErrConflict}
+ if _,e=os.Lstat(filepath.Join(real,"bootstrap.pending"));!os.IsNotExist(e){return zero,ErrConflict}
+ if e=secureAncestors(path);e!=nil{return zero,e}
+ if e=private(real,true);e!=nil{return zero,e}
+ if e=private(path,false);e!=nil{return zero,e}
+ for _,suffix:=range []string{"-wal","-shm","-journal"}{
+  if e=private(path+suffix,false);e!=nil&&!os.IsNotExist(e){return zero,e}
+ }
+ addr:=url.URL{Scheme:"file",Path:path}
+ addr.RawQuery=url.Values{"mode":{"ro"},"_pragma":{"query_only(ON)","busy_timeout(250)","foreign_keys(ON)","trusted_schema(OFF)"}}.Encode()
+ db,e:=sql.Open("sqlite",addr.String());if e!=nil{return zero,e};defer db.Close()
+ db.SetMaxOpenConns(1)
+ tx,e:=db.BeginTx(ctx,&sql.TxOptions{ReadOnly:true});if e!=nil{return zero,e};defer tx.Rollback()
+ var dbID,dbServer,mode string
+ var rev,userRev,queryOnly,untrusted int
+ if e=tx.QueryRowContext(ctx,"SELECT store_id,server_id,schema_version FROM store_meta WHERE singleton=1").Scan(&dbID,&dbServer,&rev);e!=nil{return zero,e}
+ if e=tx.QueryRowContext(ctx,"PRAGMA user_version").Scan(&userRev);e!=nil{return zero,e}
+ if e=tx.QueryRowContext(ctx,"PRAGMA journal_mode").Scan(&mode);e!=nil{return zero,e}
+ if e=tx.QueryRowContext(ctx,"PRAGMA query_only").Scan(&queryOnly);e!=nil{return zero,e}
+ if e=tx.QueryRowContext(ctx,"PRAGMA trusted_schema").Scan(&untrusted);e!=nil{return zero,e}
+ if dbID!=id||dbServer!=server||rev!=1||userRev!=1||mode!="wal"||queryOnly!=1||untrusted!=0{return zero,errors.New("read-only quota identity or SQLite policy differs")}
+ s:=&Store{server:server,id:id}
+ b,e:=s.legacyNativeBalance(ctx,tx,k,true)
+ if e!=nil{return zero,e}
+ if !b.Partitioned||b.PartitionOperation!=operation||b.Expires<=0{return zero,ErrConflict}
+ if e=tx.Commit();e!=nil{return zero,e}
+ return b,nil
 }

@@ -76,3 +76,34 @@ func runVPSAccounts(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
   }
  }
 }
+
+type VPSLegacyRow struct{ ID,Name string; TotalGB int64 }
+type VPSLegacyPlan struct{ ID,Operation,Expires string; TotalGB,LocalGB,RemoteGB,Confirmed int64 }
+func runVPSLegacyMigration(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
+ rows,pending,e:=ops.LegacyInventory()
+ if e!=nil{vpsText(w,i18n.VPSActionFailed);return nil}
+ var p VPSLegacyPlan
+ cancel:=false
+ if pending!=nil{
+  p=*pending
+  fmt.Fprintf(w,"%s [%s]\n",i18n.T(i18n.VPSLegacyPending),p.ID)
+  choice,e:=vpsInput(r,w,i18n.VPSLegacyRecoveryChoice);if e!=nil{return e}
+  if choice!="1"&&choice!="2"{return nil};cancel=choice=="2"
+ }else{
+  if len(rows)==0{vpsText(w,i18n.VPSNone);return nil}
+  for i,a:=range rows{fmt.Fprintf(w,"%d) %s [%s] %d GiB\n",i+1,vpsAccountName(a.Name),a.ID,a.TotalGB)}
+  raw,e:=vpsInput(r,w,i18n.VPSAccountSelect);if e!=nil{return e}
+  n,e:=strconv.Atoi(raw);if e!=nil||n<1||n>len(rows){return nil}
+  raw,e=vpsInput(r,w,i18n.VPSLegacyLocalQuota);if e!=nil{return e}
+  gb,e:=strconv.ParseInt(raw,10,64);if e!=nil||gb<1||gb>=rows[n-1].TotalGB{return nil}
+  p,e=ops.LegacyPlan(rows[n-1].ID,gb);if e!=nil{vpsText(w,i18n.VPSActionFailed);return nil}
+ }
+ fmt.Fprintf(w,i18n.T(i18n.VPSLegacyPlanSummary)+"\n",p.TotalGB,p.LocalGB,p.RemoteGB,p.Confirmed,p.Expires)
+ key:=i18n.Key(i18n.VPSLegacyMigrateConfirm);if cancel{key=i18n.VPSLegacyCancelConfirm}
+ yes,e:=vpsYes(r,w,key);if e!=nil||!yes{return e}
+ if cancel{e=ops.LegacyCancel(p)}else{e=ops.LegacyMigrate(p)}
+ if e!=nil{vpsText(w,i18n.VPSLegacyOpFailed);return nil}
+ vpsText(w,i18n.VPSAccountChanged)
+ if !cancel&&ops.Sync()!=nil{vpsText(w,i18n.VPSSyncIncomplete)}
+ return nil
+}

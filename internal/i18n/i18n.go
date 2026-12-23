@@ -135,6 +135,14 @@ const (
 	VPSLegacyAudit = "vps.legacy_audit"
 	VPSLegacySummary = "vps.legacy_summary"
 	VPSLegacyNoChange = "vps.legacy_no_change"
+	VPSLegacyMigrate = "vps.legacy_migrate"
+	VPSLegacyPending = "vps.legacy_pending"
+	VPSLegacyRecoveryChoice = "vps.legacy_recovery_choice"
+	VPSLegacyLocalQuota = "vps.legacy_local_quota"
+	VPSLegacyPlanSummary = "vps.legacy_plan_summary"
+	VPSLegacyMigrateConfirm = "vps.legacy_migrate_confirm"
+	VPSLegacyCancelConfirm = "vps.legacy_cancel_confirm"
+	VPSLegacyOpFailed = "vps.legacy_op_failed"
 	VPSStateError = "vps.state_error"
 	VPSInit = "vps.init"
 	VPSInitConfirm = "vps.init_confirm"
@@ -244,6 +252,14 @@ var catalog = map[Key]map[Lang]string{
 	VPSLegacyAudit: {EN: "Inspect existing local accounts (read-only)", FA: "بررسی حساب‌های محلی قبلی (فقط خواندنی)"},
 	VPSLegacySummary: {EN: "Local active: %d | archived: %d | finite bound: %d | finite unbound: %d | unlimited/special: %d | identity conflicts: %d", FA: "محلی فعال: %d | بایگانی: %d | محدود با اتصال متر: %d | محدود بدون اتصال متر: %d | نامحدود/ویژه: %d | تعارض هویت: %d"},
 	VPSLegacyNoChange: {EN: "Inventory only; no migration or usage verification performed.", FA: "فقط شمارش ساختاری؛ مهاجرت یا اثبات مصرف انجام نشد."},
+	VPSLegacyMigrate: {EN: "Migrate existing finite account / recover pending migration", FA: "انتقال حساب محدود قبلی / بازیابی انتقال"},
+	VPSLegacyPending: {EN: "A migration is pending; use exact forward recovery", FA: "انتقال نیمه‌تمام؛ ادامه فقط با همان عملیات"},
+	VPSLegacyRecoveryChoice: {EN: "1) Continue  2) Cancel only if not partitioned  0) Back", FA: "۱) ادامه  ۲) لغو فقط قبل از تقسیم سهمیه  ۰) بازگشت"},
+	VPSLegacyLocalQuota: {EN: "Local reserved quota (GiB)", FA: "سهمیه رزروشده محلی (گیبی‌بایت)"},
+	VPSLegacyPlanSummary: {EN: "Total %d GiB | local %d | remote ceiling %d | baseline %d bytes | expiry %s", FA: "کل %d گیبی‌بایت | محلی %d | سقف راه دور %d | مصرف پایه %d بایت | انقضا %s"},
+	VPSLegacyMigrateConfirm: {EN: "Keep existing credentials and URL, partition quota and migrate? (yes/no)", FA: "با حفظ مشخصات و لینک حساب، سهمیه تقسیم و انتقال انجام شود؟ (بله/خیر)"},
+	VPSLegacyCancelConfirm: {EN: "Cancel only an unpartitioned stage? (yes/no)", FA: "مرحله انتقال فقط اگر هنوز تقسیم نشده لغو شود؟ (بله/خیر)"},
+	VPSLegacyOpFailed: {EN: "Migration not committed. Pending stages are retained; use recovery or inspect eligibility.", FA: "انتقال تأیید نشد. مرحلهٔ نیمه‌تمام حفظ می‌شود؛ بازیابی یا شرایط حساب را بررسی کنید."},
 	VPSStateError: {EN: "Coordinator state unavailable; no changes allowed.", FA: "وضعیت پنل مادر قابل خواندن نیست؛ تغییر مجاز نیست."},
 	VPSInit: {EN: "Initialize coordinator", FA: "راه‌اندازی پنل مادر"},
 	VPSInitConfirm: {EN: "Create a separate coordinator ledger (yes/no)?", FA: "دفتر سهمیه جداگانه پنل مادر ساخته شود؟ (yes/بله)"},
