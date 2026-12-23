@@ -117,6 +117,7 @@ func PrepareSharedFrontPublication(cfg *Config,frontPath,tag string,oldFront,new
  if path==frontPath||filepath.Base(frontPath)!="Caddyfile"{return errors.New("invalid shared front file path")}
  digest,e:=cfg.WithSnapshotDigest();if e!=nil{return e}
  return withSharedFrontLock(path,func()error{
+  if LegacyPartitionPending(path){return ErrLegacyPartitionPending}
   if SharedFrontPublicationPending(path){return ErrSharedFrontPending}
   if _,e:=os.Lstat(path+".carry.pending");!os.IsNotExist(e){return ErrCoordinatedRecovery}
   old,e:=readSharedFrontPrivate(path,sharedFrontFileLimit);if e!=nil{return e}

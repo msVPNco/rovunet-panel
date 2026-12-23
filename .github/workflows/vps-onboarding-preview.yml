@@ -18,6 +18,8 @@ on:
       - 'internal/federation/**'
       - 'internal/config/tunnel.go'
       - 'internal/config/config.go'
+      - 'internal/config/legacy_partition*.go'
+      - 'internal/config/access_fence.go'
       - 'internal/config/persistence.go'
       - 'internal/config/quiesced_commit.go'
       - 'internal/config/shared_front_publication*.go'
@@ -93,6 +95,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.27.5'
+      - name: Verify fenced legacy account partition and interrupted local publication
+        run: go test ./internal/config ./cmd -run 'TestSharedQuotaLegacyPartitionForwardFence|TestSharedQuotaLegacyCutoverJournal' -count=1 -v
       - name: Verify reviewed Naive engine, atomic installation journal and actual Caddy validation
         env:
           ROVUNET_DEDICATED_NAIVE_FIXTURE: ${{ runner.temp }}/rovunet-dedicated-naive

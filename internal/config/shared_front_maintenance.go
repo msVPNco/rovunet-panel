@@ -45,6 +45,7 @@ func LockSharedFrontMaintenance(path string,exclusive bool)(func(),error){
   return nil,e
  }
  release:=func(){_ = syscall.Flock(int(f.Fd()),syscall.LOCK_UN);_ = f.Close()}
+ if !exclusive&&LegacyPartitionPending(path){release();return nil,ErrLegacyPartitionPending}
  if !exclusive&&SharedFrontPublicationPending(path){release();return nil,ErrSharedFrontPending}
  return release,nil
 }

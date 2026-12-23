@@ -50,13 +50,36 @@ func TestSharedQuotaLegacyCutoverJournal(t *testing.T){
  for _,suffix:=range []string{".json",".windows.json",".status.json",".windows.status.json"}{
   w:=httptest.NewRecorder();subscriptionHandler(dir).ServeHTTP(w,httptest.NewRequest("GET","/sub/"+u.SubToken+suffix,nil));if w.Code!=404{t.Fatal("staged remote fallback exposed",w.Code)}
  }
- // Exercise the real SQLite primitive in this fixture only. It still cannot
- // open any remote grant until the subsequent config/runtime cutover.
- b,e:=db.PartitionLegacyNative(ctx,k,op,j.Baseline,2*sharedquota.GiB,j.Stage.Expires);if e!=nil{t.Fatal(e)}
- proof:=sharedquota.LocalPartitionProof{Account:k.Account,Period:k.Period,Server:b.Server,Store:b.Store,Operation:op,Limit:b.Limit,Confirmed:b.Confirmed,Pending:b.Pending,Sequence:b.Sequence,Expires:b.Expires}
- if e=saved.RecordLegacyPartition(proof);e!=nil{t.Fatal(e)}
- if e=saveManager(dir,saved);e!=nil{t.Fatal(e)}
- saved,_,e=loadManager(dir);if e!=nil||saved.Account(u.AccountID).AvailableGB()!=0||saved.Account(u.AccountID).ReservedGB()!=5{t.Fatal("DB cap proof prematurely released remote escrow",e)}
+ // The actual cross-store coordinator takes the native entry/live fences.
+ // Simulate an existing session holding the live lease; it must drain before
+ // the SQLite mutation and the config publication can happen.
+ lease,e:=config.AdmitFinite(path,u.Username);if e!=nil{t.Fatal(e)}
+ drained:=make(chan bool,1)
+ go func(){
+  deadline:=time.Now().Add(5*time.Second)
+  for time.Now().Before(deadline){
+   if lease.Check()!=nil{lease.Close();drained<-true;return}
+   time.Sleep(5*time.Millisecond)
+  }
+  lease.Close();drained<-false
+ }()
+ published,e:=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now)
+ if !<-drained||e!=nil||published==""{t.Fatal("fenced partition failed",e)}
+ b,e:=db.InspectLegacyNative(ctx,k)
+ if e!=nil||!b.Partitioned||b.Confirmed!=500||b.Limit!=2*sharedquota.GiB{t.Fatal("real local partition differs",e)}
+ fresh,e:=config.LoadFrom(path);if e!=nil{t.Fatal(e)}
+ next:=fresh.GetUser(u.Username)
+ if next==nil||next.AccountID!=u.AccountID||next.PeriodID!=u.PeriodID||next.Password!=u.Password||next.SubToken!=u.SubToken||next.ExpiresAt!=u.ExpiresAt||next.QuotaGB!=2{t.Fatal("local identity changed")}
+ if !config.LegacyPartitionPending(path){t.Fatal("runtime hold cleared before feed proof")}
+ if bad,e:=config.AdmitFinite(path,u.Username);e==nil{bad.Close();t.Fatal("account admitted while held")}
+ if e=fresh.Save();e==nil{t.Fatal("ordinary configuration save bypassed hold")}
+ if release,e:=config.LockSharedFrontMaintenance(path,false);e==nil{release();t.Fatal("ordinary management bypassed hold")}
+ saved,_,e=loadManager(dir);if e!=nil||saved.Account(u.AccountID).AvailableGB()!=0||saved.Account(u.AccountID).ReservedGB()!=5||!saved.Account(u.AccountID).Legacy.Partitioned{t.Fatal("DB cap proof prematurely released remote escrow",e)}
+ if repeat,e:=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now);e!=nil||repeat!=published{t.Fatal("exact forward replay failed",e)}
+ if _,e=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,sharedquota.ID(),now);e==nil{t.Fatal("changed operation accepted")}
+ if current,e:=db.InspectLegacyNative(ctx,k);e!=nil||current!=b{t.Fatal("replay changed DB",e)}
+ if _,e=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(path,append(original,'\n'),0600);e!=nil{t.Fatal(e)}
  if _,e=prepareLegacyCutover(ctx,dir,path,u.AccountID,op,2,now);e==nil{t.Fatal("changed config accepted")}
+ if _,e=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now);e==nil{t.Fatal("foreign config accepted by forward recovery")}
 }

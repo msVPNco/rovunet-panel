@@ -39,6 +39,7 @@ func (c *Config) BeginSharedFrontWriter()(func(),error){
  path:=c.Path()
  release,e:=LockSharedFrontOperation(path);if e!=nil{return nil,e}
  e=c.WithCurrentFile(func()error{
+  if LegacyPartitionPending(path){return ErrLegacyPartitionPending}
   if SharedFrontPublicationPending(path){return ErrSharedFrontPending}
   raw,e:=os.ReadFile(path);if e!=nil{return e}
   var persisted struct{ SharedSubscriptionFront string `json:"shared_subscription_front"` }

@@ -85,3 +85,36 @@ func prepareLegacyCutover(ctx context.Context,dir,path,id,operation string,local
  if e!=nil{return zero,e}
  return *j,nil
 }
+
+// applyStagedLegacyPartition connects the real config entry/live fence,
+// SQLite receipt and coordinator escrow. No public migration command calls
+// it yet. The account remains held and the full old quota reserved until
+// the later combined publication proves the live authority. On retry the
+// exact DB operation is replayed, never replaced with a new period or cap.
+func applyStagedLegacyPartition(ctx context.Context,dir,path,id,operation string,now time.Time)(string,error){
+ maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return "",e};defer maintenance()
+ unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return "",e};defer unlock()
+ j,e:=readLegacyCutover(dir);if e!=nil||j==nil{return "",errors.New("staged legacy cutover journal required")}
+ l,_,e:=loadManager(dir);if e!=nil{return "",e}
+ s,b:=j.Stage,j.Baseline
+ a:=l.Account(id)
+ if j.ConfigPath!=path||j.Controller!=l.Controller||s.Account!=id||s.Operation!=operation||s.Expires<=now.Unix()||a==nil||a.Legacy==nil||a.Legacy.Ready||a.AvailableGB()!=0||a.ReservedGB()!=s.TotalGB{return "",errors.New("staged cutover identity or full escrow unavailable")}
+ x:=a.Legacy
+ if a.Token!=s.Token||a.Period!=s.Period||a.Name!=s.Name||a.QuotaGB!=s.TotalGB||a.Expires!=s.Expires||x.Operation!=s.Operation||x.Server!=s.Server||x.Store!=s.Store||x.BeforeSHA!=s.ConfigSHA||x.LocalGB!=s.LocalGB||x.InitialConfirmed!=s.Confirmed||x.InitialSequence!=s.Sequence||b.Partitioned||b.Pending!=0||b.Server!=s.Server||b.Store!=s.Store||b.Key.Account!=s.Account||b.Key.Period!=s.Period||b.Limit!=s.TotalGB*sharedquota.GiB||b.Confirmed!=s.Confirmed||b.Sequence!=s.Sequence||(b.Expires!=0&&b.Expires!=s.Expires){return "",errors.New("staged cutover authority differs")}
+ db,e:=quota.Open(ctx,j.Directory,s.Server,s.Store);if e!=nil{return "",e};defer db.Close()
+ spec:=config.LegacyPartitionSpec{Account:s.Account,Period:s.Period,User:s.Name,Server:s.Server,Store:s.Store,Operation:s.Operation,BeforeSHA:s.ConfigSHA,TotalGB:s.TotalGB,LocalGB:s.LocalGB}
+ return config.ApplyLegacyPartition(path,spec,func()error{
+  current,e:=db.InspectLegacyNative(ctx,b.Key);if e!=nil{return e}
+  if !current.Partitioned{
+   if current!=b||x.Partitioned{return errors.New("native baseline changed; no local cap or remote escrow changed")}
+  }else if !config.LegacyPartitionPending(path)||current.Limit!=s.LocalGB*sharedquota.GiB||current.Expires!=s.Expires||current.Pending!=0||current.Sequence<=b.Sequence||current.Confirmed<b.Confirmed{return errors.New("native partition has no matching durable hold")}
+  return nil
+ },func()error{
+  current,e:=db.PartitionLegacyNative(ctx,b.Key,operation,b,s.LocalGB*sharedquota.GiB,s.Expires);if e!=nil{return e}
+  if current.Pending!=0{return errors.New("native partition still has unsettled tickets")}
+  p:=sharedquota.LocalPartitionProof{Account:s.Account,Period:s.Period,Server:s.Server,Store:s.Store,Operation:operation,Limit:current.Limit,Confirmed:current.Confirmed,Pending:current.Pending,Sequence:current.Sequence,Expires:current.Expires}
+  if e=l.RecordLegacyPartition(p);e!=nil{return e}
+  if a.AvailableGB()!=0||a.ReservedGB()!=s.TotalGB{return errors.New("local partition cannot release escrow")}
+  return saveManager(dir,l)
+ })
+}

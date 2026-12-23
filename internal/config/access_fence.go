@@ -58,6 +58,7 @@ func AdmitFinite(path, user string) (*AccessLease, error) {
 		gate.Close()
 		return nil, e
 	}
+	if LegacyPartitionOnHold(path, user) { gate.Close(); return nil, ErrLegacyPartitionPending }
 	live, e := accessLock(path, user, "live")
 	if e == nil {
 		e = tryAccess(live, syscall.LOCK_SH)
