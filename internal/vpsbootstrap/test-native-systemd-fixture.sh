@@ -51,30 +51,55 @@ owned_expiry=0
 cleanup() {
   rc=$?
   trap - EXIT
+  # unshare --fork waits for its child and can ignore SIGTERM. Reap only
+  # the fixture-owned process; --kill-child propagates SIGKILL to sshd.
+  # Do not let a failed terminal assertion consume the entire CI timeout.
   if [[ -n "$ssh_pid" ]]; then
-    kill "$ssh_pid" 2>/dev/null || true
+    echo 'cleaning isolated sshd'
+    kill -KILL "$ssh_pid" 2>/dev/null || true
     wait "$ssh_pid" 2>/dev/null || true
+    if [[ $rc != 0 && -f "$work/sshd.log" ]]; then
+      # Report only event counts, never SSH key fingerprints, IPs or raw logs.
+      printf 'fixture sshd events: password accepted=%s failed=%s public key accepted=%s failed=%s\n' \
+        "$(grep -c 'Accepted password' "$work/sshd.log" || true)" \
+        "$(grep -c 'Failed password' "$work/sshd.log" || true)" \
+        "$(grep -c 'Accepted publickey' "$work/sshd.log" || true)" \
+        "$(grep -c 'Failed publickey' "$work/sshd.log" || true)"
+    fi
   fi
+  bounded_cleanup() {
+    if ! timeout --kill-after=2s 15s "$@"; then
+      echo "fixture cleanup command failed: $1" >&2
+      rc=1
+    fi
+  }
   if [[ $owned_expiry == 1 ]]; then
-    systemctl disable --now rovunet-user-expiry.timer || true
-    systemctl stop rovunet-user-expiry.service || true
+    if [[ -f /etc/systemd/system/rovunet-user-expiry.timer ]]; then
+      bounded_cleanup systemctl disable --now rovunet-user-expiry.timer
+    fi
+    if [[ -f /etc/systemd/system/rovunet-user-expiry.service ]]; then
+      bounded_cleanup systemctl stop rovunet-user-expiry.service
+    fi
     rm -f /etc/systemd/system/rovunet-user-expiry.service /etc/systemd/system/rovunet-user-expiry.timer /etc/systemd/system/rovunet-user-expiry.service.d/fixture.conf
     rmdir /etc/systemd/system/rovunet-user-expiry.service.d || true
-    systemctl daemon-reload || true
+    bounded_cleanup systemctl daemon-reload
   fi
   if [[ $started_fixture == 1 ]]; then
     if [[ $rc != 0 ]]; then
-      journalctl --no-pager -u rovunet-vless.service -u rovunet-naive.service -n 60 || true
+      timeout --kill-after=2s 10s journalctl --no-pager -u rovunet-vless.service -u rovunet-naive.service -n 60 || true
     fi
-    systemctl stop rovunet-naive.service rovunet-vless.service || true
+    bounded_cleanup systemctl stop rovunet-naive.service rovunet-vless.service
     rm -f /etc/systemd/system/rovunet-vless.service /etc/systemd/system/rovunet-naive.service
-    systemctl daemon-reload || true
+    bounded_cleanup systemctl daemon-reload
     rm -rf /etc/rovunet /var/lib/rovunet /var/lib/rovunet-quota
+  fi
+  if [[ "$mode" == agent ]]; then
+    rm -f "$work/password" "$work/password.hash"
   fi
   [[ $owned_engine == 0 ]] || rm -f /usr/local/bin/caddy-naive
   [[ $owned_candidate == 0 ]] || rm -f /usr/local/bin/rovunet
-  [[ $owned_group == 0 ]] || groupdel rovunet || true
-  [[ $owned_ns == 0 ]] || ip netns del "$ns" || true
+  [[ $owned_group == 0 ]] || bounded_cleanup groupdel rovunet
+  [[ $owned_ns == 0 ]] || bounded_cleanup ip netns del "$ns"
   exit "$rc"
 }
 trap cleanup EXIT
@@ -133,7 +158,7 @@ AllowTcpForwarding no
 AllowAgentForwarding no
 PermitTTY no
 SetEnv SSL_CERT_FILE=$work/ca.pem SSL_CERT_DIR=$work/empty-roots
-LogLevel ERROR
+LogLevel VERBOSE
 CFG
   [[ -d /run/sshd ]] || install -d -m 0755 /run/sshd
   ip netns exec "$ns" unshare --mount --fork --kill-child -- /bin/bash "$(realpath "$0")" --sshd "$work" >"$work/sshd.log" 2>&1 &

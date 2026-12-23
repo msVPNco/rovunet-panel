@@ -58,7 +58,27 @@ try:
     rc = os.waitstatus_to_exitcode(status)
     if mode == "accept":
         if rc != 0 or sent != 1 or b"dedicated candidate node verified and enrolled:" not in output:
-            raise RuntimeError("actual enrollment did not succeed")
+            # Print only fixed, reviewed error categories, never raw terminal
+            # output, addresses, identities or credentials. Include the
+            # prompt count to distinguish authentication from later checks.
+            categories = (
+                ("interactive-terminal", b"onboarding requires an interactive terminal"),
+                ("coordinator-init", b"initialize the coordinator before onboarding"),
+                ("connect", b"cannot reach VPS SSH on port 22"),
+                ("host-or-root-auth", b"SSH verification or root authentication failed"),
+                ("password-required", b"expected verified password authentication"),
+                ("candidate-digest", b"installed candidate digest differs or is untrusted"),
+                ("strict-ready", b"candidate is not a dedicated ready strict-quota node"),
+                ("node-identity-init", b"candidate node identity initialization refused"),
+                ("node-identity", b"invalid candidate node identity"),
+                ("node-signing-key", b"invalid candidate signing key"),
+                ("signed-readiness", b"candidate signed readiness not proven"),
+                ("key-only-enrollment", b"key-only signed enrollment not confirmed"),
+                ("management-key-install", b"management key"),
+                ("private-state", b"private"),
+            )
+            stage = next((name for name, marker in categories if marker in output), "unclassified")
+            raise RuntimeError(f"actual enrollment did not succeed (stage={stage}, rc={rc}, password prompts={sent})")
     elif rc == 0 or sent != 0 or b"dedicated candidate node verified and enrolled:" in output:
         raise RuntimeError("incorrect host pin was not refused")
     print("actual terminal enrollment:", mode, "password prompts:", sent)
