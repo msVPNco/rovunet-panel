@@ -6,11 +6,13 @@ import (
  "errors"
  "fmt"
  "os"
+ "path/filepath"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
  "github.com/msVPNco/rovunet-panel/internal/handlers"
  "github.com/msVPNco/rovunet-panel/internal/prompt"
+ "github.com/msVPNco/rovunet-panel/internal/safefile"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
  "github.com/msVPNco/rovunet-panel/internal/vpsbootstrap"
  "github.com/spf13/cobra"
@@ -65,4 +67,33 @@ func newOnboardReadyCommand(dir *string)*cobra.Command{
  command.Flags().StringVar(&fingerprint,"fingerprint","","Exact SSH SHA256 fingerprint from provider console")
  for _,name:=range []string{"ip","sha256","fingerprint"}{_ = command.MarkFlagRequired(name)}
  return command
+}
+
+ // Local explicit bootstrap; the existing node-state lock serializes this
+ // with node-init and agent operations. A permanent receipt in that state
+ // also prevents automatic recreation if the entire quota pool disappears.
+func newPrepareEmptyPoolCommand()*cobra.Command{
+ return &cobra.Command{Use:"prepare-empty-pool",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  cfg,e:=config.Load();if e!=nil{return errors.New("candidate configuration unavailable")}
+  unlock,e:=lockDirectoryContext(c.Context(),nodeRoot);if e!=nil{return e};defer unlock()
+  if e=prepareEmptyPoolState(nodeRoot,cfg.ServerID,func(mayCreate bool)error{
+   return handlers.PrepareEmptyFederationPool(c.Context(),cfg,mayCreate)
+  });e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"dedicated finite quota pool available");return nil
+ }}
+}
+
+// Caller holds the same directory lock as node-init/agent.
+func prepareEmptyPoolState(dir,server string,prepare func(bool)error)error{
+ if !federation.ID(server){return errors.New("invalid candidate node identity")}
+ entries,e:=os.ReadDir(dir);if e!=nil{return e}
+ mayCreate:=true
+ for _,entry:=range entries{if entry.Name()!="write.lock"{mayCreate=false}}
+ receipt:=filepath.Join(dir,"empty-pool.server")
+ if _,e=os.Lstat(receipt);e==nil{
+  saved,e:=privateRead(receipt,64);if e!=nil||string(saved)!=server{return errors.New("empty pool identity receipt mismatch")}
+ }else if !os.IsNotExist(e){return e}
+ if e=prepare(mayCreate);e!=nil{return e}
+ if _,e=os.Lstat(receipt);os.IsNotExist(e){if e=privateCreate(receipt,[]byte(server));e!=nil{return e}}else if e!=nil{return e}
+ return safefile.SyncDir(dir)
 }
