@@ -26,6 +26,7 @@ on:
       - 'internal/transport/shared_subscription_activation*.go'
       - 'internal/config/validation.go'
       - 'internal/transport/shared_subscription_route*.go'
+      - 'internal/transport/shared_front_systemd_fixture_test.go'
       - 'internal/config/federation_pool.go'
       - 'internal/transport/vless.go'
       - 'internal/transport/naive.go'
@@ -114,6 +115,15 @@ jobs:
           ROVUNET_SHARED_HTTPS_CADDYFILE="${RUNNER_TEMP}/shared-https.Caddyfile" go test ./internal/transport -run 'TestSharedQuotaPublicRoute' -count=1 -v
           bash -n internal/vpsbootstrap/test-shared-https-fixture.sh
           sudo unshare --net --fork -- env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-shared-https-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "${RUNNER_TEMP}/shared-https.Caddyfile"
+      - name: Exercise actual shared front activation and recovery CLI in disconnected systemd fixture
+        run: |
+          work="${RUNNER_TEMP}/shared-front-systemd"
+          mkdir -m 700 "$work"
+          python3 internal/vpsbootstrap/shared-front-fixture-overlay.py "$PWD" "$work/overlay"
+          go build -overlay "$work/overlay/overlay.json" -o "$work/rovunet" .
+          go test -overlay "$work/overlay/overlay.json" -c ./internal/transport -o "$work/fixture.test"
+          bash -n internal/vpsbootstrap/test-shared-front-systemd-fixture.sh
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-shared-front-systemd-fixture.sh "$work/rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "$work/fixture.test" "$work"
       - name: Prove exact candidate transfer and interrupted publication over real OpenSSH
         run: |
           if ! command -v sshd >/dev/null; then
