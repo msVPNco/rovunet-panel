@@ -92,6 +92,12 @@ func checkAddress(ctx context.Context, addr string, confirm ConfirmHost, passwor
 // The only path to a remote command is an explicitly verified SSH handshake.
 // The root password is requested at most once and is not retained by this package.
 func withVerifiedClient(ctx context.Context, addr string, confirm ConfirmHost, password Password, operationTimeout time.Duration, use func(*ssh.Client, net.Conn) error) error {
+ return withVerifiedClientPinned(ctx,addr,confirm,password,operationTimeout,func(client *ssh.Client,raw net.Conn,_ ssh.PublicKey)error{return use(client,raw)})
+}
+
+// The actual SSH server public key (not merely the displayed fingerprint) is
+// passed only after the confirmed, password-authenticated handshake.
+func withVerifiedClientPinned(ctx context.Context, addr string, confirm ConfirmHost, password Password, operationTimeout time.Duration, use func(*ssh.Client, net.Conn, ssh.PublicKey) error) error {
 	if confirm == nil || password == nil { return errors.New("interactive host verification and password required") }
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
@@ -103,6 +109,7 @@ func withVerifiedClient(ctx context.Context, addr string, confirm ConfirmHost, p
 	_ = raw.SetDeadline(time.Now().Add(3*time.Minute))
 	verified := false
 	var pinned string
+ var pinnedKey ssh.PublicKey
 	asked := false
 	conf := &ssh.ClientConfig{
 		User: "root",
@@ -113,6 +120,7 @@ func withVerifiedClient(ctx context.Context, addr string, confirm ConfirmHost, p
 			if e != nil || !ok { return errors.New("host identity not confirmed") }
 			verified = true
 			pinned = fp
+   pinnedKey = key
 			return nil
 		},
 		Auth: []ssh.AuthMethod{ssh.PasswordCallback(func() (string, error) {
@@ -130,7 +138,7 @@ func withVerifiedClient(ctx context.Context, addr string, confirm ConfirmHost, p
 	client := ssh.NewClient(conn, chans, reqs)
 	defer client.Close()
 	if !verified || !asked { return errors.New("expected verified password authentication") }
-	return use(client, raw)
+	return use(client, raw, pinnedKey)
 }
 
 func probeClient(client *ssh.Client, raw net.Conn) (Result, error) {

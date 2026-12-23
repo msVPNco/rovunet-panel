@@ -161,3 +161,15 @@ func TestPrepareRejectsFailedOrUnexpectedOutput(t *testing.T) {
 		if e==nil || strings.Contains(e.Error(),"fixture-secret") || r.Architecture!="" { t.Fatal("failed preparation passed or leaked output") }
 	}
 }
+
+
+func TestVerifiedHandshakeProvidesActualPinnedKey(t *testing.T){
+ f:=fixture(t,"x86_64\nfresh\nsystemd\ntools\n")
+ var captured bool
+ err:=withVerifiedClientPinned(context.Background(),f.addr,func(fp string)(bool,error){return fp==f.fingerprint,nil},func()(string,error){return "fixture-only",nil},time.Second*15,func(client *ssh.Client,raw net.Conn,key ssh.PublicKey)error{
+  captured=true
+  if key==nil||ssh.FingerprintSHA256(key)!=f.fingerprint{t.Fatal("actual verified host key not captured")}
+  _,e:=probeClient(client,raw);return e
+ })
+ if err!=nil||!captured||f.passwords.Load()!=1||f.commands.Load()!=1{t.Fatal("verified key capture failed",err)}
+}
