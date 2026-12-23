@@ -49,6 +49,11 @@ func fixture(t *testing.T, response string) *sshFixture {
 
 func fixtureWithPrepare(t *testing.T, response, preparation string, prepExit uint32) *sshFixture {
 	t.Helper()
+	return fixtureWithPayload(t,response,preparation,prepExit,prepareScript)
+}
+
+func fixtureWithPayload(t *testing.T, response, preparation string, prepExit uint32, expectedPayload string) *sshFixture {
+	t.Helper()
 	_,key,e:=ed25519.GenerateKey(rand.Reader); if e!=nil { t.Fatal(e) }
 	signer,e:=ssh.NewSignerFromKey(key); if e!=nil { t.Fatal(e) }
 	l,e:=net.Listen("tcp","127.0.0.1:0");if e!=nil { t.Fatal(e) }
@@ -81,8 +86,8 @@ func fixtureWithPrepare(t *testing.T, response, preparation string, prepExit uin
 					_,_ = ch.SendRequest("exit-status",false,ssh.Marshal(struct{Status uint32}{0}))
 				} else {
 					f.prepares.Add(1)
-					data, e := io.ReadAll(io.LimitReader(ch, int64(len(prepareScript)+1)))
-					f.payloadOK.Store(e == nil && string(data) == prepareScript)
+					data, e := io.ReadAll(io.LimitReader(ch, int64(len(expectedPayload)+1)))
+					f.payloadOK.Store(e == nil && string(data) == expectedPayload)
 					_,_ = io.WriteString(ch,preparation)
 					_,_ = ch.SendRequest("exit-status",false,ssh.Marshal(struct{Status uint32}{prepExit}))
 				}

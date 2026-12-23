@@ -56,6 +56,10 @@ jobs:
         run: |
           bash -n internal/vpsbootstrap/prepare-signed.sh
           bash -n internal/vpsbootstrap/test-signed-fixture.sh
+          bash -n internal/vpsbootstrap/management-key.sh
+          bash -n internal/vpsbootstrap/test-management-key-fixture.sh
+      - name: Verify restricted management key in an isolated root filesystem
+        run: sudo unshare --mount --fork -- /bin/bash internal/vpsbootstrap/test-management-key-fixture.sh "$PWD/internal/vpsbootstrap/management-key.sh"
       - name: Verify actual signed installer and binary on isolated ${{ matrix.architecture }}
         run: |
           sudo unshare --mount --fork -- /bin/bash internal/vpsbootstrap/test-signed-fixture.sh "$PWD/internal/vpsbootstrap/prepare-signed.sh"
