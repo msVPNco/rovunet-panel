@@ -43,3 +43,20 @@ func PlanSharedSubscriptionActivation(cfg *config.Config, tag string, current []
  }
  return []byte(after),nil
 }
+
+
+// VerifyActiveSharedSubscriptionFront checks the existing bytes against the
+// normal activated generator while preserving only its known locked auth.
+func VerifyActiveSharedSubscriptionFront(cfg *config.Config,tag string,current []byte)error{
+ if cfg==nil||cfg.SharedSubscriptionFront!=tag||cfg.SubscriptionV2||cfg.Warp.Enabled||cfg.ValidateSubscriptionTokens()!=nil{return errors.New("shared front authority unavailable")}
+ raw,e:=json.Marshal(cfg);if e!=nil{return e}
+ var c config.Config
+ if e=json.Unmarshal(raw,&c);e!=nil{return e}
+ t:=c.GetTunnel(tag)
+ if t==nil||t.Transport!=config.TransportNaive||!t.Enabled||t.Naive==nil||t.Domain==""||(t.Naive.Port!=0&&t.Naive.Port!=443){return errors.New("existing TLS front required")}
+ if t.Naive.DecoyURL==""{t.Naive.DecoyURL=existingDecoy(string(current))}
+ if t.Naive.DecoyURL==""||c.ValidateImported()!=nil{return errors.New("existing shared front config invalid")}
+ expected,e:=buildNaiveForConfig(t,&c)
+ if e!=nil||preserveLockedAuth(string(current),expected)!=string(current){return errors.New("active shared front bytes differ from generator")}
+ return nil
+}

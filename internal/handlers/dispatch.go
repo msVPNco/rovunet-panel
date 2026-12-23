@@ -33,6 +33,7 @@ func dispatchWithSharedFrontMaintenance(id string,ctx *actions.Context,fn handle
 		if err=cfg.RefreshIfChanged();err!=nil {
 			if !os.IsNotExist(err)||(id!=actions.SystemInstall&&id!=actions.QuickWizard&&id!=actions.SystemRestore){return err}
 		}
+		if cfg.HasSharedLegacyAuthority() && sharedLegacyDestructiveAction(id){return config.ErrSharedLegacyAuthority}
 	}
 	return fn(ctx)
 }
@@ -76,4 +77,14 @@ func init() {
 	register(actions.ConfigExport, handleConfigExport)
 	register(actions.ConfigImport, handleConfigImport)
 	register(actions.ConfigAddress, handleConfigAddress)
+}
+
+// Conservative until a coordinated lifecycle command exists. Read-only
+// diagnostics that genuinely do not mutate remain handled by the old gate.
+func sharedLegacyDestructiveAction(id string)bool{
+ switch id{
+ case actions.TunnelAdd,actions.TunnelRemove,actions.TunnelStart,actions.TunnelStop,actions.TunnelEdit,actions.RouterMode,actions.RouterSwitch,actions.QuickWizard,actions.SystemInstall,actions.SystemUninstall,actions.SystemUpdate,actions.SystemRestart,actions.SystemUsers,actions.SystemDoctor,actions.SystemCertificates,actions.SystemMTU,actions.SystemRestore,actions.WarpToggle,actions.ConfigImport,actions.ConfigAddress:
+  return true
+ }
+ return false
 }

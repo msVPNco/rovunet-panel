@@ -47,3 +47,11 @@ func checkLegacyAuthorityChange(old []byte,next *Config)error{
  for _,a:=range next.Archived{if a.SharedLegacyOperation!=""{return ErrSharedLegacyAuthority}}
  return nil
 }
+
+// Existing destructive operations are not yet coordinated with remote
+// escrow. Reject before they touch services, keys, or state on disk.
+func (c *Config) HasSharedLegacyAuthority()bool{
+ for _,u:=range c.Users{if u.SharedLegacyOperation!=""{return true}}
+ for _,u:=range c.Archived{if u.SharedLegacyOperation!=""{return true}}
+ return false
+}

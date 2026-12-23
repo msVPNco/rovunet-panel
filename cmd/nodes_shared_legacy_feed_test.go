@@ -5,6 +5,8 @@ import (
  "crypto/ed25519"
  "crypto/rand"
  "encoding/json"
+ "errors"
+ "reflect"
  "net/http/httptest"
  "os"
  "path/filepath"
@@ -12,6 +14,7 @@ import (
  "testing"
  "time"
 
+ "github.com/msVPNco/rovunet-panel/internal/actions"
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/coreinstall"
  "github.com/msVPNco/rovunet-panel/internal/federation"
@@ -19,10 +22,12 @@ import (
  "github.com/msVPNco/rovunet-panel/internal/keys"
  "github.com/msVPNco/rovunet-panel/internal/quota"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
+ "github.com/msVPNco/rovunet-panel/internal/transport"
 )
 
 func TestSharedQuotaLegacyCombinedLocalRemoteHTTP(t *testing.T){
  ctx:=context.Background();now:=time.Now().UTC().Truncate(time.Second);root:=t.TempDir()
+ oldSubs:=transport.SubscriptionDir;transport.SubscriptionDir=filepath.Join(root,"subs");defer func(){transport.SubscriptionDir=oldSubs}()
  oldCore:=coreinstall.Root;coreinstall.Root=filepath.Join(root,"empty-cores");defer func(){coreinstall.Root=oldCore}()
  dir:=filepath.Join(root,"manager");if e:=os.Mkdir(dir,0700);e!=nil{t.Fatal(e)}
  key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{t.Fatal(e)}
@@ -45,6 +50,7 @@ func TestSharedQuotaLegacyCombinedLocalRemoteHTTP(t *testing.T){
  }
  cfg.EnsureAddressIdentities()
  path:=filepath.Join(root,"config.json");if e=cfg.SaveTo(path);e!=nil{t.Fatal(e)}
+ if e=handlers.WriteSubscriptions(cfg,&actions.StdOutput{});e!=nil{t.Fatal(e)}
  url:=handlers.SubscriptionURL(cfg,u)
  oldFeeds:=map[string]federation.Feed{}
  for _,platform:=range []string{"android","windows"}{
@@ -64,13 +70,43 @@ func TestSharedQuotaLegacyCombinedLocalRemoteHTTP(t *testing.T){
  partitioned,e:=config.LoadFrom(path);if e!=nil{t.Fatal(e)}
  published,e:=config.LegacyAuthorityDigest(partitioned,u.AccountID,op);if e!=nil{t.Fatal(e)}
  l,_,e=loadManager(dir);if e!=nil{t.Fatal(e)}
- // TEST ONLY: simulate the future completed runtime handoff here. This test
- // exercises the actual resolver, SQLite and local renderer, NOT activation,
- // public Caddy routing, or the real act of releasing a cutover hold.
- if e=l.FinalizeLegacyCutover(u.AccountID,op,published,prior,now);e!=nil{t.Fatal(e)}
- if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
- if w:=request(".json");w.Code!=503{t.Fatal("held account exposed",w.Code)}
- if e=os.Remove(path+".legacy-partition.pending");e!=nil{t.Fatal(e)}
+ // Real old static renderer, journal, atomic exchange, SQLite and HTTP
+ // resolver. The process/TLS preflight is injected in this unit fixture;
+ // actual installed systemd/Caddy proof is a separate integration test.
+ fail:=errors.New("fixture proof interruption")
+ checks,proofs:=0,0
+ runtime:=legacyPublicationRuntime{
+  check:func(context.Context,*config.Config,*legacyCutoverJournal)error{checks++;return nil},
+  prove:func(_ context.Context,_ *config.Config,j *legacyCutoverJournal)error{
+   proofs++
+   if !config.LegacyPartitionPending(path){t.Fatal("hold cleared before probe")}
+   persisted,_,e:=loadManager(dir);if e!=nil{t.Fatal(e)}
+   a:=persisted.Account(u.AccountID)
+   if a.Legacy.Ready||a.AvailableGB()!=0||len(a.Grants)!=0{t.Fatal("preview opened durable remote credit")}
+   if j.Publication==nil||j.Publication.BindingSHA!=published{t.Fatal("missing durable exact publication")}
+   for _,platform:=range []string{"android","windows"}{
+    suffix:=".json";statusSuffix:=".status.json";if platform=="windows"{suffix=".windows.json";statusSuffix=".windows.status.json"}
+    w:=request(suffix);if w.Code!=200{t.Fatal("preview unavailable",w.Code)}
+    f,e:=federation.DecodeFeed(w.Body.Bytes());if e!=nil||!reflect.DeepEqual(f,oldFeeds[platform]){t.Fatal("preview does not preserve old items",e)}
+    w=request(statusSuffix);var st sharedquota.Status
+    if w.Code!=200||sharedquota.Strict(w.Body.Bytes(),&st)!=nil||st.Account!=u.AccountID||st.Period!=u.PeriodID||st.Used!=500||st.Limit!=5*sharedquota.GiB||st.Revision<=j.Publication.PriorRevision{t.Fatal("preview status differs",w.Code)}
+   }
+   if proofs==1{return fail}
+   return nil
+  },
+ }
+ // A failed post-retirement probe leaves a recoverable full hold.
+ if e=finishStagedLegacyCutover(ctx,dir,path,u.AccountID,op,runtime,now);!errors.Is(e,fail){t.Fatal("expected runtime proof interruption",e)}
+ if !config.LegacyPartitionPending(path){t.Fatal("failed proof opened local fence")}
+ saved,_,e:=loadManager(dir);if e!=nil||saved.Account(u.AccountID).AvailableGB()!=0{t.Fatal("failed proof released escrow",e)}
+ pending,e:=readLegacyCutover(dir);if e!=nil||pending==nil||pending.Publication==nil||pending.Publication.Proven{t.Fatal("failed proof unexpectedly committed",e)}
+ prior=pending.Publication.PriorRevision
+ if e=finishStagedLegacyCutover(ctx,dir,path,u.AccountID,sharedquota.ID(),runtime,now);e==nil{t.Fatal("foreign operation accepted")}
+ if e=finishStagedLegacyCutover(ctx,dir,path,u.AccountID,op,runtime,now);e!=nil{t.Fatal("exact forward recovery failed",e)}
+ if checks<3||proofs!=2||config.LegacyPartitionPending(path){t.Fatal("proof or hold completion differs")}
+ if pending,e=readLegacyCutover(dir);e!=nil||pending!=nil{t.Fatal("completed journal retained",e)}
+ lease,e:=config.AdmitFinite(path,u.Username);if e!=nil{t.Fatal("strict local admission not reopened",e)};lease.Close()
+ l,_,e=loadManager(dir);if e!=nil||!l.Account(u.AccountID).Legacy.Ready||l.Account(u.AccountID).AvailableGB()!=3{t.Fatal("completed credit differs",e)}
  node:=sharedquota.ID();pub,priv,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
  if e=l.AddNode(sharedquota.Node{ID:node,Host:"node.invalid",Port:22,SSHKey:"key",KnownHosts:"pin",PublicKey:pub});e!=nil{t.Fatal(e)}
  if e=l.RecordHealth(node,true,now);e!=nil{t.Fatal(e)}

@@ -43,6 +43,10 @@ func TestSharedQuotaLegacyCutoverJournal(t *testing.T){
  saved,_,e:=loadManager(dir);if e!=nil{t.Fatal(e)}
  a:=saved.Account(u.AccountID);if a==nil||a.AvailableGB()!=0||a.ReservedGB()!=5||a.Legacy.Partitioned{t.Fatal("stage released budget")}
  if _,e=prepareLegacyCutover(ctx,dir,path,u.AccountID,op,2,now);e!=nil{t.Fatal("repeat stage failed",e)}
+ if e=cancelUnpartitionedLegacyCutover(ctx,dir,path,u.AccountID,sharedquota.ID());e==nil{t.Fatal("foreign cancellation accepted")}
+ if e=cancelUnpartitionedLegacyCutover(ctx,dir,path,u.AccountID,op);e!=nil{t.Fatal("unpartitioned stage cancellation failed",e)}
+ saved,_,e=loadManager(dir);if e!=nil||saved.Account(u.AccountID)!=nil{t.Fatal("cancelled stage retained",e)}
+ if _,e=prepareLegacyCutover(ctx,dir,path,u.AccountID,op,2,now);e!=nil{t.Fatal("stage could not be recreated",e)}
  if current,e:=os.ReadFile(path);e!=nil||!bytes.Equal(current,original){t.Fatal("stage changed existing config",e)}
  if lim,e:=db.Limit(ctx,k);e!=nil||lim!=u.QuotaBytes(){t.Fatal("stage changed local cap",e)}
  // Even a missing old config must not permit the staged token to be
@@ -71,6 +75,7 @@ func TestSharedQuotaLegacyCutoverJournal(t *testing.T){
  next:=fresh.GetUser(u.Username)
  if next==nil||next.AccountID!=u.AccountID||next.PeriodID!=u.PeriodID||next.Password!=u.Password||next.SubToken!=u.SubToken||next.ExpiresAt!=u.ExpiresAt||next.QuotaGB!=2{t.Fatal("local identity changed")}
  if !config.LegacyPartitionPending(path){t.Fatal("runtime hold cleared before feed proof")}
+ if e=cancelUnpartitionedLegacyCutover(ctx,dir,path,u.AccountID,op);e==nil{t.Fatal("partitioned cutover cancelled")}
  if bad,e:=config.AdmitFinite(path,u.Username);e==nil{bad.Close();t.Fatal("account admitted while held")}
  if e=fresh.Save();e==nil{t.Fatal("ordinary configuration save bypassed hold")}
  if release,e:=config.LockSharedFrontMaintenance(path,false);e==nil{release();t.Fatal("ordinary management bypassed hold")}

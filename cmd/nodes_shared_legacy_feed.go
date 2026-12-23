@@ -44,8 +44,14 @@ func legacyStatusRevision(raw []byte,s sharedquota.LegacyStage)(int64,error){
 // This reads a fresh authoritative SQLite snapshot including the exact
 // partition receipt operation, not a local status cache or usage estimate.
 func combinedLegacyResponse(ctx context.Context,legacyPath string,l *sharedquota.Ledger,id,platform string,status bool,now time.Time)([]byte,error){
+ return combinedLegacyResponseSnapshot(ctx,legacyPath,l,id,platform,status,now,false)
+}
+
+// The publication probe uses a request-local ledger clone with no durable
+// remote credit. Only the exact private journal path calls with preview=true.
+func combinedLegacyResponseSnapshot(ctx context.Context,legacyPath string,l *sharedquota.Ledger,id,platform string,status bool,now time.Time,preview bool)([]byte,error){
  a:=l.Account(id)
- if legacyPath==""||a==nil||a.Legacy==nil||!a.Legacy.Ready||config.LegacyPartitionPending(legacyPath){return nil,errors.New("combined subscription not ready")}
+ if legacyPath==""||a==nil||a.Legacy==nil||!a.Legacy.Ready||(!preview&&config.LegacyPartitionPending(legacyPath)){return nil,errors.New("combined subscription not ready")}
  cfg,e:=config.LoadFrom(legacyPath);if e!=nil{return nil,e}
  x:=a.Legacy
  hash,e:=config.LegacyAuthorityDigest(cfg,id,x.Operation);if e!=nil{return nil,e}
@@ -81,6 +87,6 @@ func combinedLegacyResponse(ctx context.Context,legacyPath string,l *sharedquota
   raw,e=l.LegacyCombinedFeed(id,platform,local,now);if e!=nil{return nil,e}
  }
  if e=cfg.VerifyCurrentSnapshot();e!=nil{return nil,e}
- if config.LegacyPartitionPending(legacyPath){return nil,errors.New("local subscription cutover pending")}
+ if config.LegacyPartitionPending(legacyPath)&&(!preview||!config.LegacyPartitionMatches(cfg,id,x.Operation)){return nil,errors.New("local subscription cutover pending")}
  return raw,nil
 }

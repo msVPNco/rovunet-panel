@@ -188,8 +188,17 @@ func subscriptionHandlerWithLegacy(dir,legacyPath string)http.Handler{
    // Only the dedicated exact local+remote resolver can serve a finalized
    // migrated account. Staged tokens never disclose remote-only resources.
    if a.Legacy!=nil{
-    if !a.Legacy.Ready||legacyPath==""{http.NotFound(w,r);return}
-    b,e:=combinedLegacyResponse(r.Context(),legacyPath,l,a.ID,platform,status,time.Now())
+    if legacyPath==""{http.NotFound(w,r);return}
+    var b []byte
+    if !a.Legacy.Ready{
+     // The only staged response is the exact post-retirement probe; it
+     // cannot allocate or expose any remote grant. Other stages stay 404.
+     j,err:=readLegacyCutover(dir)
+     if err!=nil||j==nil||j.Publication==nil||j.Stage.Account!=a.ID{http.NotFound(w,r);return}
+     b,e=previewLegacyPublication(r.Context(),legacyPath,l,j,a.ID,platform,status,time.Now())
+    }else{
+     b,e=combinedLegacyResponse(r.Context(),legacyPath,l,a.ID,platform,status,time.Now())
+    }
     if e!=nil{http.Error(w,"combined subscription authority unavailable",http.StatusServiceUnavailable);return}
     w.Header().Set("Content-Type","application/json");_,_=w.Write(b);return
    }
@@ -355,7 +364,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir))
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true))
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}

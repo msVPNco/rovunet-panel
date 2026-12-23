@@ -130,3 +130,19 @@ func(l *Ledger) LegacyCombinedStatus(account string,now time.Time)(Status,error)
  if st.State=="expired"{st.Revision++}
  return st,nil
 }
+
+
+func (l *Ledger) CancelLegacyStage(s LegacyStage)error{
+ for i,a:=range l.Accounts{
+  if a.ID!=s.Account{continue}
+  x:=a.Legacy
+  if x==nil||x.Partitioned||x.Ready||x.Operation!=s.Operation||x.BeforeSHA!=s.ConfigSHA||x.Server!=s.Server||x.Store!=s.Store||x.LocalGB!=s.LocalGB||x.InitialConfirmed!=s.Confirmed||x.InitialSequence!=s.Sequence||a.Token!=s.Token||a.Period!=s.Period||a.Name!=s.Name||a.QuotaGB!=s.TotalGB||a.Expires!=s.Expires||a.Revoked||len(a.Grants)!=0||a.Auto!=nil||a.AvailableGB()!=0{return errors.New("cannot cancel committed or foreign legacy stage")}
+  next:=append([]Account(nil),l.Accounts[:i]...)
+  next=append(next,l.Accounts[i+1:]...)
+  old:=l.Accounts;l.Accounts=next
+  if e:=l.Validate();e!=nil{l.Accounts=old;return e}
+  return nil
+ }
+ for _,a:=range l.Accounts{if a.Token==s.Token||a.Period==s.Period||(a.Legacy!=nil&&a.Legacy.Operation==s.Operation){return errors.New("foreign coordinator identity conflicts with cancellation")}}
+ return nil
+}

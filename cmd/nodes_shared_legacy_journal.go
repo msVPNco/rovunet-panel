@@ -25,6 +25,7 @@ type legacyCutoverJournal struct {
  Controller,ConfigPath,Directory string
  Stage sharedquota.LegacyStage
  Baseline quota.LegacyNativeBalance
+ Publication *legacyPublicationProof `json:",omitempty"`
 }
 const legacyCutoverFilename="legacy-cutover.pending"
 func readLegacyCutover(dir string)(*legacyCutoverJournal,error){
@@ -44,7 +45,7 @@ func publishLegacyCutover(dir string,j legacyCutoverJournal)error{
  return safefile.SyncDir(dir)
 }
 func checkLegacyCutover(j *legacyCutoverJournal,cfg *config.Config,controller,hash,id,operation string,localGB int64)error{
- if j==nil||j.Version!=1||j.Controller!=controller||j.ConfigPath!=cfg.Path()||j.Stage.ConfigSHA!=hash||j.Stage.Account!=id||j.Stage.Operation!=operation||j.Stage.LocalGB!=localGB{return errors.New("pending legacy cutover identity or config differs")}
+ if j==nil||j.Version!=1||j.Publication!=nil||j.Controller!=controller||j.ConfigPath!=cfg.Path()||j.Stage.ConfigSHA!=hash||j.Stage.Account!=id||j.Stage.Operation!=operation||j.Stage.LocalGB!=localGB{return errors.New("pending legacy cutover identity or config differs")}
  s,b:=j.Stage,j.Baseline
  if b.Partitioned||b.Pending!=0||b.Server!=s.Server||b.Store!=s.Store||b.Key.Account!=s.Account||b.Key.Period!=s.Period||s.TotalGB<1||s.TotalGB>sharedquota.MaxGB||b.Limit!=s.TotalGB*sharedquota.GiB||b.Confirmed!=s.Confirmed||b.Sequence!=s.Sequence||(b.Expires!=0&&b.Expires!=s.Expires){return errors.New("legacy journal baseline differs")}
  for _,u:=range cfg.Users{
@@ -97,6 +98,7 @@ func applyStagedLegacyPartition(ctx context.Context,dir,path,id,operation string
  j,e:=readLegacyCutover(dir);if e!=nil||j==nil{return "",errors.New("staged legacy cutover journal required")}
  l,_,e:=loadManager(dir);if e!=nil{return "",e}
  s,b:=j.Stage,j.Baseline
+ if j.Publication!=nil{return "",errors.New("publication already staged; recover forward")}
  a:=l.Account(id)
  if j.ConfigPath!=path||j.Controller!=l.Controller||s.Account!=id||s.Operation!=operation||s.Expires<=now.Unix()||a==nil||a.Legacy==nil||a.Legacy.Ready||a.AvailableGB()!=0||a.ReservedGB()!=s.TotalGB{return "",errors.New("staged cutover identity or full escrow unavailable")}
  x:=a.Legacy
@@ -116,5 +118,30 @@ func applyStagedLegacyPartition(ctx context.Context,dir,path,id,operation string
   if e=l.RecordLegacyPartition(p);e!=nil{return e}
   if a.AvailableGB()!=0||a.ReservedGB()!=s.TotalGB{return errors.New("local partition cannot release escrow")}
   return saveManager(dir,l)
+ })
+}
+
+
+// Cancel only a stage that never acquired the partition hold and has no
+// SQLite partition receipt or remote escrow grant. A stale traffic baseline
+// alone is permissible, never a changed identity or reduced local limit.
+func cancelUnpartitionedLegacyCutover(ctx context.Context,dir,path,id,operation string)error{
+ maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return e};defer maintenance()
+ unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
+ j,e:=readLegacyCutover(dir);if e!=nil||j==nil||j.Publication!=nil||j.ConfigPath!=path||j.Stage.Account!=id||j.Stage.Operation!=operation||config.LegacyPartitionPending(path){return errors.New("only an exact unpartitioned stage can be cancelled")}
+ l,_,e:=loadManager(dir);if e!=nil{return e}
+ s:=j.Stage
+ if j.Controller!=l.Controller{return errors.New("foreign coordinator journal")}
+ cfg,e:=config.LoadFrom(path);if e!=nil{return e}
+ u:=cfg.GetUser(s.Name)
+ if cfg.ValidateSubscriptionTokens()!=nil||cfg.ServerID!=s.Server||cfg.RecoverySealed||u==nil||u.AccountID!=s.Account||u.PeriodID!=s.Period||u.SubToken!=s.Token||int64(u.QuotaGB)!=s.TotalGB||u.SharedLegacyOperation!=""||u.SQLiteMeter==nil||u.SQLiteMeter.Directory!=j.Directory||u.SQLiteMeter.Store!=s.Store{return errors.New("legacy local authority changed; retained")}
+ db,e:=quota.Open(ctx,j.Directory,s.Server,s.Store);if e!=nil{return e};defer db.Close()
+ b,e:=db.InspectLegacyNative(ctx,quota.Key{Account:s.Account,Period:s.Period})
+ if e!=nil||b.Partitioned||b.Limit!=s.TotalGB*sharedquota.GiB||b.Server!=s.Server||b.Store!=s.Store||b.Confirmed<s.Confirmed||b.Sequence<s.Sequence{return errors.New("unpartitioned authority not proven; retained")}
+ if e=l.CancelLegacyStage(s);e!=nil{return e}
+ return cfg.WithCurrentFile(func()error{
+  if e:=saveManager(dir,l);e!=nil{return e}
+  if e:=os.Remove(filepath.Join(dir,legacyCutoverFilename));e!=nil{return e}
+  return safefile.SyncDir(dir)
  })
 }

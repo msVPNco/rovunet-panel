@@ -138,3 +138,24 @@ func LegacyPartitionMatches(c *Config,account,operation string)bool{
  d,e:=c.WithSnapshotDigest()
  return e==nil&&j.Spec.Account==account&&j.Spec.Operation==operation&&hex.EncodeToString(d[:])==j.AfterSHA
 }
+
+// CompleteLegacyPartition is the narrow final filesystem operation. The
+// caller must retain the exclusive maintenance lease and an independently
+// fsynced runtime/publication proof. No SQL or ledger authority is changed
+// here. Close admission while validating and unlinking the exact marker.
+func CompleteLegacyPartition(path,account,operation,authority string)error{
+ return withSharedFrontLock(path,func()error{
+  j,e:=readLegacyPartition(path);if e!=nil{return e}
+  if j.Spec.Account!=account||j.Spec.Operation!=operation{return ErrLegacyPartitionPending}
+  raw,e:=readSharedFrontPrivate(path,sharedFrontFileLimit);if e!=nil{return e}
+  if legacyDigest(raw)!=j.AfterSHA{return ErrConcurrentChange}
+  var c Config
+  if e=json.Unmarshal(raw,&c);e!=nil{return e}
+  pin,e:=LegacyAuthorityDigest(&c,account,operation);if e!=nil||pin!=authority{return ErrLegacyPartitionPending}
+  c.path=path
+  return c.quiesceNames([]string{j.Spec.User},func()error{
+   if e:=os.Remove(legacyPartitionPath(path));e!=nil{return e}
+   return safefile.SyncDir(filepath.Dir(path))
+  })
+ })
+}

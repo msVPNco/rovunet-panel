@@ -12,6 +12,7 @@ import (
  "strings"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
+ "github.com/msVPNco/rovunet-panel/internal/service"
 )
 
 // Verify the *running* native unit, not just a stored unit file or active
@@ -55,5 +56,24 @@ func verifyNativeProcessArgs(raw []byte,cfg *config.Config,t *config.TunnelConfi
   delete(expected,name)
  }
  if len(expected)!=0{return errors.New("missing strict native quota argument")}
+ return nil
+}
+
+
+// CheckLegacyNativeProcesses proves every enabled native listener accepting
+// a legacy finite account uses the installed binary and exact SQL binding.
+// Other transports with independent finite authority were already excluded.
+func CheckLegacyNativeProcesses(ctx context.Context,cfg *config.Config,u config.UserConfig)error{
+ if e:=CheckLegacyNativeExport(cfg,u);e!=nil{return e}
+ n:=0
+ for i:=range cfg.Tunnels{
+  t:=&cfg.Tunnels[i]
+  if !t.Enabled||t.Transport!=config.TransportVLESS{continue}
+  f:=cfg.VLESSFront(t)
+  if f==nil||!f.Enabled||f.Tag!=cfg.SharedSubscriptionFront{return errors.New("legacy native listener not attached to verified TLS front")}
+  if e:=verifyNativeMainProcess(ctx,service.TunnelServiceName(t.Tag)+".service",cfg,t,*u.SQLiteMeter);e!=nil{return e}
+  n++
+ }
+ if n==0{return errors.New("no active local native listener")}
  return nil
 }
