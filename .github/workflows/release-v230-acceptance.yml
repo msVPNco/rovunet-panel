@@ -53,6 +53,16 @@ jobs:
           sudo python3 -u scripts/test-signed-v230-update.py \
             --candidate "$root/candidate" --baseline "$root/baseline" --runtime-metadata "$root/runtime" \
             --work "$root/acceptance" --receipt "$root/evidence/ACCEPTANCE.json"
+      - name: Report fixture failure
+        if: failure()
+        run: |
+          logs="$RUNNER_TEMP/rovunet-v230/acceptance/logs"
+          for phase in fresh upgrade; do
+            if sudo test -f "$logs/$phase-runner.log"; then
+              sudo grep -E '^Final signed acceptance stopped:' "$logs/$phase-runner.log" || true
+              sudo ls -1 "$logs/$phase"
+            fi
+          done
       - name: Retain acceptance receipt
         if: success()
         run: sudo chmod a+r "$RUNNER_TEMP/rovunet-v230/evidence/ACCEPTANCE.json"
