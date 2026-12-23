@@ -6,15 +6,18 @@ import (
  "context"
  "crypto/rand"
  "crypto/sha1"
+ "crypto/sha256"
  "crypto/tls"
  "crypto/x509"
  "encoding/base64"
  "encoding/binary"
+ "encoding/json"
  "fmt"
  "io"
  "net"
  "net/http"
  "net/netip"
+ "net/url"
  "os"
  "os/exec"
  "path/filepath"
@@ -23,10 +26,13 @@ import (
  "time"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
+ "github.com/msVPNco/rovunet-panel/internal/federation"
+ "github.com/msVPNco/rovunet-panel/internal/geocountry"
  "github.com/msVPNco/rovunet-panel/internal/keys"
  "github.com/msVPNco/rovunet-panel/internal/network"
  "github.com/msVPNco/rovunet-panel/internal/quota"
  "github.com/msVPNco/rovunet-panel/internal/service"
+ "github.com/msVPNco/rovunet-panel/internal/sharedquota"
  "github.com/msVPNco/rovunet-panel/internal/transport"
 )
 
@@ -137,6 +143,10 @@ func TestSharedQuotaNativeSystemdHTTPSFixture(t *testing.T){
  port:=uint16(echo.Addr().(*net.TCPAddr).Port)
  path:=cfg.GetTunnel("vless").VLESS.Path
  secret,e:=keys.LoadVLESSSecret(cfg.GetTunnel("vless").VLESS.SecretFile);nativeSystemdFixtureMust(t,e)
+ if os.Getenv("ROVUNET_SYSTEMD_FIXTURE_MODE")=="agent"{
+  nativeSystemdFixtureRealAgent(t,dir,candidate,cfg,b,roots,path,secret,port)
+  return
+ }
  u:=config.UserConfig{Username:"fixture-grant",Password:"fixture-password",AccountID:config.NewID(),PeriodID:config.NewID(),FederationGrant:config.NewID(),QuotaGB:1,SQLiteMeter:&b,ExpiresAt:time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
  id:=keys.VLESSUserID(secret,u.Username,u.Password)
  nativeSystemdDeniedFixtureVLESS(t,roots,path,id,port)
@@ -180,6 +190,154 @@ func TestSharedQuotaNativeSystemdHTTPSFixture(t *testing.T){
  nativeSystemdFixtureRun(t,"systemctl","stop",nativeName)
  if e=ready(filepath.Join(dir,"ca.pem"));e==nil{t.Fatal("stopped native service reported ready")}
  t.Log("actual systemd MainPID/exe, trusted HTTPS WebSocket first grant, denied unmetered user, confirmed 100 bytes, stopped-node readiness refusal")
+}
+
+
+ // Full real onboarding of an already-ready strict node. The same test VM
+ // deliberately stands in for coordinator and node, but the only control
+ // transport between their private ledgers is actual OpenSSH and the
+ // production signed agent (not a stub or injected transport).
+func nativeSystemdFixtureRealAgent(t *testing.T,dir,candidate string,cfg *config.Config,b config.SQLiteBinding,roots *x509.CertPool,path string,secret []byte,port uint16){
+ t.Helper()
+ ctx:=context.Background()
+ if len(cfg.Users)!=0||len(cfg.Archived)!=0{t.Fatal("expected a fresh dedicated pool")}
+ nativeSystemdFixtureMust(t,geocountry.Save(cfg.Path(),geocountry.State{Version:1,ServerID:cfg.ServerID,Country:"DE",Source:"manual",Checked:time.Now()}))
+ manager,e:=os.MkdirTemp("/tmp","rovunet-real-agent-manager-");nativeSystemdFixtureMust(t,e);defer os.RemoveAll(manager)
+ run:=func(args ...string){t.Helper();nativeSystemdFixtureRun(t,candidate,append([]string{"nodes","--dir",manager},args...)...)}
+ fail:=func(args ...string){
+  t.Helper()
+  c,cancel:=context.WithTimeout(ctx,60*time.Second);defer cancel()
+  if e:=exec.CommandContext(c,candidate,append([]string{"nodes","--dir",manager},args...)...).Run();e==nil||c.Err()!=nil{t.Fatal("expected genuine command refusal, not timeout")}
+ }
+ readLedger:=func()*sharedquota.Ledger{
+  t.Helper()
+  raw,e:=os.ReadFile(filepath.Join(manager,"ledger.json"));nativeSystemdFixtureMust(t,e)
+  var l sharedquota.Ledger
+  nativeSystemdFixtureMust(t,json.Unmarshal(raw,&l));nativeSystemdFixtureMust(t,l.Validate())
+  if len(l.Accounts)!=1{t.Fatal("account identity count changed")}
+  return &l
+ }
+ run("init")
+ run("create","--name","existing-fixture-account","--gb","3","--days","2","--all-nodes","--chunk-gb","1")
+ l:=readLedger()
+ before:=l.Accounts[0]
+ if len(l.Nodes)!=0||len(before.Grants)!=0||before.AvailableGB()!=3{t.Fatal("account not initially empty")}
+ token,account:=before.Token,before.ID
+ // Real loopback HTTP feed: keep the exact URL for the entire lifecycle.
+ server:=exec.Command(candidate,"nodes","--dir",manager,"serve","--listen","127.0.0.1:17896")
+ nativeSystemdFixtureMust(t,server.Start());defer func(){_ = server.Process.Kill();_ = server.Wait()}()
+ client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{}}
+ defer client.CloseIdleConnections()
+ get:=func(suffix string)([]byte,error){
+  response,e:=client.Get("http://127.0.0.1:17896/sub/"+token+suffix)
+  if e!=nil{return nil,e};defer response.Body.Close()
+  if response.StatusCode!=200||response.Header.Get("Cache-Control")!="no-store"||response.Header.Get("X-Content-Type-Options")!="nosniff"{return nil,fmt.Errorf("feed response status/headers invalid")}
+  return io.ReadAll(io.LimitReader(response.Body,sharedquota.MaxWire+1))
+ }
+ feed:=func(suffix string)federation.Feed{
+  t.Helper()
+  raw,e:=get(suffix);nativeSystemdFixtureMust(t,e)
+  var f federation.Feed;nativeSystemdFixtureMust(t,json.Unmarshal(raw,&f))
+  if f.Items==nil||f.Name!=before.Name{t.Fatal("fixed subscription contract changed")}
+  return f
+ }
+ status:=func(want int64){
+  t.Helper()
+  for _,suffix:=range []string{".status.json",".windows.status.json"}{
+   raw,e:=get(suffix);nativeSystemdFixtureMust(t,e)
+   var s sharedquota.Status;nativeSystemdFixtureMust(t,json.Unmarshal(raw,&s))
+   if s.Account!=account||s.Period!=before.Period||s.Limit!=3*sharedquota.GiB||s.Used!=want||s.Expires!=time.Unix(before.Expires,0).UTC().Format(time.RFC3339){t.Fatal("subscription account/period/quota/usage/expiry changed")}
+  }
+ }
+ nativeSystemdFixtureEventually(t,"initial coordinator HTTP",func()error{_,e:=get(".json");return e})
+ if len(feed(".json").Items)!=0||len(feed(".windows.json").Items)!=0{t.Fatal("unregistered node published")}
+ status(0)
+ // The expected hash is computed from the independently staged build,
+ // not from an unverified response supplied over SSH.
+ source:=os.Getenv("ROVUNET_FIXTURE_CANDIDATE");if source==""||source==candidate{t.Fatal("missing independent staged artifact")}
+ raw,e:=os.ReadFile(source);nativeSystemdFixtureMust(t,e);sum:=sha256.Sum256(raw)
+ driver:=os.Getenv("ROVUNET_FIXTURE_PTY")
+ if driver==""{t.Fatal("missing terminal driver")}
+ onboard:=func(mode,pinFile string){
+  t.Helper();pin,e:=os.ReadFile(filepath.Join(dir,pinFile));nativeSystemdFixtureMust(t,e)
+  nativeSystemdFixtureRun(t,"python3",driver,mode,filepath.Join(dir,"password"),candidate,"nodes","--dir",manager,"onboard-ready","--ip",nativeSystemdFixtureEchoIP,"--fingerprint",strings.TrimSpace(string(pin)),"--sha256",fmt.Sprintf("%x",sum))
+ }
+ onboard("reject","wrong_fingerprint")
+ if len(readLedger().Nodes)!=0{t.Fatal("wrong pin committed membership")}
+ onboard("accept","fingerprint")
+ // The disposable password is no longer needed by the coordinator. All
+ // subsequent operations are production key-only and host-key pinned.
+ fixturePassword,e:=os.ReadFile(filepath.Join(dir,"password"));nativeSystemdFixtureMust(t,e)
+ fixturePassword=bytes.TrimSpace(fixturePassword)
+ for _,root:=range []string{manager,filepath.Join("/var/lib/rovunet-quota","federation-node"),cfg.Path()}{
+  nativeSystemdFixtureMust(t,filepath.WalkDir(root,func(p string,d os.DirEntry,e error)error{
+   if e!=nil{return e};if d.IsDir(){return nil};if !d.Type().IsRegular(){return fmt.Errorf("unexpected nonregular fixture state")}
+   raw,e:=os.ReadFile(p);if e!=nil{return e};if bytes.Contains(raw,fixturePassword){return fmt.Errorf("one-time password persisted in application state")};return nil
+  }))
+ }
+ clear(fixturePassword)
+ nativeSystemdFixtureMust(t,os.Remove(filepath.Join(dir,"password")))
+ run("verify-ready","--node",cfg.ServerID)
+ run("sync")
+ l=readLedger();a:=l.Account(account)
+ if len(l.Nodes)!=1||!l.Nodes[0].Ready(time.Now())||a==nil||len(a.Grants)!=1||a.Grants[0].State!="active"||a.Grants[0].Last==nil||a.Grants[0].Last.Country!="DE"||a.AvailableGB()!=2{t.Fatal("signed node/grant/country not committed")}
+ grant:=a.Grants[0].Grant.ID
+ current,e:=config.Load();nativeSystemdFixtureMust(t,e)
+ if len(current.Users)!=1||current.Users[0].FederationGrant!=grant{t.Fatal("actual remote credential missing or duplicated")}
+ u:=current.Users[0];id:=keys.VLESSUserID(secret,u.Username,u.Password)
+ var linkID string
+ for _,suffix:=range []string{".json",".windows.json"}{
+  f:=feed(suffix)
+  if len(f.Items)!=1{t.Fatal("expected one strict native profile")}
+  link,e:=url.Parse(f.Items[0].Link);nativeSystemdFixtureMust(t,e)
+  if link.Scheme!="vless"||link.User==nil||link.User.Username()!=keys.FormatUUID(id)||link.Hostname()!=nativeSystemdFixtureDomain{t.Fatal("published profile does not match the live native credential")}
+  if linkID==""{linkID=f.Items[0].ID}
+ }
+ // Exercise the credential taken from the actual signed feed, then compare
+ // the receipt and HTTP status to the durable native SQLite counter.
+ nativeSystemdFixtureEventually(t,"agent-created grant admission",func()error{
+  w,e:=nativeSystemdOpenFixtureWS(roots,path);if e!=nil{return e};defer w.Close()
+  if e=w.send(nativeSystemdFixtureVLESSHeader(id,port));e!=nil{return e}
+  op,p,e:=w.frame();if e!=nil{return e};if op!=2||!bytes.Equal(p,[]byte{0,0}){return fmt.Errorf("grant not yet admitted")};return nil
+ })
+ w,e:=nativeSystemdOpenFixtureWS(roots,path);nativeSystemdFixtureMust(t,e);defer w.Close()
+ nativeSystemdFixtureMust(t,w.send(nativeSystemdFixtureVLESSHeader(id,port)))
+ op,p,e:=w.frame();nativeSystemdFixtureMust(t,e);if op!=2||!bytes.Equal(p,[]byte{0,0}){t.Fatal("VLESS response header missing")}
+ payload:=bytes.Repeat([]byte{0x71},50);nativeSystemdFixtureMust(t,w.send(payload))
+ var got []byte
+ for len(got)<len(payload){op,p,e=w.frame();nativeSystemdFixtureMust(t,e);if op!=2||len(p)==0{t.Fatal("invalid echo frame")};got=append(got,p...)}
+ if !bytes.Equal(got,payload){t.Fatal("agent-created credential HTTPS echo mismatch")}
+ w.Close()
+ meter,e:=quota.Open(ctx,b.Directory,cfg.ServerID,b.Store);nativeSystemdFixtureMust(t,e);defer meter.Close()
+ k:=quota.Key{Account:u.AccountID,Period:u.PeriodID}
+ nativeSystemdFixtureEventually(t,"actual grant byte settlement",func()error{m,e:=meter.Read(ctx,k);if e!=nil{return e};if m.Confirmed!=100||m.Pending!=0{return fmt.Errorf("usage not settled")};return nil})
+ run("sync");status(100)
+ // Actual loss of readiness hides the profile while escrow remains intact.
+ nativeSystemdFixtureRun(t,"systemctl","stop","rovunet-vless.service")
+ fail("sync")
+ if len(feed(".json").Items)!=0||len(feed(".windows.json").Items)!=0{t.Fatal("unhealthy node leaked into subscription")}
+ if a=readLedger().Account(account);a==nil||a.AvailableGB()!=2||a.Confirmed()!=100{t.Fatal("outage reclaimed reservation or usage")}
+ nativeSystemdFixtureRun(t,"systemctl","start","rovunet-vless.service")
+ nativeSystemdFixtureEventually(t,"actual SSH readiness after restart",func()error{
+  c,cancel:=context.WithTimeout(ctx,8*time.Second);defer cancel()
+  return exec.CommandContext(c,candidate,"nodes","--dir",manager,"verify-ready","--node",cfg.ServerID).Run()
+ })
+ run("sync")
+ if f:=feed(".json");len(f.Items)!=1||f.Items[0].ID!=linkID{t.Fatal("recovered grant profile identity changed")}
+ // Retiring removes the route before final receipt; only signed close can
+ // settle it. Check the same HTTP token and actual old credential denial.
+ run("remove","--node",cfg.ServerID)
+ if len(feed(".json").Items)!=0||len(feed(".windows.json").Items)!=0{t.Fatal("retired node still advertised")}
+ run("sync")
+ l=readLedger();a=l.Account(account)
+ if !l.Nodes[0].Retired||a==nil||len(a.Grants)!=1||a.Grants[0].State!="closed"||a.Grants[0].Last==nil||a.Grants[0].Last.Confirmed!=100||a.AvailableGB()!=2||a.Confirmed()!=100{t.Fatal("signed close receipt or accounting invalid")}
+ status(100)
+ nativeSystemdFixtureEventually(t,"closed credential explicitly denied",func()error{
+  w,e:=nativeSystemdOpenFixtureWS(roots,path);if e!=nil{return e};defer w.Close()
+  if e=w.send(nativeSystemdFixtureVLESSHeader(id,port));e!=nil{return e}
+  op,p,e:=w.frame();if e!=nil{return e};if op!=8||len(p)<2||binary.BigEndian.Uint16(p)!=1008{return fmt.Errorf("expected explicit policy refusal")};return nil
+ })
+ t.Log("actual terminal one-password onboarding, rejected host pin, real key-only signed agent, fixed HTTP feed, 100-byte TLS traffic, outage recovery and retirement/closure")
 }
 
 type nativeSystemdFixtureWS struct{net.Conn;br *bufio.Reader}

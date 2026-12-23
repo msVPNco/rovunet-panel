@@ -118,6 +118,15 @@ jobs:
           mkdir -m 700 "${RUNNER_TEMP}/native-systemd-fixture"
           bash -n internal/vpsbootstrap/test-native-systemd-fixture.sh
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-native-systemd-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "${RUNNER_TEMP}/native-systemd-fixture.test" "${RUNNER_TEMP}/native-systemd-fixture"
+      - name: Prove real password onboarding, pinned agent, metered grant and removal
+        run: |
+          if ! command -v sshd >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          mkdir -m 700 "${RUNNER_TEMP}/native-agent-systemd-fixture"
+          python3 -m py_compile internal/vpsbootstrap/native-agent-fixture-pty.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-native-systemd-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "${RUNNER_TEMP}/native-systemd-fixture.test" "${RUNNER_TEMP}/native-agent-systemd-fixture" agent
       - name: Verify actual private coordinator systemd lifecycle and no-overwrite
         run: |
           bash -n internal/vpsbootstrap/test-coordinator-systemd-fixture.sh
