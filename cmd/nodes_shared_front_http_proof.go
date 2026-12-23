@@ -11,6 +11,7 @@ import (
  "os"
  "path/filepath"
  "reflect"
+ "sort"
  "strings"
  "time"
 
@@ -75,14 +76,14 @@ func sharedFrontProbeClients(domain string)(*http.Client,*http.Client,func()){
  b:=&http.Client{Transport:backend,Timeout:12*time.Second,CheckRedirect:noRedirect}
  return a,b,func(){frontend.CloseIdleConnections();backend.CloseIdleConnections()}
 }
-type sharedFrontHTTPProof struct{LegacyResources,CoordinatorResources int; KnownCoordinator bool}
+type sharedFrontHTTPProof struct{LegacyResources,CoordinatorResources int; KnownCoordinator bool; LegacySamples []string}
 
 // Verify one available legacy resource of each supported suffix against the
 // local static authority, and all four resources of a real coordinator-only
 // account (or an unused token if no such account exists). No token, response
 // body or URL is returned or logged. A missing legacy sample or unknown
 // coordinator sample is not represented as a successful account migration.
-func verifySharedFrontHTTP(ctx context.Context,cfg *config.Config,dir,domain string,activated bool)(sharedFrontHTTPProof,error){
+func verifySharedFrontHTTP(ctx context.Context,cfg *config.Config,dir,domain string,activated bool,samples []string)(sharedFrontHTTPProof,error){
  var proof sharedFrontHTTPProof
  if cfg==nil||domain==""||dir!=managerRoot{return proof,errors.New("canonical installed subscription authority required")}
  public,local,closeClients:=sharedFrontProbeClients(domain);defer closeClients()
@@ -91,15 +92,32 @@ func verifySharedFrontHTTP(ctx context.Context,cfg *config.Config,dir,domain str
  tokens:=map[string]bool{}
  for _,u:=range cfg.Users{if federation.ID(u.SubToken){tokens[u.SubToken]=true}}
  for _,u:=range cfg.Archived{if federation.ID(u.SubToken){tokens[u.SubToken]=true}}
- for _,suffix:=range append(append([]string{},sharedFrontProbeSuffixes...),".trust.json"){
-  for token:=range tokens{
-   path:=filepath.Join(transport.SubscriptionDir,"sub",token+suffix)
-   if _,e:=os.Lstat(path);os.IsNotExist(e){continue}else if e!=nil{return proof,errors.New("legacy resource unavailable")}
-   expected,e:=readSharedFrontFile(path,0644,sharedFrontProbeLimit);if e!=nil{return proof,errors.New("legacy resource identity unavailable")}
-   actual,e:=readSharedFrontResponse(c,public,base,token,suffix);if e!=nil{return proof,e}
-   if e=verifySharedFrontStaticResponse(actual,expected);e!=nil{return proof,e}
-   proof.LegacyResources++;break
+ if samples==nil{
+  samples=make([]string,0,5)
+  ordered:=make([]string,0,len(tokens));for token:=range tokens{ordered=append(ordered,token)};sort.Strings(ordered)
+  for _,suffix:=range append(append([]string{},sharedFrontProbeSuffixes...),".trust.json"){
+   for _,token:=range ordered{
+    path:=filepath.Join(transport.SubscriptionDir,"sub",token+suffix)
+    if _,e:=os.Lstat(path);os.IsNotExist(e){continue}else if e!=nil{return proof,errors.New("legacy resource unavailable")}
+    samples=append(samples,token+suffix);break
+   }
   }
+ }
+ if len(samples)==0&&len(tokens)!=0{return proof,errors.New("existing legacy accounts have no published sample; refresh before activation")}
+ if len(samples)>5{return proof,errors.New("too many legacy sample types")}
+ proof.LegacySamples=append(make([]string,0,len(samples)),samples...)
+ for _,name:=range samples{
+  if len(name)<=32||!tokens[name[:32]]{return proof,errors.New("legacy sample owner changed")}
+  token,suffix:=name[:32],name[32:]
+  // Check suffix before accessing filesystem (recovery journal is private,
+  // but no malformed resource may become a filesystem path).
+  allowed:=suffix==".trust.json"
+  for _,v:=range sharedFrontProbeSuffixes{allowed=allowed||suffix==v}
+  if !allowed{return proof,errors.New("invalid legacy sample resource")}
+  expected,e:=readSharedFrontFile(filepath.Join(transport.SubscriptionDir,"sub",name),0644,sharedFrontProbeLimit);if e!=nil{return proof,errors.New("required legacy sample missing or unsafe")}
+  actual,e:=readSharedFrontResponse(c,public,base,token,suffix);if e!=nil{return proof,e}
+  if e=verifySharedFrontStaticResponse(actual,expected);e!=nil{return proof,e}
+  proof.LegacyResources++
  }
  if !activated{return proof,nil}
  l,_,e:=loadManager(dir);if e!=nil{return proof,errors.New("coordinator ledger unavailable")}

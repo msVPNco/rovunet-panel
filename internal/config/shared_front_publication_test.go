@@ -83,3 +83,18 @@ func TestSharedQuotaFrontPublicationRejectUnknownState(t *testing.T){
  if e=os.Chmod(sharedFrontJournalPath(path),0644);e!=nil{t.Fatal(e)}
  if e=ApplySharedFrontPublication(path,front,"naive",true);e==nil{t.Fatal("unsafe journal accepted")}
 }
+
+func TestSharedQuotaFrontJournalSampleAuthority(t *testing.T){
+ cfg,front,_,oldFront,newFront:=sharedFrontTransactionFixture(t);path:=cfg.Path()
+ for _,samples:=range [][]string{{},{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json"},{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../bad"},{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}}{
+  if e:=PrepareSharedFrontPublication(cfg,front,"naive",oldFront,newFront,samples...);e==nil{t.Fatal("invalid baseline accepted")}
+  if SharedFrontPublicationPending(path){t.Fatal("invalid sample created journal")}
+ }
+ name:="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.windows.json"
+ if e:=PrepareSharedFrontPublication(cfg,front,"naive",oldFront,newFront,name);e!=nil{t.Fatal(e)}
+ plan,e:=InspectSharedFrontPublication(path,front,"naive");if e!=nil||len(plan.LegacySamples)!=1||plan.LegacySamples[0]!=name{t.Fatal("baseline not retained",e)}
+ if e=ApplySharedFrontPublication(path,front,"naive",true);e!=nil{t.Fatal(e)}
+ plan,e=InspectSharedFrontPublication(path,front,"naive");if e!=nil||plan.OldConfig.SharedSubscriptionFront!=""||plan.LegacySamples[0]!=name{t.Fatal("old authority lost",e)}
+ if e=ApplySharedFrontPublication(path,front,"naive",false);e!=nil{t.Fatal(e)}
+ if e=FinishSharedFrontPublication(path,front,"naive",false);e!=nil{t.Fatal(e)}
+}

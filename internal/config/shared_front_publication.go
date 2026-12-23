@@ -27,6 +27,7 @@ type sharedFrontJournal struct {
  Version int
  ConfigPath, FrontPath, Tag string
  OldConfig, NewConfig, OldFront, NewFront []byte
+ LegacySamples []string
 }
 
 func sharedFrontJournalPath(path string) string { return path+".shared-front.pending" }
@@ -110,7 +111,7 @@ func publishSharedFrontJournal(path string,j sharedFrontJournal)error{
 // The current Config must have been loaded before the candidate was rendered.
 // A production caller must hold LockSharedFrontOperation from preflight through
 // runtime confirmation and Finish (also across recovery of a pending journal).
-func PrepareSharedFrontPublication(cfg *Config,frontPath,tag string,oldFront,newFront []byte)error{
+func PrepareSharedFrontPublication(cfg *Config,frontPath,tag string,oldFront,newFront []byte,samples ...string)error{
  if cfg==nil||len(oldFront)==0||len(newFront)==0||len(oldFront)>sharedFrontFileLimit||len(newFront)>sharedFrontFileLimit||bytes.Equal(oldFront,newFront){return errors.New("invalid shared front candidate")}
  path:=cfg.Path()
  if path==frontPath||filepath.Base(frontPath)!="Caddyfile"{return errors.New("invalid shared front file path")}
@@ -124,7 +125,8 @@ func PrepareSharedFrontPublication(cfg *Config,frontPath,tag string,oldFront,new
   if !bytes.Equal(front,oldFront){return ErrConcurrentChange}
   next,e:=sharedFrontConfigBytes(old,tag);if e!=nil{return e}
   if len(next)>sharedFrontFileLimit{return errors.New("shared front config too large")}
-  return publishSharedFrontJournal(sharedFrontJournalPath(path),sharedFrontJournal{1,path,frontPath,tag,old,next,front,newFront})
+  if e=validateSharedFrontSamples(old,samples);e!=nil{return e}
+  return publishSharedFrontJournal(sharedFrontJournalPath(path),sharedFrontJournal{1,path,frontPath,tag,old,next,front,newFront,samples})
  })
 }
 func loadSharedFrontJournal(path,frontPath,tag string)(sharedFrontJournal,error){
@@ -135,6 +137,7 @@ func loadSharedFrontJournal(path,frontPath,tag string)(sharedFrontJournal,error)
  for _,b:=range [][]byte{j.OldConfig,j.NewConfig,j.OldFront,j.NewFront}{if len(b)==0||len(b)>sharedFrontFileLimit{return j,errors.New("shared front journal content invalid")}}
  next,e:=sharedFrontConfigBytes(j.OldConfig,tag)
  if e!=nil||!bytes.Equal(next,j.NewConfig)||bytes.Equal(j.OldFront,j.NewFront){return j,errors.New("shared front journal consistency invalid")}
+ if e=validateSharedFrontSamples(j.OldConfig,j.LegacySamples);e!=nil{return j,e}
  return j,nil
 }
 // The only valid pairs are old/old, old-config/new-front, and new/new.
@@ -179,4 +182,47 @@ func FinishSharedFrontPublication(path,frontPath,tag string,activated bool)error
   if e=os.Remove(sharedFrontJournalPath(path));e!=nil{return e}
   return safefile.SyncDir(filepath.Dir(path))
  })
+}
+
+// Samples are exact existing legacy resource names, not arbitrary paths.
+// Legacy accounts already own these tokens in the private old config.
+// Production activation records an explicit (possibly empty) list; nil is
+// reserved for filesystem-only callers and is not a recoverable CLI plan.
+func validateSharedFrontSamples(raw []byte,samples []string)error{
+ if samples==nil{return nil}
+ var cfg Config
+ if json.Unmarshal(raw,&cfg)!=nil{return errors.New("invalid sample authority")}
+ tokens:=map[string]bool{}
+ for _,u:=range cfg.Users{if u.SubToken!=""{tokens[u.SubToken]=true}}
+ for _,u:=range cfg.Archived{if u.SubToken!=""{tokens[u.SubToken]=true}}
+ if len(samples)==0&&len(tokens)!=0{return errors.New("legacy subscription samples missing")}
+ if len(samples)>5{return errors.New("too many legacy sample types")}
+ seen:=map[string]bool{}
+ for _,name:=range samples{
+  if len(name)<=32||!ValidSubscriptionToken(name[:32])||name[:32]!=strings.ToLower(name[:32])||!tokens[name[:32]]{return errors.New("invalid legacy sample owner")}
+  suffix:=name[32:]
+  switch suffix{case ".json",".windows.json",".status.json",".windows.status.json",".trust.json":default:return errors.New("invalid legacy sample type")}
+  if seen[suffix]{return errors.New("duplicate legacy sample type")};seen[suffix]=true
+ }
+ return nil
+}
+type SharedFrontRecoveryPlan struct{
+ OldConfig *Config
+ OldFront,NewFront []byte
+ LegacySamples []string
+}
+// Inspect only the exact pending pair. Return private data to the local
+// caller for generator and runtime verification, never to stdout or logs.
+func InspectSharedFrontPublication(path,frontPath,tag string)(SharedFrontRecoveryPlan,error){
+ var plan SharedFrontRecoveryPlan
+ e:=withSharedFrontLock(path,func()error{
+  j,e:=loadSharedFrontJournal(path,frontPath,tag);if e!=nil{return e}
+  if _,_,e=sharedFrontState(j);e!=nil{return e}
+  if j.LegacySamples==nil{return errors.New("pending journal has no CLI runtime baseline")}
+  var cfg Config
+  if e=json.Unmarshal(j.OldConfig,&cfg);e!=nil{return errors.New("invalid recovery authority")}
+  plan=SharedFrontRecoveryPlan{&cfg,j.OldFront,j.NewFront,j.LegacySamples}
+  return nil
+ })
+ return plan,e
 }

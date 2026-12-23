@@ -124,32 +124,41 @@ func restartSharedFront(ctx context.Context,tag,domain,path string,recovery bool
   select{case <-c.Done():return errors.New("restarted front TLS or identity not confirmed");case <-time.After(time.Second):}
  }
 }
-func preflightSharedSubscription(ctx context.Context,dir,tag string)error{
- if dir!=managerRoot||config.ValidateTagName(tag)!=nil{return errors.New("canonical coordinator and valid front tag required")}
- if e:=trustedCoordinatorExecutable();e!=nil{return e}
- if _,_,e:=loadManager(dir);e!=nil{return errors.New("initialize coordinator first")}
- if e:=exactCoordinatorUnit(coordinatorUnitPath,coordinatorUnitBody());e!=nil{return errors.New("coordinator service identity not confirmed")}
- if e:=verifyCoordinatorRunning(ctx);e!=nil{return e}
- if _,e:=readSharedFrontFile(config.DefaultConfigFile,0600,16<<20);e!=nil{return e}
- cfg,e:=config.Load();if e!=nil{return errors.New("installed configuration unavailable")}
- if e=handlers.CheckSharedFrontBootReady(cfg);e!=nil{return e}
+type sharedSubscriptionActivationPlan struct{cfg *config.Config; path,domain string; old,next []byte}
+func prepareSharedSubscriptionActivation(ctx context.Context,dir,tag string)(sharedSubscriptionActivationPlan,error){
+ var plan sharedSubscriptionActivationPlan
+ if dir!=managerRoot||config.ValidateTagName(tag)!=nil{return plan,errors.New("canonical coordinator and valid front tag required")}
+ if e:=trustedCoordinatorExecutable();e!=nil{return plan,e}
+ if _,_,e:=loadManager(dir);e!=nil{return plan,errors.New("initialize coordinator first")}
+ if e:=exactCoordinatorUnit(coordinatorUnitPath,coordinatorUnitBody());e!=nil{return plan,errors.New("coordinator service identity not confirmed")}
+ if e:=verifyCoordinatorRunning(ctx);e!=nil{return plan,e}
+ if _,e:=readSharedFrontFile(config.DefaultConfigFile,0600,16<<20);e!=nil{return plan,e}
+ cfg,e:=config.Load();if e!=nil{return plan,errors.New("installed configuration unavailable")}
+ if e=handlers.CheckSharedFrontBootReady(cfg);e!=nil{return plan,e}
  path:=filepath.Join(config.TunnelDir(tag),"Caddyfile")
- old,e:=readSharedFrontFile(path,0600,16<<20);if e!=nil{return e}
- next,e:=transport.PlanSharedSubscriptionActivation(cfg,tag,old);if e!=nil{return e}
- if e=checkInstalledSharedFront(ctx,tag,cfg.GetTunnel(tag).Domain,path);e!=nil{return e}
+ old,e:=readSharedFrontFile(path,0600,16<<20);if e!=nil{return plan,e}
+ next,e:=transport.PlanSharedSubscriptionActivation(cfg,tag,old);if e!=nil{return plan,e}
+ if e=checkInstalledSharedFront(ctx,tag,cfg.GetTunnel(tag).Domain,path);e!=nil{return plan,e}
+ if e=validateSharedFrontCandidate(ctx,path,next);e!=nil{return plan,e}
+ if e=cfg.WithCurrentFile(func()error{
+  current,e:=readSharedFrontFile(path,0600,16<<20)
+  if e!=nil||!bytes.Equal(current,old){return errors.New("front changed during preflight")}
+  return nil
+ });e!=nil{return plan,e}
+ return sharedSubscriptionActivationPlan{cfg,path,cfg.GetTunnel(tag).Domain,old,next},nil
+}
+func validateSharedFrontCandidate(ctx context.Context,path string,next []byte)error{
  // Caddy validate uses a private temporary file, never the active path.
- // No service operation or persisted config change is done in preflight.
  f,e:=os.CreateTemp(filepath.Dir(path),".shared-front-preflight-");if e!=nil{return errors.New("cannot stage private candidate")}
  defer os.Remove(f.Name());defer f.Close()
  if _,e=f.Write(next);e!=nil{return errors.New("cannot stage private candidate")}
  if e=f.Close();e!=nil{return errors.New("cannot close private candidate")}
  c,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
  if e=exec.CommandContext(c,filepath.Join(config.DefaultBinDir,"caddy-naive"),"validate","--config",f.Name(),"--adapter","caddyfile").Run();e!=nil{return errors.New("front candidate validation failed; active files retained")}
- return cfg.WithCurrentFile(func()error{
-  current,e:=readSharedFrontFile(path,0600,16<<20)
-  if e!=nil||!bytes.Equal(current,old){return errors.New("front changed during preflight")}
-  return nil
- })
+ return nil
+}
+func preflightSharedSubscription(ctx context.Context,dir,tag string)error{
+ _,e:=prepareSharedSubscriptionActivation(ctx,dir,tag);return e
 }
 func newSharedSubscriptionPreflightCommand(dir *string)*cobra.Command{
  var tag string
