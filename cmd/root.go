@@ -59,6 +59,7 @@ func init() {
 
 	// Wire dispatcher for menu → handlers (breaks import cycle)
 	menu.Dispatcher = handlers.Dispatch
+	menu.VPSManager = sharedVPSMenuOperations(managerRoot)
 	rootCmd.AddCommand(&cobra.Command{Use: "update-compatibility", Hidden: true, Args: cobra.NoArgs, Run: func(cmd *cobra.Command, args []string) { cmd.Println(handlers.OnlineUpdateABI) }})
 
 	rootCmd.AddCommand(&cobra.Command{Use: "upgrade-installed TARGET", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {

@@ -2,7 +2,6 @@ package menu
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
 	"github.com/msVPNco/rovunet-panel/internal/status"
 	"github.com/msVPNco/rovunet-panel/internal/version"
-	"github.com/msVPNco/rovunet-panel/internal/vpsbootstrap"
 )
 
 // errQuit ends the menu after an action that removes the panel.
@@ -61,10 +59,9 @@ func Run(cfg *config.Config, cfgErr error) error {
 				printError(err)
 			}
 		case "vps":
-			if err := vpsbootstrap.InteractiveCheck(context.Background()); err != nil {
+			if err := runVPSMenu(reader, os.Stdout, VPSManager); err != nil {
 				printError(err)
 			}
-			waitForEnter()
 		case "quit":
 			fmt.Println("  " + i18n.T(i18n.MenuBye))
 			return nil
@@ -92,7 +89,7 @@ func showMainMenu(cfg *config.Config, cfgErr error) (string, error) {
 	fmt.Printf("  2) %s\n", i18n.T(i18n.MenuTunnels))
 	fmt.Printf("  3) %s\n", i18n.T(i18n.MenuUsers))
 	fmt.Printf("  4) %s\n", i18n.T(i18n.MenuMaintenance))
-	fmt.Printf("  5) %s\n", i18n.T(i18n.MenuVPSPreview))
+	fmt.Printf("  5) %s\n", i18n.T(i18n.MenuVPSManage))
 	fmt.Printf("  0) %s\n", i18n.T(i18n.MenuQuit))
 	fmt.Print("\n  " + i18n.T(i18n.MenuChoice) + ": ")
 

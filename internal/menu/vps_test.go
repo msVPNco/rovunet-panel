@@ -1,0 +1,36 @@
+package menu
+
+import (
+ "bufio"
+ "bytes"
+ "errors"
+ "strings"
+ "testing"
+
+ "github.com/msVPNco/rovunet-panel/internal/i18n"
+)
+func TestVPSManagementMenu(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.EN)
+ active:=VPSRow{ID:strings.Repeat("a",32),Host:"192.0.2.1",Country:"DE",State:"ready",ReservedGB:8}
+ retired:=VPSRow{ID:strings.Repeat("b",32),Host:"192.0.2.2",Country:"US",State:"retired",Retired:true,ClosingGB:3}
+ state:=VPSState{Initialized:true,Rows:[]VPSRow{active,retired},UnfundedAccounts:1}
+ var removed []string;var added []VPSAdd;syncs:=0;inits:=0
+ ops:=VPSOperations{List:func()(VPSState,error){return state,nil},Init:func()error{inits++;return nil},Add:func(a VPSAdd)error{added=append(added,a);return nil},Remove:func(id string)error{removed=append(removed,id);return nil},Sync:func()error{syncs++;return errors.New("private error")},Check:func()error{return nil}}
+ var w bytes.Buffer
+ // Retired nodes are not selectable; cancellation must not call remove.
+ input:="2\n2\n2\n1\nno\n2\n1\nyes\n1\n0\n1\n192.0.2.3\nSHA256:fixture\nvps.example.test\nowner@example.test\n/candidate\n"+strings.Repeat("a",64)+"\nyes\n0\n"
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader(input)),&w,ops);e!=nil{t.Fatal(e)}
+ if inits!=0||len(removed)!=1||removed[0]!=active.ID||len(added)!=1||added[0].IP!="192.0.2.3"||added[0].Fingerprint!="SHA256:fixture"||added[0].CandidateFile!="/candidate"||syncs!=1{t.Fatal("menu dispatched incorrect operation")}
+ for _,want:=range []string{"Removed nodes","closing: 3 GiB","no free quota: 1","Sync incomplete","VPS removed from the feed"}{if !strings.Contains(w.String(),want){t.Fatalf("missing menu information %q",want)}}
+ if strings.Contains(w.String(),"private error"){t.Fatal("backend diagnostic leaked")}
+}
+func TestVPSManagementInitializationAndLanguage(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.FA)
+ var w bytes.Buffer;inits:=0;calls:=0
+ ops:=VPSOperations{List:func()(VPSState,error){return VPSState{},nil},Init:func()error{inits++;return nil},Add:func(VPSAdd)error{calls++;return nil},Remove:func(string)error{calls++;return nil},Sync:func()error{calls++;return nil},Check:func()error{return nil}}
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("1\n2\n3\n4\nno\n4\nبله\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if calls!=0||inits!=1||!strings.Contains(w.String(),"راه‌اندازی پنل مادر"){t.Fatal("initialization gate or translation failed")}
+ ops.List=func()(VPSState,error){return VPSState{},errors.New("state invalid")}
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("4\n1\n2\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if calls!=0||inits!=1{t.Fatal("corrupt state allowed mutation")}
+}

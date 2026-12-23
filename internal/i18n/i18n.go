@@ -88,6 +88,40 @@ const (
 	MenuBye             = "menu.bye"
 	MenuUnknown         = "menu.unknown"
 
+	MenuVPSManage = "menu.vps_manage"
+	VPSActive = "vps.active"
+	VPSRetiredList = "vps.retired_list"
+	VPSNone = "vps.none"
+	VPSReady = "vps.ready"
+	VPSRetired = "vps.retired"
+	VPSStale = "vps.stale"
+	VPSUnavailable = "vps.unavailable"
+	VPSUnverified = "vps.unverified"
+	VPSReserved = "vps.reserved"
+	VPSUnfunded = "vps.unfunded"
+	VPSNotInitialized = "vps.not_initialized"
+	VPSStateError = "vps.state_error"
+	VPSInit = "vps.init"
+	VPSInitConfirm = "vps.init_confirm"
+	VPSInitialized = "vps.initialized"
+	VPSAddNode = "vps.add"
+	VPSRemoveNode = "vps.remove"
+	VPSSync = "vps.sync"
+	VPSIP = "vps.ip"
+	VPSFingerprint = "vps.fingerprint"
+	VPSDomain = "vps.domain"
+	VPSEmail = "vps.email"
+	VPSCandidate = "vps.candidate"
+	VPSDigest = "vps.digest"
+	VPSAddConfirm = "vps.add_confirm"
+	VPSEnrolled = "vps.enrolled"
+	VPSRemoveSelect = "vps.remove_select"
+	VPSRemoveConfirm = "vps.remove_confirm"
+	VPSRemoved = "vps.removed"
+	VPSActionFailed = "vps.action_failed"
+	VPSSyncIncomplete = "vps.sync_incomplete"
+	VPSSynced = "vps.synced"
+
 	DashTitle   = "dash.title"
 	DashVersion = "dash.version"
 	DashTunnels = "dash.tunnels"
@@ -128,6 +162,39 @@ const (
 )
 
 var catalog = map[Key]map[Lang]string{
+	MenuVPSManage: {EN: "VPS management (preview)", FA: "مدیریت VPS (آزمایشی)"},
+	VPSActive: {EN: "Active roster", FA: "لیست سرورهای فعال"},
+	VPSRetiredList: {EN: "Removed nodes / unsettled reservations", FA: "سرورهای حذف‌شده / رزرو تسویه‌نشده"},
+	VPSNone: {EN: "No enrolled nodes", FA: "هنوز سروری ثبت نشده"},
+	VPSReady: {EN: "ready", FA: "آماده"},
+	VPSRetired: {EN: "removed", FA: "حذف‌شده"},
+	VPSStale: {EN: "stale health", FA: "سلامت منقضی"},
+	VPSUnavailable: {EN: "unavailable", FA: "خارج از دسترس"},
+	VPSUnverified: {EN: "not yet verified", FA: "هنوز تأیید نشده"},
+	VPSReserved: {EN: "reserved: %d GiB; closing: %d GiB", FA: "رزرو: %d GiB؛ در انتظار تسویه: %d GiB"},
+	VPSUnfunded: {EN: "Accounts with eligible paths but no free quota: %d", FA: "تعداد حساب‌های دارای مسیر واجد شرایط اما بدون سهمیه آزاد: %d"},
+	VPSNotInitialized: {EN: "Coordinator is not initialized. Existing local users are unchanged.", FA: "پنل مادر هنوز فعال نشده است؛ کاربران محلی قبلی دست‌نخورده‌اند."},
+	VPSStateError: {EN: "Coordinator state unavailable; no changes allowed.", FA: "وضعیت پنل مادر قابل خواندن نیست؛ تغییر مجاز نیست."},
+	VPSInit: {EN: "Initialize coordinator", FA: "راه‌اندازی پنل مادر"},
+	VPSInitConfirm: {EN: "Create a separate coordinator ledger (yes/no)?", FA: "دفتر سهمیه جداگانه پنل مادر ساخته شود؟ (yes/بله)"},
+	VPSInitialized: {EN: "Coordinator initialized; existing accounts not migrated.", FA: "پنل مادر راه‌اندازی شد؛ حساب‌های قبلی هنوز منتقل نشده‌اند."},
+	VPSAddNode: {EN: "Add VPS", FA: "افزودن VPS"},
+	VPSRemoveNode: {EN: "Remove VPS", FA: "حذف VPS"},
+	VPSSync: {EN: "Synchronize health and shared quota", FA: "همگام‌سازی سلامت و سهمیه مشترک"},
+	VPSIP: {EN: "VPS IP (0 to cancel)", FA: "آی‌پی VPS (0 برای انصراف)"},
+	VPSFingerprint: {EN: "SSH SHA256 fingerprint from provider console", FA: "اثر انگشت SHA256 میزبان از کنسول مستقل ارائه‌دهنده"},
+	VPSDomain: {EN: "Owner-controlled DNS hostname already pointing to VPS", FA: "دامنه تحت اختیار مالک که به VPS اشاره می‌کند"},
+	VPSEmail: {EN: "Owner-authorized ACME email", FA: "ایمیل مجاز مالک برای ACME"},
+	VPSCandidate: {EN: "Trusted local candidate ELF path (empty only if already installed)", FA: "مسیر فایل باینری آزمایشی معتبر (اگر قبلاً نصب شده خالی)"},
+	VPSDigest: {EN: "Independent candidate SHA-256 digest", FA: "هش SHA-256 مستقل باینری کاندید"},
+	VPSAddConfirm: {EN: "Prepare this dedicated VPS and enroll only after verified TLS and SSH identity (yes/no)?", FA: "VPS اختصاصی آماده و فقط بعد از تأیید TLS و هویت SSH ثبت شود؟ (yes/بله)"},
+	VPSEnrolled: {EN: "VPS enrolled; synchronizing grants.", FA: "VPS ثبت شد؛ در حال همگام‌سازی سهمیه‌ها."},
+	VPSRemoveSelect: {EN: "Number of active VPS to remove (0 to cancel)", FA: "شماره VPS برای حذف (0 برای انصراف)"},
+	VPSRemoveConfirm: {EN: "Remove its paths immediately? Unsettled quota stays reserved (yes/no)", FA: "مسیرهای این VPS فوراً حذف شوند؟ سهمیه تسویه‌نشده رزرو می‌ماند (yes/بله)"},
+	VPSRemoved: {EN: "VPS removed from the feed; final signed receipt is required to settle quota.", FA: "VPS از فید حذف شد؛ تسویه سهمیه فقط پس از رسید امضاشده."},
+	VPSActionFailed: {EN: "Operation not confirmed. Check nodes status or the CLI diagnostics; no secrets are printed.", FA: "عملیات تأیید نشد. وضعیت nodes status یا خطای CLI را بررسی کنید؛ اطلاعات محرمانه چاپ نمی‌شود."},
+	VPSSyncIncomplete: {EN: "Sync incomplete; unconfirmed reservations retained.", FA: "همگام‌سازی ناقص؛ رزروهای تأییدنشده محفوظ‌اند."},
+	VPSSynced: {EN: "Synchronization completed.", FA: "همگام‌سازی انجام شد."},
 	MenuTitle: {
 		EN: "Main menu",
 		FA: "منوی اصلی",
