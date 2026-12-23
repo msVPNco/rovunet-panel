@@ -51,6 +51,11 @@ func buildNaiveForConfig(t *config.TunnelConfig,cfg *config.Config)(string,error
 }
 `,t.Domain,n.Port,n.Email,vlessRouteLines(vlessRoutes(cfg,t.Tag)),subscriptionRouteLines(),n.DecoyURL)
  }
+ if cfg.SharedSubscriptionFront==t.Tag{
+  if native!=nil||cfg.SubscriptionV2{return "",errors.New("shared subscription preview requires an ordinary legacy TLS front")}
+  body,e:=withSharedSubscriptionRoute(body,t,cfg);if e!=nil{return "",e}
+  return withDisabledV2Route(body),nil
+ }
  if cfg.SubscriptionV2{
   // Dedicated pre-enrollment currently uses the existing static contract.
   // Never silently switch it to the independent V2 authority.

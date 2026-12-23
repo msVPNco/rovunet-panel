@@ -56,6 +56,8 @@ type Config struct {
 	ServerID       string             `json:"server_id,omitempty"`
 	V2Authority    *RevisionAuthority `json:"subscription_v2_authority,omitempty"`
 	SubscriptionV2 bool               `json:"subscription_v2,omitempty"`
+	// Explicit existing TLS front for the private shared-quota route. Off by default.
+	SharedSubscriptionFront string `json:"shared_subscription_front,omitempty"`
 	// Preserve the known private preview's identity metadata during config
 	// writes. This field does not enable or implement its signed-trust format.
 	SubscriptionTrustKeyID string       `json:"subscription_trust_key_id,omitempty"`

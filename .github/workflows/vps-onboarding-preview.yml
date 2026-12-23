@@ -13,6 +13,10 @@ on:
       - 'internal/handlers/federated_node*.go'
       - 'internal/federation/**'
       - 'internal/config/tunnel.go'
+      - 'internal/config/config.go'
+      - 'internal/config/persistence.go'
+      - 'internal/config/validation.go'
+      - 'internal/transport/shared_subscription_route*.go'
       - 'internal/config/federation_pool.go'
       - 'internal/transport/vless.go'
       - 'internal/transport/naive.go'
@@ -94,6 +98,11 @@ jobs:
         run: |
           bash -n internal/vpsbootstrap/test-coordinator-systemd-fixture.sh
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-coordinator-systemd-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet"
+      - name: Verify unchanged legacy and coordinator subscription URLs over actual trusted HTTPS
+        run: |
+          ROVUNET_SHARED_HTTPS_CADDYFILE="${RUNNER_TEMP}/shared-https.Caddyfile" go test ./internal/transport -run 'TestSharedQuotaPublicRoute' -count=1 -v
+          bash -n internal/vpsbootstrap/test-shared-https-fixture.sh
+          sudo unshare --net --fork -- env GITHUB_ACTIONS="$GITHUB_ACTIONS" bash internal/vpsbootstrap/test-shared-https-fixture.sh "${RUNNER_TEMP}/native-fixture-rovunet" "${RUNNER_TEMP}/rovunet-dedicated-naive/caddy-naive" "${RUNNER_TEMP}/shared-https.Caddyfile"
       - name: Prove exact candidate transfer and interrupted publication over real OpenSSH
         run: |
           if ! command -v sshd >/dev/null; then
