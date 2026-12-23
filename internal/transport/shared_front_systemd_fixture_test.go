@@ -108,7 +108,7 @@ func TestSharedQuotaFrontSystemdFixtureSeed(t *testing.T){
  }
  if mode!="interrupt"{t.Fatal("unknown fixture mode")}
  maintenance,e:=config.LockSharedFrontMaintenance(config.DefaultConfigFile,true);if e!=nil{t.Fatal(e)};defer maintenance()
- operation,e:=config.LockSharedFrontOperation(config.DefaultConfigFile);if e!=nil{t.Fatal(e)};defer operation()
+ unlockOperation,e:=config.LockSharedFrontOperation(config.DefaultConfigFile);if e!=nil{t.Fatal(e)};defer unlockOperation()
  cfg,e:=config.Load();if e!=nil{t.Fatal(e)}
  old,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
  next,e:=PlanSharedSubscriptionActivation(cfg,"naive",old);if e!=nil{t.Fatal(e)}
