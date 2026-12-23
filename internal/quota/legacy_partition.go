@@ -1,0 +1,68 @@
+package quota
+
+import (
+ "context"
+ "database/sql"
+ "time"
+)
+
+// LegacyNativeBalance is a single committed SQLite snapshot. It proves the
+// existing account/period and exclusive native ticket meter, not a live service
+// or a completed migration. Zero Expires means the legacy DB has no deadline.
+type LegacyNativeBalance struct {
+ Server, Store string
+ Key Key
+ Limit, Confirmed, Pending, Sequence, Expires int64
+ Partitioned bool
+}
+
+const legacyPartitionKind = "legacy-native-partition"
+
+// One SQL read gives a consistent snapshot even while native tickets settle.
+func (s *Store) legacyNativeBalance(ctx context.Context,q queryer,k Key)(LegacyNativeBalance,error){
+ var b LegacyNativeBalance
+ if !valid(k.Account)||!valid(k.Period){return b,ErrConflict}
+ b.Server,b.Store,b.Key=s.server,s.id,k
+ var state,kind,expiry string
+ var opening,settled,sampled,nativeBindings,allBindings,sourceCount,otherTickets,partitions int64
+ e:=q.QueryRowContext(ctx,`
+ SELECT p.status,p.limit_kind,COALESCE(p.limit_bytes,0),p.expires_kind,COALESCE(p.expires_utc,0),p.sequence,
+ q.opening_bytes,q.settled_bytes,q.sampled_bytes,q.pending_bytes,
+ (SELECT COUNT(*) FROM meter_bindings m WHERE (m.account,m.period)=(p.account,p.period) AND m.traffic_domain='account-total' AND m.authority='ticket' AND m.source='native'),
+ (SELECT COUNT(*) FROM meter_bindings m WHERE (m.account,m.period)=(p.account,p.period)),
+ (SELECT COUNT(*) FROM source_epochs x WHERE (x.account,x.period)=(p.account,p.period)),
+ (SELECT COUNT(*) FROM tickets t WHERE (t.account,t.period)=(p.account,p.period) AND t.meter<>'native'),
+ (SELECT COUNT(*) FROM receipts r WHERE (r.account,r.period)=(p.account,p.period) AND r.kind=?)
+ FROM periods p JOIN quantities q ON (p.account,p.period)=(q.account,q.period)
+ WHERE p.account=? AND p.period=?`,legacyPartitionKind,k.Account,k.Period).Scan(&state,&kind,&b.Limit,&expiry,&b.Expires,&b.Sequence,&opening,&settled,&sampled,&b.Pending,&nativeBindings,&allBindings,&sourceCount,&otherTickets,&partitions)
+ if e!=nil{return LegacyNativeBalance{},e}
+ if state!="active"||kind!="finite"||b.Limit<=0||b.Sequence<0||nativeBindings!=1||allBindings!=1||sourceCount!=0||sampled!=0||otherTickets!=0||partitions>1{return LegacyNativeBalance{},ErrConflict}
+ if (expiry=="none"&&b.Expires!=0)||(expiry=="at"&&b.Expires<=time.Now().Unix())||(expiry!="none"&&expiry!="at"){return LegacyNativeBalance{},ErrConflict}
+ b.Confirmed,e=add(opening,settled);if e!=nil{return LegacyNativeBalance{},e}
+ used,e:=add(b.Confirmed,b.Pending);if e!=nil||used>b.Limit{return LegacyNativeBalance{},ErrConflict}
+ b.Partitioned=partitions==1
+ return b,nil
+}
+func (s *Store) InspectLegacyNative(ctx context.Context,k Key)(LegacyNativeBalance,error){
+ ctx,cancel:=context.WithTimeout(ctx,time.Second);defer cancel()
+ return s.legacyNativeBalance(ctx,s.policyDB,k)
+}
+
+// PartitionLegacyNative is a DB-only cutover primitive. No CLI may invoke it
+// without the future durable cross-store journal, admission fence and exact
+// config publication. It never creates a new account/period, resets usage or
+// opens the remote escrow. A committed reduction can only be replayed exactly.
+func (s *Store) PartitionLegacyNative(ctx context.Context,k Key,op string,expected LegacyNativeBalance,localLimit,expires int64)(LegacyNativeBalance,error){
+ if expected.Server!=s.server||expected.Store!=s.id||expected.Key!=k||expected.Partitioned||expected.Pending!=0||expected.Confirmed<0||localLimit<=0||localLimit>=expected.Limit||localLimit<expected.Confirmed||expires<=time.Now().Unix()||(expected.Expires!=0&&expected.Expires!=expires){return LegacyNativeBalance{},ErrConflict}
+ e:=s.change(ctx,k,legacyPartitionKind,op,[]any{expected,localLimit,expires},func(ctx context.Context,c *sql.Conn)error{
+  current,e:=s.legacyNativeBalance(ctx,c,k);if e!=nil{return e}
+  if current!=expected{return ErrConflict}
+  result,e:=c.ExecContext(ctx,"UPDATE periods SET limit_bytes=?,expires_kind='at',expires_utc=? WHERE account=? AND period=? AND status='active' AND limit_kind='finite' AND limit_bytes=? AND sequence=?",localLimit,expires,k.Account,k.Period,expected.Limit,expected.Sequence)
+  if e!=nil{return e};n,e:=result.RowsAffected();if e!=nil{return e};if n!=1{return ErrConflict};return nil
+ })
+ if e!=nil{return LegacyNativeBalance{},e}
+ current,e:=s.InspectLegacyNative(ctx,k)
+ if e!=nil{return LegacyNativeBalance{},e}
+ if !current.Partitioned||current.Limit!=localLimit||current.Expires!=expires||current.Confirmed<expected.Confirmed||current.Sequence<=expected.Sequence{return LegacyNativeBalance{},ErrConflict}
+ return current,nil
+}

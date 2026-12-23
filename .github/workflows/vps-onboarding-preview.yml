@@ -58,7 +58,7 @@ jobs:
       - name: Test SSH identity, credentials, preflight and signed preparation exchange
         run: go test -race ./internal/vpsbootstrap -count=1 -v
       - name: Test shared quota and coordinator reconciliation
-        run: go test -race ./internal/sharedquota ./internal/federation ./internal/handlers ./cmd ./internal/config -run 'TestSharedQuota|TestSharedFrontRuntimeIdentity' -count=1 -v
+        run: go test -race ./internal/sharedquota ./internal/federation ./internal/handlers ./cmd ./internal/config ./internal/quota -run 'TestSharedQuota|TestSharedFrontRuntimeIdentity' -count=1 -v
       - name: Verify empty native systemd command and first real grant traffic
         run: go test -race ./internal/transport ./internal/proxy -run 'TestSharedQuota|TestSharedSubscriptionActivationPlan|TestRejectedCaddyConfigKeepsWorkingSubscriptionRoute|TestFiniteAndUnlimitedShareListenerWithoutBudgetBypass' -count=1 -v
       - name: Verify actual OpenSSH restricted management transport
