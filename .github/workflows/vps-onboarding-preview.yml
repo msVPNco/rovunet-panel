@@ -157,7 +157,13 @@ jobs:
           go test ./internal/transport -run 'TestSharedQuotaDedicatedFront' -count=1 -v
       - name: Launch actual systemd services in a disconnected namespace and prove metered HTTPS
         run: |
-          go build -o "${RUNNER_TEMP}/native-fixture-rovunet" .
+          # Use the release build flags on the exact bytes tested and retained below.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          flags="-s -w -X github.com/msVPNco/rovunet-panel/internal/version.Version=2.3.0 -X github.com/msVPNco/rovunet-panel/internal/version.Commit=$GITHUB_SHA"
+          CGO_ENABLED=0 GOOS=linux GOARCH="${{ matrix.architecture }}" GOAMD64=v1 GOARM64=v8.0 GOTOOLCHAIN=local GOTELEMETRY=off GOENV=off \
+            go build -buildvcs=false -trimpath -ldflags "$flags" -o "${RUNNER_TEMP}/native-fixture-rovunet" .
+          test "$("${RUNNER_TEMP}/native-fixture-rovunet" --version)" = "rovunet v2.3.0 ($GITHUB_SHA)"
+          sha256sum "${RUNNER_TEMP}/native-fixture-rovunet" >"${RUNNER_TEMP}/native-fixture-rovunet.sha256"
           go test -c ./internal/handlers -o "${RUNNER_TEMP}/native-systemd-fixture.test"
           mkdir -m 700 "${RUNNER_TEMP}/native-systemd-fixture"
           bash -n internal/vpsbootstrap/test-native-systemd-fixture.sh
@@ -209,3 +215,20 @@ jobs:
       - name: Verify actual signed installer and binary on isolated ${{ matrix.architecture }}
         run: |
           sudo unshare --mount --fork -- /bin/bash internal/vpsbootstrap/test-signed-fixture.sh "$PWD/internal/vpsbootstrap/prepare-signed.sh"
+      - name: Retain the exact versioned unsigned panel tested on this architecture
+        env:
+          ARCH: ${{ matrix.architecture }}
+        run: |
+          sha256sum -c "${RUNNER_TEMP}/native-fixture-rovunet.sha256"
+          out="$RUNNER_TEMP/unsigned-panel"
+          mkdir -m 700 "$out"
+          install -m 0755 "$RUNNER_TEMP/native-fixture-rovunet" "$out/rovunet-linux-$ARCH"
+          cp docs/fa/v2.3.0-update-handoff.md "$out/HANDOFF.md"
+          printf '{"version":"2.3.0","source_commit":"%s","architecture":"%s","run_id":"%s","run_attempt":"%s","scope":"unsigned-lab-panel-only","production_signature":false}\n' "$GITHUB_SHA" "$ARCH" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >"$out/CANDIDATE.json"
+          (cd "$out" && sha256sum "rovunet-linux-$ARCH" CANDIDATE.json HANDOFF.md >SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rovunet-v2.3.0-unsigned-lab-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/unsigned-panel/
+          if-no-files-found: error
+          retention-days: 14
