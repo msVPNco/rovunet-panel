@@ -117,7 +117,7 @@ func (b *boundedBuffer) Write(p []byte)(int,error){if len(p)>sharedquota.MaxWire
 func sshNode(ctx context.Context,n sharedquota.Node,raw []byte)([]byte,error){
  if e:=validSSH(n);e!=nil{return nil,e}
  ctx,cancel:=context.WithTimeout(ctx,60*time.Second);defer cancel()
- args:=[]string{"-F","/dev/null","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile="+n.KnownHosts,"-o","GlobalKnownHostsFile=/dev/null","-o","IdentitiesOnly=yes","-o","BatchMode=yes","-o","PasswordAuthentication=no","-o","ConnectTimeout=8","-o","ClearAllForwardings=yes","-o","LogLevel=ERROR","-i",n.SSHKey,"-p",strconv.Itoa(n.Port),"root@"+n.Host,"/usr/local/bin/rovunet nodes agent"}
+ args:=[]string{"-F","/dev/null","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile="+n.KnownHosts,"-o","GlobalKnownHostsFile=/dev/null","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","BatchMode=yes","-o","PreferredAuthentications=publickey","-o","PubkeyAuthentication=yes","-o","KbdInteractiveAuthentication=no","-o","PasswordAuthentication=no","-o","UpdateHostKeys=no","-o","ForwardAgent=no","-o","RequestTTY=no","-o","ConnectTimeout=8","-o","ClearAllForwardings=yes","-o","LogLevel=ERROR","-i",n.SSHKey,"-p",strconv.Itoa(n.Port),"root@"+n.Host,"/usr/local/bin/rovunet nodes agent"}
  c:=exec.CommandContext(ctx,"ssh",args...);c.Stdin=bytes.NewReader(raw);var out boundedBuffer;c.Stdout=&out;c.Stderr=io.Discard
  if e:=c.Run();e!=nil{return nil,fmt.Errorf("node SSH operation failed; allocation remains reserved")}
  return out.Bytes(),nil
@@ -246,11 +246,13 @@ func sharedNodesCommand()*cobra.Command{
   r,e:=sharedquota.Execute(fileJournal{nodeRoot},handlers.FederatedNode{Cfg:cfg},q,time.Now());if e!=nil{return e}
   b,e:=sharedquota.Sign(r,key);if e!=nil{return e};_,e=c.OutOrStdout().Write(b);return e
  }}
- var n sharedquota.Node;var nodeKey string
+ var n sharedquota.Node;var nodeKey string;var enrollReady bool
  enroll:=&cobra.Command{Use:"enroll",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   pub,e:=base64.StdEncoding.DecodeString(nodeKey);if e!=nil||len(pub)!=32{return errors.New("invalid node public key")};n.PublicKey=pub
+  if enrollReady{return enrollVerifiedNode(c.Context(),dir,n,sshNode)}
   if e=validSSH(n);e!=nil{return e};return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.AddNode(n)})
  }}
+ enroll.Flags().BoolVar(&enrollReady,"verify-ready",false,"Require signed node readiness before enrollment (candidate agent required)")
  enroll.Flags().StringVar(&n.ID,"node","","Node ID");enroll.Flags().StringVar(&n.Host,"host","","SSH hostname/IP");enroll.Flags().IntVar(&n.Port,"port",22,"SSH port")
  enroll.Flags().StringVar(&n.SSHKey,"ssh-key","","Private SSH key");enroll.Flags().StringVar(&n.KnownHosts,"known-hosts","","Verified pinned host keys");enroll.Flags().StringVar(&nodeKey,"public-key","","Pinned node Ed25519 public key")
  for _,f:=range []string{"node","host","ssh-key","known-hosts","public-key"}{_ = enroll.MarkFlagRequired(f)}
@@ -321,4 +323,21 @@ func verifyNodeReadiness(ctx context.Context,n sharedquota.Node,key ed25519.Priv
  raw,e:=sharedquota.Sign(q,key);if e!=nil{return e}
  reply,e:=transport(ctx,n,raw);if e!=nil{return errors.New("node readiness unavailable")}
  return sharedquota.VerifyReadyReport(reply,ed25519.PublicKey(n.PublicKey),q)
+}
+
+
+// New automatic onboarding must use this gate; never publish an unproven
+// membership. Manual legacy enroll remains available for compatibility.
+func enrollVerifiedNode(ctx context.Context,dir string,n sharedquota.Node,transport nodeTransport)error{
+ if e:=validSSH(n);e!=nil{return e}
+ unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
+ l,key,e:=loadManager(dir);if e!=nil{return e}
+ if existing:=l.Node(n.ID);existing!=nil{
+  if existing.Host!=n.Host||existing.Port!=n.Port||existing.SSHKey!=n.SSHKey||existing.KnownHosts!=n.KnownHosts||!bytes.Equal(existing.PublicKey,n.PublicKey){return errors.New("enrolled node identity differs")}
+  return verifyNodeReadiness(ctx,n,key,transport)
+ }
+ if e=l.AddNode(n);e!=nil{return e} // validate in memory only
+ if e=verifyNodeReadiness(ctx,n,key,transport);e!=nil{return e}
+ if e=ctx.Err();e!=nil{return e}
+ return saveManager(dir,l)
 }
