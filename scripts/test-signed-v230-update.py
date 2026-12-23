@@ -338,6 +338,7 @@ def namespace_environment(work, calls):
         source = work / ('mount-' + str(index))
         source.mkdir(mode=0o700)
         calls.run('private-mount-' + str(index), 'mount', '--bind', source, target)
+    Path('/run/lock').mkdir(mode=0o755)
     state = work / 'systemd'
     state.mkdir(mode=0o700)
     os.environ['COMPLETE_TEST_STATE'] = str(state)
