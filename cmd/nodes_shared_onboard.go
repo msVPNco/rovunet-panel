@@ -97,3 +97,50 @@ func prepareEmptyPoolState(dir,server string,prepare func(bool)error)error{
  if _,e=os.Lstat(receipt);os.IsNotExist(e){if e=privateCreate(receipt,[]byte(server));e!=nil{return e}}else if e!=nil{return e}
  return safefile.SyncDir(dir)
 }
+
+// No mutation of DNS or existing installs: this separate command prepares
+// the exact dedicated configuration, not the general-purpose install wizard.
+func newPrepareNativeConfigCommand()*cobra.Command{
+ var domain,ip,email string
+ c:=&cobra.Command{Use:"prepare-native-config",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  // Existing-config retry is read-only, before even making the node lock.
+  if _,e:=os.Lstat(config.DefaultConfigDir);e==nil{
+   if e=handlers.VerifyNativeFederationConfig(c.Context(),domain,ip,email);e!=nil{return e}
+   fmt.Fprintln(c.OutOrStdout(),"dedicated native configuration verified; no changes made")
+   return nil
+  }else if !os.IsNotExist(e){return e}
+  if e:=checkFreshNativeState();e!=nil{return e}
+  unlock,e:=lockDirectoryContext(c.Context(),nodeRoot);if e!=nil{return e};defer unlock()
+  if _,e=os.Lstat(config.DefaultConfigDir);os.IsNotExist(e){
+   if e=checkFreshNativeState();e!=nil{return e}
+  }else if e!=nil{return e}else{
+   // A concurrent config creator must never be treated as fresh.
+   return handlers.VerifyNativeFederationConfig(c.Context(),domain,ip,email)
+  }
+  if e=handlers.PrepareNativeFederationConfig(c.Context(),domain,ip,email);e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"dedicated native configuration prepared; quota binding, engine, services and verified TLS still required")
+  return nil
+ }}
+ c.Flags().StringVar(&domain,"domain","","Owner-controlled DNS-only hostname pointing to this VPS")
+ c.Flags().StringVar(&ip,"ip","","Public VPS IP matching all hostname DNS answers")
+ c.Flags().StringVar(&email,"acme-email","","Owner-authorized ACME contact email")
+ for _,name:=range []string{"domain","ip","acme-email"}{_ = c.MarkFlagRequired(name)}
+ return c
+}
+
+func checkFreshNativeState()error{
+ for _,row:=range []struct{dir,allowed string}{{nodeRoot,"write.lock"},{filepath.Dir(nodeRoot),filepath.Base(nodeRoot)}}{
+  if st,e:=os.Lstat(row.dir);e==nil{
+   if !st.IsDir()||st.Mode()&os.ModeSymlink!=0{return errors.New("unsafe previous quota state")}
+   entries,e:=os.ReadDir(row.dir);if e!=nil{return e}
+   for _,entry:=range entries{if entry.Name()!=row.allowed{return errors.New("previous quota or federation state exists; recover rather than create a new node")}}
+  }else if !os.IsNotExist(e){return e}
+ }
+ for _,path:=range []string{"/etc/slipgate","/var/lib/rovunet","/var/lib/slipgate","/var/lib/slipgate-quota"}{
+  if _,e:=os.Lstat(path);!os.IsNotExist(e){return errors.New("previous panel state exists")}
+ }
+ for _,pattern:=range []string{"/etc/systemd/system/rovunet-*.service","/etc/systemd/system/rovunet-*.timer","/etc/systemd/system/slipgate-*.service"}{
+  matches,e:=filepath.Glob(pattern);if e!=nil||len(matches)!=0{return errors.New("existing panel service state must not be overwritten")}
+ }
+ return nil
+}

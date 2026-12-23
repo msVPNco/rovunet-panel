@@ -310,7 +310,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareEmptyPoolCommand(),newOnboardReadyCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto)
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newOnboardReadyCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto)
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}
