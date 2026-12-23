@@ -16,7 +16,11 @@ func(l *Ledger) SetAuto(account string,policy *AutoPolicy)error{
  if e:=l.Validate();e!=nil{a.Auto=old;return e}
  a.Revision++;return nil
 }
-func(l *Ledger) Rebalance(now time.Time)error{
+func(l *Ledger) Rebalance(now time.Time)error{return l.rebalance(now,false)}
+// The live coordinator never assigns new budget to unverified or unhealthy
+// nodes. Previously allocated budget still requires signed final closure.
+func(l *Ledger) RebalanceReady(now time.Time)error{return l.rebalance(now,true)}
+func(l *Ledger) rebalance(now time.Time,requireReady bool)error{
  if e:=l.Validate();e!=nil{return e}
  for i:=range l.Accounts{
   a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||a.Expires<=now.Unix(){continue}
@@ -36,7 +40,8 @@ func(l *Ledger) Rebalance(now time.Time)error{
      if e:=l.Release(a.ID,g.Grant.ID);e!=nil{return e}
     }
    }
-   if occupied||a.AvailableGB()<1||len(a.Grants)>=256{continue}
+   if occupied||l.Node(node).Retired||a.AvailableGB()<1||len(a.Grants)>=256{continue}
+   if requireReady&&!l.Node(node).Ready(now){continue}
    gb:=a.Auto.ChunkGB;if gb>a.AvailableGB(){gb=a.AvailableGB()}
    if _,e:=l.Allocate(a.ID,node,gb,now);e!=nil{return e}
   }

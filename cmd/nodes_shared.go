@@ -129,8 +129,20 @@ type nodeTransport func(context.Context,sharedquota.Node,[]byte)([]byte,error)
 func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
  release,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer release()
  l,key,e:=loadManager(dir);if e!=nil{return e}
- if e=l.Rebalance(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  var problems []error
+ record:=func(id string,ready bool)error{
+  if e:=l.RecordHealth(id,ready,time.Now());e!=nil{return e}
+  return saveManager(dir,l)
+ }
+ // Check the actual pinned node before assigning or refreshing a grant.
+ for i:=range l.Nodes{
+  if ctx.Err()!=nil{return ctx.Err()}
+  n:=l.Nodes[i];if n.Retired{continue}
+  e:=verifyNodeReadiness(ctx,n,key,transport)
+  if e!=nil{problems=append(problems,fmt.Errorf("node %s readiness unavailable",n.ID))}
+  if e=record(n.ID,e==nil);e!=nil{return e}
+ }
+ if e=l.RebalanceReady(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  for i:=range l.Accounts{
   for j:=range l.Accounts[i].Grants{
    if ctx.Err()!=nil{return ctx.Err()}
@@ -139,17 +151,20 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
    q,e:=l.Request(a.ID,g.Grant.ID,time.Now());if e!=nil{return e}
    if e=saveManager(dir,l);e!=nil{return e}
    n:=l.Node(q.Grant.Node)
+   // Even an unhealthy node may return a valid final closure. Never
+   // reclaim its reservation simply because we cannot reach it.
+   if q.Action!="close"&&!n.Ready(time.Now()){problems=append(problems,fmt.Errorf("node %s grant unavailable",n.ID));continue}
    raw,e:=sharedquota.Sign(q,key);if e!=nil{return e}
    reply,e:=transport(ctx,*n,raw)
-   if e!=nil{problems=append(problems,fmt.Errorf("node %s grant %s pending",n.ID,g.Grant.ID));continue}
+   if e!=nil{problems=append(problems,fmt.Errorf("node %s grant %s pending",n.ID,g.Grant.ID));if e=record(n.ID,false);e!=nil{return e};continue}
    var r sharedquota.Report
-   if e=sharedquota.Verify(reply,ed25519.PublicKey(n.PublicKey),&r);e!=nil{problems=append(problems,errors.New("node signature rejected"));continue}
+   if e=sharedquota.Verify(reply,ed25519.PublicKey(n.PublicKey),&r);e!=nil{problems=append(problems,errors.New("node signature rejected"));if e=record(n.ID,false);e!=nil{return e};continue}
    previous:=*g;revision:=a.Revision
-   if e=l.Apply(q,r,time.Now());e!=nil{*g=previous;a.Revision=revision;problems=append(problems,e);continue}
+   if e=l.Apply(q,r,time.Now());e!=nil{*g=previous;a.Revision=revision;problems=append(problems,e);if e=record(n.ID,false);e!=nil{return e};continue}
    if e=saveManager(dir,l);e!=nil{return e}
   }
  }
- if e=l.Rebalance(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
+ if e=l.RebalanceReady(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  return errors.Join(problems...)
 }
 func subscriptionHandler(dir string)http.Handler{
@@ -166,7 +181,7 @@ func subscriptionHandler(dir string)http.Handler{
   for _,a:=range l.Accounts{
    if subtle.ConstantTimeCompare([]byte(token),[]byte(a.Token))!=1{continue}
    var b []byte
-   if status{b,e=json.Marshal(a.Status(l.Controller,time.Now()))}else{b,e=a.Feed(platform,time.Now())}
+   if status{b,e=json.Marshal(a.Status(l.Controller,time.Now()))}else{b,e=l.Feed(a.ID,platform,time.Now())}
    if e!=nil{http.NotFound(w,r);return};w.Header().Set("Content-Type","application/json");_,_=w.Write(b);return
   }
   http.NotFound(w,r)
@@ -285,8 +300,16 @@ func sharedNodesCommand()*cobra.Command{
  }}
  renew.Flags().StringVar(&account,"account","","Account ID");renew.Flags().Int64Var(&gb,"gb",0,"New total quota GiB");renew.Flags().IntVar(&days,"days",30,"Validity days");_ = renew.MarkFlagRequired("account");_ = renew.MarkFlagRequired("gb")
  sync:=&cobra.Command{Use:"sync",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{return reconcile(c.Context(),dir,sshNode)}}
+ var removeNode string
+ remove:=&cobra.Command{Use:"remove",Short:"Retire a VPS from subscriptions; preserve reservations until signed closure",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if e:=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Retire(removeNode)});e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"Node retired from subscriptions; unsettled grants retain their reservations until signed closure.")
+  return nil
+ }}
+ remove.Flags().StringVar(&removeNode,"node","","Enrolled node ID");_ = remove.MarkFlagRequired("node")
  status:=&cobra.Command{Use:"status",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   l,_,e:=loadManager(dir);if e!=nil{return e}
+  now:=time.Now();for _,n:=range l.Nodes{state:=n.Health;if n.Retired{state="retired"}else if state==""{state="unverified"}else if state=="ready"&&!n.Ready(now){state="stale"};fmt.Fprintln(c.OutOrStdout(),"node",n.ID,state)}
   for _,a:=range l.Accounts{fmt.Fprintln(c.OutOrStdout(),a.Summary());for _,g:=range a.Grants{country:="unknown";if g.Last!=nil&&g.Last.Country!=""{country=g.Last.Country};fmt.Fprintln(c.OutOrStdout()," ",g.Grant.ID,g.Grant.Node,country,g.State,g.Grant.GB,"GiB")}};return nil
  }}
  link:=&cobra.Command{Use:"link",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
@@ -310,7 +333,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto)
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove)
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}
@@ -334,6 +357,7 @@ func enrollVerifiedNode(ctx context.Context,dir string,n sharedquota.Node,transp
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
  l,key,e:=loadManager(dir);if e!=nil{return e}
  if existing:=l.Node(n.ID);existing!=nil{
+  if existing.Retired{return errors.New("node identity was retired")}
   if existing.Host!=n.Host||existing.Port!=n.Port||existing.SSHKey!=n.SSHKey||existing.KnownHosts!=n.KnownHosts||!bytes.Equal(existing.PublicKey,n.PublicKey){return errors.New("enrolled node identity differs")}
   return verifyNodeReadiness(ctx,n,key,transport)
  }

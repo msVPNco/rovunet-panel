@@ -54,10 +54,18 @@ func TestSharedQuotaCoordinatorTwoDurableNodes(t *testing.T){
  if _,e=l.Allocate(account,ids[0],1,now);e==nil{t.Fatal("overallocated")}
  if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
  dropClose:=false
+ unready,invalidReceipt:="",""
+ var beforeInspect func()
  transport:=func(_ context.Context,n sharedquota.Node,b []byte)([]byte,error){
-  w:=nodes[n.ID];q,e:=sharedquota.VerifyRequest(b,key.Public().(ed25519.PublicKey),n.ID,time.Now());if e!=nil{return nil,e}
+  w:=nodes[n.ID];pub:=key.Public().(ed25519.PublicKey)
+  if q,e:=sharedquota.VerifyReadyRequest(b,pub,n.ID,time.Now());e==nil{
+   return sharedquota.ReadyReply(q,w.key,func()error{if n.ID==unready{return errors.New("fixture service unavailable")};return nil})
+  }
+  q,e:=sharedquota.VerifyRequest(b,pub,n.ID,time.Now());if e!=nil{return nil,e}
+  if n.ID==ids[0]&&q.Action=="inspect"&&beforeInspect!=nil{beforeInspect()}
   r,e:=sharedquota.Execute(w.j,w.m,q,time.Now());if e!=nil{return nil,e}
   if q.Action=="close"&&dropClose{return nil,errors.New("lost acknowledgement")}
+  if n.ID==invalidReceipt&&q.Action=="inspect"{return []byte("invalid signed receipt"),nil}
   return sharedquota.Sign(r,w.key)
  }
  if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
@@ -82,6 +90,33 @@ func TestSharedQuotaCoordinatorTwoDurableNodes(t *testing.T){
  feed,e:=federation.DecodeFeed(w.Body.Bytes());if e!=nil||len(feed.Items)!=2||feed.Items[0].ID==feed.Items[1].ID{t.Fatal("combined feed wrong")}
  w=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET","/sub/"+token+".windows.status.json",nil))
  if w.Code!=200||!strings.Contains(w.Body.String(),`"limit_bytes":53687091200`){t.Fatal("combined status incorrect")}
+ checkPaths:=func(wantDE,wantPL bool){
+  t.Helper()
+  for _,suffix:=range []string{".json",".windows.json"}{
+   w:=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET","/sub/"+token+suffix,nil))
+   if w.Code!=200{t.Fatalf("expected valid replacement feed, got %d",w.Code)}
+   f,e:=federation.DecodeFeed(w.Body.Bytes());if e!=nil{t.Fatal(e)}
+   de,pl:=false,false;for _,p:=range f.Items{de=de||strings.HasSuffix(p.Link,"#DE");pl=pl||strings.HasSuffix(p.Link,"#PL")}
+   if de!=wantDE||pl!=wantPL{t.Fatal("unexpected node visibility")}
+  }
+ }
+ checkEscrow:=func(){
+  t.Helper();saved,_,e:=loadManager(dir);if e!=nil{t.Fatal(e)}
+  a:=saved.Account(account);if a.Token!=token||a.AvailableGB()!=0||a.Confirmed()!=15*sharedquota.GiB||a.Pending()!=2*sharedquota.GiB{t.Fatal("health failure changed identity, escrow or usage")}
+ }
+ unready=ids[0]
+ if e=reconcile(ctx,dir,transport);e==nil{t.Fatal("failed readiness reported success")}
+ checkPaths(false,true);checkEscrow()
+ unready=""
+ beforeInspect=func(){checkPaths(false,true)} // new readiness alone is not a new grant receipt
+ if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)};beforeInspect=nil
+ checkPaths(true,true);checkEscrow()
+ invalidReceipt=ids[0]
+ if e=reconcile(ctx,dir,transport);e==nil{t.Fatal("invalid signature reported success")}
+ checkPaths(false,true);checkEscrow()
+ invalidReceipt=""
+ if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
+ checkPaths(true,true);checkEscrow()
  if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Release(account,g1)});e!=nil{t.Fatal(e)}
  dropClose=true
  if e=reconcile(ctx,dir,transport);e==nil{t.Fatal("lost response reported success")}
@@ -94,6 +129,20 @@ func TestSharedQuotaCoordinatorTwoDurableNodes(t *testing.T){
  l,_,_=loadManager(dir);a=l.Account(account);if a.AvailableGB()!=12{t.Fatalf("incorrect reclaimed credit %d",a.AvailableGB())}
  if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Allocate(account,ids[0],12,time.Now());return e});e!=nil{t.Fatal(e)}
  if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
+ // Removal is immediate and idempotent even without a remote reply.
+ if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Retire(ids[0])});e!=nil{t.Fatal(e)}
+ if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Retire(ids[0])});e!=nil{t.Fatal(e)}
+ checkPaths(false,true)
+ dropClose=true
+ if e=reconcile(ctx,dir,transport);e==nil{t.Fatal("retired node lost acknowledgement reported success")}
+ l,_,_=loadManager(dir);if !l.Node(ids[0]).Retired||l.Account(account).AvailableGB()!=0{t.Fatal("retirement erased outstanding reservation")}
+ if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Allocate(account,ids[0],1,time.Now());return e});e==nil{t.Fatal("retired node accepted allocation")}
+ dropClose=false
+ if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
+ l,_,_=loadManager(dir);if l.Account(account).AvailableGB()!=12{t.Fatal("retired node valid final receipt not applied")}
+ checkPaths(false,true)
+ if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Retire(ids[1])});e!=nil{t.Fatal(e)}
+ checkPaths(false,false) // a valid empty feed, not 404, clears all old paths
  if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Revoke(account)});e!=nil{t.Fatal(e)}
  if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Renew(account,50,time.Now().Add(time.Hour),time.Now())});e==nil{t.Fatal("renewed before old leases closed")}
  w=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET","/sub/"+token+".json",nil));if w.Code!=404{t.Fatal("revoked feed still available")}

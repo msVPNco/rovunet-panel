@@ -78,3 +78,27 @@ func TestSharedQuotaFollowEnrolledNodes(t *testing.T){
  if e=l.Revoke(id);e!=nil{t.Fatal(e)}
  if e=l.Rebalance(now);e!=nil||len(a.Grants)!=3||a.ReservedGB()!=5{t.Fatal("revocation reclaimed unconfirmed reserve",e)}
 }
+
+func TestSharedQuotaCoordinatorHealthGate(t *testing.T){
+ now:=time.Now().Truncate(time.Second)
+ l:=Ledger{Version:1,Controller:ID()}
+ add:=func()string{t.Helper();pub,_,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)};id:=ID();if e=l.AddNode(Node{ID:id,Host:"example.test",Port:22,SSHKey:"key",KnownHosts:"hosts",PublicKey:pub});e!=nil{t.Fatal(e)};return id}
+ good,bad:=add(),add()
+ id,e:=l.Create("account",8,now.Add(time.Hour));if e!=nil{t.Fatal(e)}
+ if e=l.SetAuto(id,&AutoPolicy{AllNodes:true,ChunkGB:2});e!=nil{t.Fatal(e)}
+ if e=l.RecordHealth(good,true,now);e!=nil{t.Fatal(e)}
+ if e=l.RebalanceReady(now);e!=nil{t.Fatal(e)}
+ a:=l.Account(id);if len(a.Grants)!=1||a.Grants[0].Grant.Node!=good||a.ReservedGB()!=2{t.Fatal("unverified node reserved credit")}
+ q,e:=l.Request(id,a.Grants[0].Grant.ID,now);if e!=nil{t.Fatal(e)}
+ f:=federation.Feed{Version:1,Name:"test",Items:[]federation.Item{{ID:"fixture",Link:"vless://synthetic@node.invalid:443#DE"}}}
+ if e=l.Apply(q,Report{Version:1,Nonce:q.Nonce,Grant:q.Grant,Phase:"active",Confirmed:GiB,Country:"DE",Android:&f,Windows:&f},now);e!=nil{t.Fatal(e)}
+ check:=func(at time.Time,want int){t.Helper();raw,e:=l.Feed(id,"android",at);if e!=nil{t.Fatal(e)};feed,e:=federation.DecodeFeed(raw);if e!=nil||len(feed.Items)!=want{t.Fatal("unexpected valid feed",e)}}
+ check(now,1);later:=now.Add(NodeHealthTTL+time.Second);check(later,0)
+ if e=l.RecordHealth(good,true,later);e!=nil{t.Fatal(e)};check(later,0)
+ if e=l.RecordHealth(bad,false,later);e!=nil{t.Fatal(e)}
+ if e=l.RebalanceReady(later);e!=nil||a.ReservedGB()!=2||a.Confirmed()!=GiB{t.Fatal("stale receipt reclaimed budget",e)}
+ if e=l.Retire(good);e!=nil{t.Fatal(e)};check(later,0)
+ if a.Grants[0].State!="closing"||a.ReservedGB()!=2{t.Fatal("removed node lost escrow")}
+ if e=l.RecordHealth(good,true,later);e==nil{t.Fatal("retired identity accepted readiness")}
+ if e=l.RebalanceReady(later);e!=nil||len(a.Grants)!=1{t.Fatal("retired node reallocated credit",e)}
+}
