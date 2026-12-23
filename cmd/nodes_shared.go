@@ -185,7 +185,11 @@ func subscriptionHandlerWithLegacy(dir,legacyPath string)http.Handler{
   l,_,e:=loadManager(dir);if e!=nil{http.Error(w,"coordinator unavailable",http.StatusServiceUnavailable);return}
   for _,a:=range l.Accounts{
    if subtle.ConstantTimeCompare([]byte(token),[]byte(a.Token))!=1{continue}
-   // Until a reviewed migration explicitly transfers authority, a token\n   // still owned by an active or archived local account can never disclose\n   // coordinator credentials, even when its static resource is absent.\n   if legacyPath!=""{owned,err:=legacyOwnsSubscriptionToken(legacyPath,token);if err!=nil{http.Error(w,"subscription authority unavailable",http.StatusServiceUnavailable);return};if owned{http.NotFound(w,r);return}}\n   var b []byte
+   // Until a reviewed migration explicitly transfers authority, a token
+   // still owned by an active or archived local account can never disclose
+   // coordinator credentials, even when its static resource is absent.
+   if legacyPath!=""{owned,err:=legacyOwnsSubscriptionToken(legacyPath,token);if err!=nil{http.Error(w,"subscription authority unavailable",http.StatusServiceUnavailable);return};if owned{http.NotFound(w,r);return}}
+   var b []byte
    if status{b,e=json.Marshal(a.Status(l.Controller,time.Now()))}else{b,e=l.Feed(a.ID,platform,time.Now())}
    if e!=nil{http.NotFound(w,r);return};w.Header().Set("Content-Type","application/json");_,_=w.Write(b);return
   }
