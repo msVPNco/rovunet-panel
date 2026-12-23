@@ -21,6 +21,8 @@ type VPSState struct {
  Initialized bool
  Rows []VPSRow
  UnfundedAccounts int
+ FrontTag, FrontState string
+ Accounts []VPSAccountRow
 }
 type VPSAdd struct {
  IP, Fingerprint, Domain, Email, CandidateFile, SHA256 string
@@ -33,6 +35,12 @@ type VPSOperations struct {
  Sync func()error
  Check func()error
  InstallService func()error
+ ActivateFront func(string,bool)error
+ CreateAccount func(VPSAccountCreate)(string,error)
+ AccountLinks func(string)([]string,error)
+ RevokeAccount func(string)error
+ RenewAccount func(string,int64,int)error
+ LegacyAudit func()(VPSLegacyAudit,error)
 }
 var VPSManager VPSOperations // wired in cmd, like Dispatcher
 
@@ -94,6 +102,12 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    fmt.Fprintln(w,"2) "+i18n.T(i18n.VPSRemoveNode))
    fmt.Fprintln(w,"3) "+i18n.T(i18n.VPSSync))
    if ops.InstallService!=nil{fmt.Fprintln(w,"6) "+i18n.T(i18n.VPSInstallService))}
+   if ops.ActivateFront!=nil&&state.FrontTag!=""{
+    fmt.Fprintf(w,"%s: %s (%s)\n",i18n.T(i18n.VPSFrontStatus),state.FrontTag,i18n.T(vpsFrontState(state.FrontState)))
+    if state.FrontState=="disabled"||state.FrontState=="pending"{fmt.Fprintln(w,"7) "+i18n.T(vpsFrontAction(state.FrontState)))}
+   }
+   if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{fmt.Fprintln(w,"8) "+i18n.T(i18n.VPSAccounts))}
+   if ops.LegacyAudit!=nil{fmt.Fprintln(w,"9) "+i18n.T(i18n.VPSLegacyAudit)}
   }else if e==nil{
    fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))
   }
@@ -121,6 +135,14 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    fmt.Fprintf(w,"%s [%s]\n",row.Host,row.ID)
    yes,e:=vpsYes(r,w,i18n.VPSRemoveConfirm);if e!=nil{return e};if !yes{continue}
    if ops.Remove(row.ID)!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSRemoved)}
+  case "7":
+   if ops.ActivateFront==nil||state.FrontTag==""||(state.FrontState!="disabled"&&state.FrontState!="pending"){continue}
+   yes,e:=vpsYes(r,w,i18n.VPSFrontConfirm);if e!=nil{return e};if !yes{continue}
+   if ops.ActivateFront(state.FrontTag,state.FrontState=="pending")!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSFrontDone)}
+  case "8":
+   if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{if e=runVPSAccounts(r,w,ops);e!=nil{return e}}
+  case "9":
+   if ops.LegacyAudit!=nil{audit,e:=ops.LegacyAudit();if e!=nil{vpsText(w,i18n.VPSActionFailed)}else{fmt.Fprintf(w,i18n.T(i18n.VPSLegacySummary)+"\n",audit.Active,audit.Archived,audit.BoundFinite,audit.UnboundFinite,audit.UnlimitedOrSpecial,audit.IdentityConflict);vpsText(w,i18n.VPSLegacyNoChange)}}
   case "6":
    if ops.InstallService==nil{continue}
    yes,e:=vpsYes(r,w,i18n.VPSServiceConfirm);if e!=nil{return e};if !yes{continue}

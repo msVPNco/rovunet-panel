@@ -42,3 +42,25 @@ func TestVPSPersistentServiceConfirmation(t *testing.T){
  if e:=runVPSMenu(bufio.NewReader(strings.NewReader("6\nno\n6\nyes\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
  if calls!=1||!strings.Contains(w.String(),"public TLS route still required"){t.Fatal("persistent service confirmation or limitation missing")}
 }
+
+func TestVPSSharedAccountAndFrontMenu(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.EN)
+ id:=strings.Repeat("a",32)
+ state:=VPSState{Initialized:true,FrontTag:"naive",FrontState:"disabled",Accounts:[]VPSAccountRow{{ID:id,Name:"fixture",AllNodes:true,QuotaGB:4}}}
+ activated,recovered,created,links,revoked,renewed,audits,syncs:=0,0,0,0,0,0,0,0
+ ops:=VPSOperations{
+  List:func()(VPSState,error){return state,nil},Init:func()error{return nil},Add:func(VPSAdd)error{return nil},Remove:func(string)error{return nil},Sync:func()error{syncs++;return nil},Check:func()error{return nil},
+  ActivateFront:func(tag string,recover bool)error{if tag!="naive"{t.Fatal("wrong front")};if recover{recovered++}else{activated++};state.FrontState="enabled";return nil},
+  CreateAccount:func(a VPSAccountCreate)(string,error){created++;if a.Name!="new"||a.GB!=4||a.Days!=30{t.Fatal("wrong creation")};return id,nil},
+  AccountLinks:func(got string)([]string,error){links++;if got!=id{t.Fatal("wrong link selection")};return []string{"https://fixture.invalid/sub/explicit-only.json"},nil},
+  RevokeAccount:func(got string)error{revoked++;if got!=id{t.Fatal("wrong revoke selection")};return nil},
+  RenewAccount:func(got string,gb int64,days int)error{renewed++;if got!=id||gb!=8||days!=31{t.Fatal("wrong renewal")};return nil},
+  LegacyAudit:func()(VPSLegacyAudit,error){audits++;return VPSLegacyAudit{Active:2,Archived:1,BoundFinite:1,UnboundFinite:1},nil},
+ }
+ var w bytes.Buffer
+ input:="7\nno\n7\nyes\n8\n1\nnew\n4\n30\nno\n1\nnew\n4\n30\nyes\n2\n2\n2\n1\n3\n1\nno\n3\n1\nyes\n4\n1\n8\n31\nyes\n0\n9\n0\n"
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader(input)),&w,ops);e!=nil{t.Fatal(e)}
+ if activated!=1||created!=1||links!=1||revoked!=1||renewed!=1||audits!=1||syncs!=3||strings.Count(w.String(),"https://fixture.invalid/sub/explicit-only.json")!=1{t.Fatal("incorrect grouped menu dispatch")}
+ state.FrontState="pending"
+ if e:=runVPSMenu(bufio.NewReader(strings.NewReader("7\nno\n7\nyes\n0\n")),&w,ops);e!=nil||recovered!=1{t.Fatal("recovery confirmation failed",e)}
+}

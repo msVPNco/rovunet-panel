@@ -3,11 +3,16 @@ package cmd
 import (
  "context"
  "errors"
+ "fmt"
+ "path/filepath"
  "io"
  "os"
  "strings"
  "time"
 
+ "github.com/msVPNco/rovunet-panel/internal/config"
+ "github.com/msVPNco/rovunet-panel/internal/federation"
+ "github.com/msVPNco/rovunet-panel/internal/transport"
  "github.com/msVPNco/rovunet-panel/internal/menu"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
  "github.com/msVPNco/rovunet-panel/internal/vpsbootstrap"
@@ -21,6 +26,7 @@ func vpsMenuSnapshot(dir string,now time.Time)(menu.VPSState,error){
  if e:=secureDirectory(dir);e!=nil{return view,e}
  l,_,e:=loadManager(dir);if e!=nil{return view,e}
  view.Initialized=true
+ if dir==managerRoot{if cfg,e:=config.Load();e==nil{view.FrontTag,view.FrontState=vpsInstalledFront(cfg)}}
  index:=map[string]int{}
  for _,n:=range l.Nodes{
   state:=n.Health;if state==""{state="unverified"};if state=="ready"&&!n.Ready(now){state="stale"};if n.Retired{state="retired"}
@@ -29,6 +35,7 @@ func vpsMenuSnapshot(dir string,now time.Time)(menu.VPSState,error){
   view.Rows=append(view.Rows,menu.VPSRow{ID:n.ID,Host:host,Country:"--",State:state,Retired:n.Retired})
  }
  for _,a:=range l.Accounts{
+  view.Accounts=append(view.Accounts,menu.VPSAccountRow{ID:a.ID,Name:a.Name,Expires:time.Unix(a.Expires,0).UTC().Format(time.RFC3339),QuotaGB:a.QuotaGB,ReservedGB:a.ReservedGB(),UsedBytes:a.Confirmed(),Revoked:a.Revoked,Expired:a.Expires<=now.Unix(),AllNodes:a.Auto!=nil&&a.Auto.AllNodes})
   occupied:=map[string]bool{}
   for _,g:=range a.Grants{
    row:=&view.Rows[index[g.Grant.Node]]
@@ -87,6 +94,85 @@ func sharedVPSMenuOperations(dir string)menu.VPSOperations{
   },
   Sync:boundedSync,
   InstallService:func()error{if e:=root();e!=nil{return e};ctx,cancel:=context.WithTimeout(context.Background(),2*time.Minute);defer cancel();return installCoordinatorService(ctx,dir)},
+  ActivateFront:func(tag string,recover bool)error{
+   if e:=root();e!=nil{return e}
+   command:="activate-subscription";if recover{command="recover-subscription"}
+   return runVPSMenuCommand(context.Background(),dir,command,"--front="+tag,"--confirm")
+  },
+  CreateAccount:func(a menu.VPSAccountCreate)(string,error){if e:=root();e!=nil{return "",e};return createVPSAccount(dir,a,time.Now())},
+  AccountLinks:func(id string)([]string,error){if e:=root();e!=nil{return nil,e};ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel();return verifiedVPSAccountLinks(ctx,dir,id)},
+  RevokeAccount:func(id string)error{if e:=root();e!=nil{return e};return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Revoke(id)})},
+  RenewAccount:func(id string,gb int64,days int)error{
+   if e:=root();e!=nil{return e};if days<1||days>3650{return errors.New("invalid validity days")}
+   now:=time.Now();return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Renew(id,gb,now.Add(time.Duration(days)*24*time.Hour),now)})
+  },
+  LegacyAudit:func()(menu.VPSLegacyAudit,error){
+   if e:=root();e!=nil{return menu.VPSLegacyAudit{},e};if dir!=managerRoot{return menu.VPSLegacyAudit{},errors.New("canonical installed coordinator required")}
+   cfg,e:=config.Load();if e!=nil{return menu.VPSLegacyAudit{},e};l,_,e:=loadManager(dir);if e!=nil{return menu.VPSLegacyAudit{},e};return legacyVPSAudit(cfg,l),nil
+  },
   Check:func()error{return vpsbootstrap.InteractiveCheck(context.Background())},
  }
+}
+
+func vpsInstalledFront(cfg *config.Config)(string,string){
+ if cfg.ValidateImported()!=nil{return "",""}
+ for _,t:=range cfg.Tunnels{
+  if !t.Enabled||t.Transport!=config.TransportNaive||t.Naive==nil||t.Domain==""{continue}
+  if config.ValidateTagName(t.Tag)!=nil{return "",""}
+  if config.SharedFrontPublicationPending(cfg.Path()){return t.Tag,"pending"}
+  if cfg.SharedSubscriptionFront==t.Tag{return t.Tag,"enabled"}
+  if cfg.SharedSubscriptionFront==""&&!cfg.SubscriptionV2&&!cfg.Warp.Enabled{return t.Tag,"disabled"}
+  return t.Tag,"unavailable"
+ }
+ return "",""
+}
+func createVPSAccount(dir string,a menu.VPSAccountCreate,now time.Time)(string,error){
+ if a.Days<1||a.Days>3650{return "",errors.New("invalid validity days")}
+ var id string
+ e:=managerEdit(dir,func(l *sharedquota.Ledger)error{
+  var e error;id,e=l.CreateAllNodes(a.Name,a.GB,1,now.Add(time.Duration(a.Days)*24*time.Hour),now);return e
+ })
+ if e!=nil{return "",e};return id,nil
+}
+// Only an explicit link request prints a token. Prove the selected account's
+// exact resources through trusted local HTTPS, not just another account.
+func verifiedVPSAccountLinks(ctx context.Context,dir,id string)([]string,error){
+ if dir!=managerRoot||!federation.ID(id){return nil,errors.New("invalid installed account request")}
+ cfg,e:=config.Load();if e!=nil{return nil,e};tag,state:=vpsInstalledFront(cfg)
+ if state!="enabled"{return nil,errors.New("shared HTTPS front not enabled")}
+ t:=cfg.GetTunnel(tag)
+ if e=exactCoordinatorUnit(coordinatorUnitPath,coordinatorUnitBody());e!=nil{return nil,e}
+ if e=verifyCoordinatorRunning(ctx);e!=nil{return nil,e}
+ if e=checkInstalledSharedFront(ctx,tag,t.Domain,filepath.Join(config.TunnelDir(tag),"Caddyfile"));e!=nil{return nil,e}
+ l,_,e:=loadManager(dir);if e!=nil{return nil,e};a:=l.Account(id)
+ if a==nil||a.Revoked||a.Expires<=time.Now().Unix()||!federation.ID(a.Token){return nil,errors.New("account is not active")}
+ if owns,e:=legacyOwnsSubscriptionToken(config.DefaultConfigFile,a.Token);e!=nil||owns{return nil,errors.New("subscription authority conflict")}
+ public,local,done:=sharedFrontProbeClients(t.Domain);defer done()
+ for _,suffix:=range sharedFrontProbeSuffixes{
+  if _,e=os.Lstat(filepath.Join(transport.SubscriptionDir,"sub",a.Token+suffix));!os.IsNotExist(e){return nil,errors.New("static subscription collision")}
+  direct,e:=readSharedFrontResponse(ctx,local,"http://"+coordinatorListen,a.Token,suffix);if e!=nil{return nil,e}
+  routed,e:=readSharedFrontResponse(ctx,public,"https://"+t.Domain,a.Token,suffix);if e!=nil{return nil,e}
+  if e=verifySharedFrontProxyResponse(direct,routed,true,strings.Contains(suffix,".status."));e!=nil{return nil,e}
+ }
+ if e=cfg.WithCurrentFile(func()error{return nil});e!=nil{return nil,e}
+ if config.SharedFrontPublicationPending(cfg.Path()){return nil,errors.New("front transition pending")}
+ base:=fmt.Sprintf("https://%s/sub/%s",t.Domain,a.Token)
+ return []string{base+".json",base+".windows.json"},nil
+}
+// Structural inventory only. A meter binding isn't proof of valid usage.
+// Never print credentials or mutate legacy accounts, even with conflicts.
+func legacyVPSAudit(cfg *config.Config,l *sharedquota.Ledger)menu.VPSLegacyAudit{
+ result:=menu.VPSLegacyAudit{Active:len(cfg.Users),Archived:len(cfg.Archived)}
+ ids,tokens,periods:=map[string]bool{},map[string]bool{},map[string]bool{}
+ for _,a:=range l.Accounts{ids[a.ID]=true;tokens[a.Token]=true;periods[a.Period]=true}
+ check:=func(u config.UserConfig){
+  if !federation.ID(u.AccountID)||!federation.ID(u.SubToken)||!federation.ID(u.PeriodID)||ids[u.AccountID]||tokens[u.SubToken]||periods[u.PeriodID]{result.IdentityConflict++}
+  ids[u.AccountID]=true;tokens[u.SubToken]=true;periods[u.PeriodID]=true
+ }
+ for _,u:=range cfg.Users{
+  check(u)
+  if u.QuotaGB<=0||u.Donation||u.FederationGrant!=""{result.UnlimitedOrSpecial++}else if u.SQLiteMeter!=nil{result.BoundFinite++}else{result.UnboundFinite++}
+ }
+ for _,u:=range cfg.Archived{check(u.UserConfig)}
+ return result
 }

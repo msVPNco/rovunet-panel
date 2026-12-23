@@ -103,6 +103,38 @@ const (
 	VPSReserved = "vps.reserved"
 	VPSUnfunded = "vps.unfunded"
 	VPSNotInitialized = "vps.not_initialized"
+	VPSFrontStatus = "vps.front_status"
+	VPSFrontEnabled = "vps.front_enabled"
+	VPSFrontPending = "vps.front_pending"
+	VPSFrontDisabled = "vps.front_disabled"
+	VPSFrontActivate = "vps.front_activate"
+	VPSFrontRecover = "vps.front_recover"
+	VPSFrontConfirm = "vps.front_confirm"
+	VPSFrontDone = "vps.front_done"
+	VPSAccounts = "vps.accounts"
+	VPSAccountActive = "vps.account_active"
+	VPSAccountStopped = "vps.account_stopped"
+	VPSAccountManual = "vps.account_manual"
+	VPSAccountAllNodes = "vps.account_all_nodes"
+	VPSAccountStats = "vps.account_stats"
+	VPSAccountNew = "vps.account_new"
+	VPSAccountLink = "vps.account_link"
+	VPSAccountStop = "vps.account_stop"
+	VPSAccountRenew = "vps.account_renew"
+	VPSAccountName = "vps.account_name"
+	VPSAccountQuota = "vps.account_quota"
+	VPSAccountDays = "vps.account_days"
+	VPSAccountCreateConfirm = "vps.account_create_confirm"
+	VPSAccountCreated = "vps.account_created"
+	VPSAccountSelect = "vps.account_select"
+	VPSAccountLinkUnavailable = "vps.account_link_unavailable"
+	VPSAccountStopConfirm = "vps.account_stop_confirm"
+	VPSAccountRenewConfirm = "vps.account_renew_confirm"
+	VPSAccountChanged = "vps.account_changed"
+	VPSAccountRenewBlocked = "vps.account_renew_blocked"
+	VPSLegacyAudit = "vps.legacy_audit"
+	VPSLegacySummary = "vps.legacy_summary"
+	VPSLegacyNoChange = "vps.legacy_no_change"
 	VPSStateError = "vps.state_error"
 	VPSInit = "vps.init"
 	VPSInitConfirm = "vps.init_confirm"
@@ -180,6 +212,38 @@ var catalog = map[Key]map[Lang]string{
 	VPSReserved: {EN: "reserved: %d GiB; closing: %d GiB", FA: "رزرو: %d GiB؛ در انتظار تسویه: %d GiB"},
 	VPSUnfunded: {EN: "Accounts with eligible paths but no free quota: %d", FA: "تعداد حساب‌های دارای مسیر واجد شرایط اما بدون سهمیه آزاد: %d"},
 	VPSNotInitialized: {EN: "Coordinator is not initialized. Existing local users are unchanged.", FA: "پنل مادر هنوز فعال نشده است؛ کاربران محلی قبلی دست‌نخورده‌اند."},
+	VPSFrontStatus: {EN: "Shared HTTPS subscription", FA: "اشتراک HTTPS مشترک"},
+	VPSFrontEnabled: {EN: "enabled", FA: "فعال"},
+	VPSFrontPending: {EN: "recovery required", FA: "نیازمند بازیابی"},
+	VPSFrontDisabled: {EN: "disabled", FA: "غیرفعال"},
+	VPSFrontActivate: {EN: "Enable shared subscription", FA: "فعال‌سازی اشتراک مشترک"},
+	VPSFrontRecover: {EN: "Recover previous subscription front", FA: "بازیابی مسیر قبلی اشتراک"},
+	VPSFrontConfirm: {EN: "Allow controlled restart of this HTTPS front? (yes/no)", FA: "راه‌اندازی مجدد کنترل‌شده همین سرویس HTTPS؟ (بله/خیر)"},
+	VPSFrontDone: {EN: "HTTPS operation verified", FA: "عملیات HTTPS تأیید شد"},
+	VPSAccounts: {EN: "Shared accounts", FA: "حساب‌های مشترک"},
+	VPSAccountActive: {EN: "active", FA: "فعال"},
+	VPSAccountStopped: {EN: "inactive", FA: "غیرفعال"},
+	VPSAccountManual: {EN: "manual nodes", FA: "نودهای دستی"},
+	VPSAccountAllNodes: {EN: "all nodes", FA: "همه نودها"},
+	VPSAccountStats: {EN: "Quota: %d GiB | reserved/charged: %d GiB | confirmed: %.2f GiB | expiry: %s", FA: "سقف: %d گیبی‌بایت | رزرو/مصرف قطعی: %d | مصرف تأییدشده: %.2f | انقضا: %s"},
+	VPSAccountNew: {EN: "Create shared account", FA: "ساخت حساب مشترک"},
+	VPSAccountLink: {EN: "Show verified subscription links", FA: "نمایش لینک‌های تأییدشده اشتراک"},
+	VPSAccountStop: {EN: "Revoke account", FA: "قطع حساب"},
+	VPSAccountRenew: {EN: "Renew closed period", FA: "تمدید دوره بسته‌شده"},
+	VPSAccountName: {EN: "Account name", FA: "نام حساب"},
+	VPSAccountQuota: {EN: "Total quota (GiB)", FA: "سقف کلی (گیبی‌بایت)"},
+	VPSAccountDays: {EN: "Validity days", FA: "مدت اعتبار (روز)"},
+	VPSAccountCreateConfirm: {EN: "Create a finite account for all current/future eligible nodes? (yes/no)", FA: "ساخت حساب محدود مشترک برای نودهای واجد شرایط فعلی و آینده؟ (بله/خیر)"},
+	VPSAccountCreated: {EN: "Shared account created:", FA: "حساب مشترک ساخته شد:"},
+	VPSAccountSelect: {EN: "Select account number", FA: "شماره حساب"},
+	VPSAccountLinkUnavailable: {EN: "Link not verified; check HTTPS and account status", FA: "لینک تأیید نشد؛ وضعیت HTTPS و حساب را بررسی کنید"},
+	VPSAccountStopConfirm: {EN: "Revoke account without releasing outstanding reservations? (yes/no)", FA: "قطع حساب بدون آزاد کردن رزرو تأییدنشده؟ (بله/خیر)"},
+	VPSAccountRenewConfirm: {EN: "Start a new paid period after final closure? (yes/no)", FA: "شروع دوره جدید پس از تسویه نهایی؟ (بله/خیر)"},
+	VPSAccountChanged: {EN: "Account updated", FA: "حساب به‌روز شد"},
+	VPSAccountRenewBlocked: {EN: "Renewal blocked: check expiry/revocation and final grant receipts", FA: "تمدید مسدود است؛ انقضا/قطع و رسید نهایی سهمیه‌ها را بررسی کنید"},
+	VPSLegacyAudit: {EN: "Inspect existing local accounts (read-only)", FA: "بررسی حساب‌های محلی قبلی (فقط خواندنی)"},
+	VPSLegacySummary: {EN: "Local active: %d | archived: %d | finite bound: %d | finite unbound: %d | unlimited/special: %d | identity conflicts: %d", FA: "محلی فعال: %d | بایگانی: %d | محدود با اتصال متر: %d | محدود بدون اتصال متر: %d | نامحدود/ویژه: %d | تعارض هویت: %d"},
+	VPSLegacyNoChange: {EN: "Inventory only; no migration or usage verification performed.", FA: "فقط شمارش ساختاری؛ مهاجرت یا اثبات مصرف انجام نشد."},
 	VPSStateError: {EN: "Coordinator state unavailable; no changes allowed.", FA: "وضعیت پنل مادر قابل خواندن نیست؛ تغییر مجاز نیست."},
 	VPSInit: {EN: "Initialize coordinator", FA: "راه‌اندازی پنل مادر"},
 	VPSInitConfirm: {EN: "Create a separate coordinator ledger (yes/no)?", FA: "دفتر سهمیه جداگانه پنل مادر ساخته شود؟ (yes/بله)"},

@@ -7,6 +7,7 @@ import (
  "sort"
  "strings"
  "time"
+ "unicode"
 
  "github.com/msVPNco/rovunet-panel/internal/federation"
 )
@@ -132,6 +133,13 @@ func(l *Ledger) Retire(id string)error{
 func (l *Ledger) Create(name string,gb int64,expires time.Time)(string,error){
  a:=Account{ID:ID(),Token:ID(),Period:ID(),Name:strings.TrimSpace(name),QuotaGB:gb,Expires:expires.Unix(),Revision:1}
  l.Accounts=append(l.Accounts,a);if e:=l.Validate();e!=nil{l.Accounts=l.Accounts[:len(l.Accounts)-1];return "",e};return a.ID,nil
+}
+// CreateAllNodes publishes neither an incomplete account nor a partial policy.
+func (l *Ledger) CreateAllNodes(name string,gb,chunk int64,expires,now time.Time)(string,error){
+ if strings.IndexFunc(name,unicode.IsControl)>=0||chunk<1||chunk>gb||!expires.After(now){return "",errors.New("invalid shared account policy")}
+ id,e:=l.Create(name,gb,expires);if e!=nil{return "",e}
+ if e=l.SetAuto(id,&AutoPolicy{AllNodes:true,ChunkGB:chunk});e!=nil{l.Accounts=l.Accounts[:len(l.Accounts)-1];return "",e}
+ return id,nil
 }
 func (l *Ledger) Allocate(account,node string,gb int64,now time.Time)(string,error){
  a:=l.Account(account);if a==nil||l.Node(node)==nil||l.Node(node).Retired||a.Revoked||a.Expires<=now.Unix()||gb<1||gb>a.AvailableGB(){return "",errors.New("allocation exceeds available account credit or account is inactive")}

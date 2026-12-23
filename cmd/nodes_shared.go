@@ -290,11 +290,15 @@ func sharedNodesCommand()*cobra.Command{
  }}
  ready.Flags().StringVar(&readyNode,"node","","Enrolled node ID");_ = ready.MarkFlagRequired("node")
  var name,account,node,grant string;var gb int64;var days int
+ var createAll bool;var createChunk int64
  create:=&cobra.Command{Use:"create",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   if days<1||days>3650{return errors.New("days must be between 1 and 3650")}
-  var id string;e:=managerEdit(dir,func(l *sharedquota.Ledger)error{var e error;id,e=l.Create(name,gb,time.Now().Add(time.Duration(days)*24*time.Hour));return e})
+  if !createAll&&createChunk!=0{return errors.New("--chunk-gb requires --all-nodes")}
+  var id string;now:=time.Now();expires:=now.Add(time.Duration(days)*24*time.Hour)
+  e:=managerEdit(dir,func(l *sharedquota.Ledger)error{var e error;if createAll{chunk:=createChunk;if chunk==0{chunk=1};id,e=l.CreateAllNodes(name,gb,chunk,expires,now)}else{id,e=l.Create(name,gb,expires)};return e})
   if e==nil{fmt.Fprintln(c.OutOrStdout(),"account_id:",id)};return e
  }}
+ create.Flags().BoolVar(&createAll,"all-nodes",false,"Follow current and future nodes with one shared quota");create.Flags().Int64Var(&createChunk,"chunk-gb",0,"Maximum GiB per new node grant (default 1 with --all-nodes)")
  create.Flags().StringVar(&name,"name","","Account display name");create.Flags().Int64Var(&gb,"gb",0,"Total quota GiB");create.Flags().IntVar(&days,"days",30,"Validity days");_ = create.MarkFlagRequired("name");_ = create.MarkFlagRequired("gb")
  allocate:=&cobra.Command{Use:"allocate",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   var id string;e:=managerEdit(dir,func(l *sharedquota.Ledger)error{var e error;id,e=l.Allocate(account,node,gb,time.Now());return e});if e==nil{fmt.Fprintln(c.OutOrStdout(),"reserved grant_id:",id)};return e
