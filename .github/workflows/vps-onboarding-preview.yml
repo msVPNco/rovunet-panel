@@ -22,6 +22,11 @@ on:
       - 'internal/config/tunnel.go'
       - 'internal/config/config.go'
       - 'internal/config/legacy_partition*.go'
+      - 'internal/config/legacy_authority*.go'
+      - 'internal/handlers/legacy_shared_publication*.go'
+      - 'internal/handlers/subscription.go'
+      - 'internal/handlers/user_limits.go'
+      - 'internal/handlers/rotation_policy.go'
       - 'internal/config/access_fence.go'
       - 'internal/config/persistence.go'
       - 'internal/config/quiesced_commit.go'
@@ -99,7 +104,7 @@ jobs:
         with:
           go-version: '1.27.5'
       - name: Verify fenced legacy account partition and interrupted local publication
-        run: go test ./internal/config ./internal/quota ./internal/sharedquota ./cmd -run 'TestSharedQuotaLegacyPartitionForwardFence|TestSharedQuotaLegacyCutoverJournal|TestSharedQuotaLegacyCombinedLocalRemoteHTTP|TestSharedQuotaLegacyNativePartition|TestSharedQuotaLegacyEscrowLifecycle' -count=1 -v
+        run: go test ./internal/config ./internal/quota ./internal/sharedquota ./internal/handlers ./cmd -run 'TestSharedQuotaLegacyAuthorityGuard|TestSharedQuotaLegacyStaticAuthority|TestSharedQuotaLegacyPartitionForwardFence|TestSharedQuotaLegacyCutoverJournal|TestSharedQuotaLegacyCombinedLocalRemoteHTTP|TestSharedQuotaLegacyNativePartition|TestSharedQuotaLegacyEscrowLifecycle' -count=1 -v
       - name: Verify reviewed Naive engine, atomic installation journal and actual Caddy validation
         env:
           ROVUNET_DEDICATED_NAIVE_FIXTURE: ${{ runner.temp }}/rovunet-dedicated-naive

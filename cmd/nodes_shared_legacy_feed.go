@@ -2,8 +2,7 @@ package cmd
 
 import (
  "context"
- "encoding/hex"
- "encoding/json"
+  "encoding/json"
  "errors"
  "path/filepath"
  "time"
@@ -48,9 +47,9 @@ func combinedLegacyResponse(ctx context.Context,legacyPath string,l *sharedquota
  a:=l.Account(id)
  if legacyPath==""||a==nil||a.Legacy==nil||!a.Legacy.Ready||config.LegacyPartitionPending(legacyPath){return nil,errors.New("combined subscription not ready")}
  cfg,e:=config.LoadFrom(legacyPath);if e!=nil{return nil,e}
- hash,e:=cfg.WithSnapshotDigest();if e!=nil{return nil,e}
  x:=a.Legacy
- if hex.EncodeToString(hash[:])!=x.PublishedSHA||cfg.ServerID!=x.Server||cfg.SharedSubscriptionFront==""||cfg.ValidateSubscriptionTokens()!=nil||cfg.RecoverySealed||cfg.SubscriptionV2||cfg.Warp.Enabled{return nil,errors.New("local subscription authority changed")}
+ hash,e:=config.LegacyAuthorityDigest(cfg,id,x.Operation);if e!=nil{return nil,e}
+ if hash!=x.PublishedSHA||cfg.ServerID!=x.Server||cfg.SharedSubscriptionFront==""||cfg.ValidateSubscriptionTokens()!=nil||cfg.RecoverySealed||cfg.SubscriptionV2||cfg.Warp.Enabled{return nil,errors.New("local subscription authority changed")}
  var u *config.UserConfig
  for i:=range cfg.Users{
   v:=&cfg.Users[i]

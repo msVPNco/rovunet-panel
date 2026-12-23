@@ -47,3 +47,40 @@ func TestSharedQuotaLegacyPartitionForwardFence(t *testing.T){
  if e=os.Chmod(legacyPartitionPath(path),0644);e!=nil{t.Fatal(e)}
  if !LegacyPartitionOnHold(path,"other"){t.Fatal("unsafe marker reopened admission")}
 }
+
+func TestSharedQuotaLegacyAuthorityGuard(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"config.json")
+ cfg:=Default();cfg.ServerID=NewID()
+ user:=UserConfig{Username:"fixture",Password:"fixture-private",AccountID:NewID(),PeriodID:NewID(),SubToken:NewID(),QuotaGB:8,SQLiteMeter:&SQLiteBinding{Directory:"/fixture/private",Store:NewID()}}
+ cfg.Users=[]UserConfig{user}
+ if e:=cfg.SaveTo(path);e!=nil{t.Fatal(e)}
+ op:=NewID()
+ cfg.Users[0].SharedLegacyOperation=op
+ if e:=cfg.Save();!errors.Is(e,ErrSharedLegacyAuthority){t.Fatal("ordinary save installed marker",e)}
+ raw,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
+ spec:=LegacyPartitionSpec{Account:user.AccountID,Period:user.PeriodID,User:user.Username,Server:cfg.ServerID,Store:user.SQLiteMeter.Store,Operation:op,BeforeSHA:legacyDigest(raw),TotalGB:8,LocalGB:3}
+ ok:=func()error{return nil}
+ if _,e=ApplyLegacyPartition(path,spec,ok,ok);e!=nil{t.Fatal(e)}
+ // TEST ONLY, exercises persistence after the future completed cutover.
+ if e=os.Remove(legacyPartitionPath(path));e!=nil{t.Fatal(e)}
+ cfg,e=LoadFrom(path);if e!=nil{t.Fatal(e)}
+ h,e:=LegacyAuthorityDigest(cfg,user.AccountID,op);if e!=nil{t.Fatal(e)}
+ cfg.Users=append(cfg.Users,UserConfig{Username:"other",Password:"unrelated",AccountID:NewID(),PeriodID:NewID(),SubToken:NewID()})
+ if e=cfg.Save();e!=nil{t.Fatal(e)}
+ if n,e:=LegacyAuthorityDigest(cfg,user.AccountID,op);e!=nil||n!=h{t.Fatal("unrelated account changed binding",e)}
+ for _,change:=range []func(*Config){
+  func(c *Config){c.Users[0].SharedLegacyOperation=""},
+  func(c *Config){c.Users[0].Password="new"},
+  func(c *Config){c.Users[0].QuotaGB=8},
+  func(c *Config){c.Users[1].SubToken=user.SubToken},
+  func(c *Config){c.Users=c.Users[1:]},
+  func(c *Config){c.PublicAddress="other.example"},
+ }{
+  c,e:=LoadFrom(path);if e!=nil{t.Fatal(e)};change(c)
+  if e=c.Save();!errors.Is(e,ErrSharedLegacyAuthority){t.Fatal("independent authority change accepted",e)}
+ }
+ fresh,e:=LoadFrom(path);if e!=nil{t.Fatal(e)}
+ if e=fresh.CommitQuiescedFile(func(*Config)error{t.Fatal("carry callback entered");return nil});!errors.Is(e,ErrSharedLegacyAuthority){t.Fatal("independent carry accepted",e)}
+ restore:=Default()
+ if e=restore.SaveTo(path);!errors.Is(e,ErrSharedLegacyAuthority){t.Fatal("ordinary restore replaced protected authority",e)}
+}

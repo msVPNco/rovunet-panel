@@ -129,6 +129,7 @@ func WriteSubscriptions(cfg *config.Config, out actions.OutputWriter) error {
 		if err := cfg.RefreshIfChanged(); err != nil {
 			return err
 		}
+		if cfg.Path()!=""&&config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
 		if err := resumeCarry(cfg); err != nil {
 			return err
 		}
@@ -171,6 +172,7 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	if err := cfg.RefreshIfChanged(); err != nil {
 		return fmt.Errorf("could not refresh current account state; previous subscription files retained: %w", err)
 	}
+	if cfg.Path()!=""&&config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
 	if err := cfg.ValidateSubscriptionTokens(); err != nil {
 		return err
 	}
@@ -203,6 +205,7 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 		}
 		allowed := map[string]bool{}
 		for _, u := range cfg.Users {
+			if u.SharedLegacyOperation!=""{allowed[u.SubToken+trustSuffix]=true;continue}
 			for i, ext := range aliasSuffixes {
 				if (i >= 2 && ext != trustSuffix) || rotationEligible(cfg, u) {
 					allowed[u.SubToken+ext] = true
@@ -289,6 +292,7 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 	}
 	in := newStatusInput(cfg, time.Now())
 	for _, u := range cfg.Users {
+		if u.SharedLegacyOperation!=""{continue}
 		status(u, "", in, "")
 		status(u, "", in, ".windows")
 	}
@@ -301,6 +305,9 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 		}
 	}
 	for _, u := range cfg.Users {
+		// Keep existing trust, never regenerate the four shared resources
+		// as static per-node files.
+		if u.SharedLegacyOperation!=""{keep[u.SubToken+trustSuffix]=true;continue}
 		if !rotationEligible(cfg, u) {
 			continue
 		}

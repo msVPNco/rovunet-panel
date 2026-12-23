@@ -60,7 +60,9 @@ func TestSharedQuotaLegacyCombinedLocalRemoteHTTP(t *testing.T){
  h:=subscriptionHandlerWithLegacy(dir,path)
  request:=func(suffix string)*httptest.ResponseRecorder{w:=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET","/sub/"+u.SubToken+suffix,nil));return w}
  if w:=request(".json");w.Code!=404{t.Fatal("staged token exposed",w.Code)}
- published,e:=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now);if e!=nil{t.Fatal(e)}
+ if _,e=applyStagedLegacyPartition(ctx,dir,path,u.AccountID,op,now);e!=nil{t.Fatal(e)}
+ partitioned,e:=config.LoadFrom(path);if e!=nil{t.Fatal(e)}
+ published,e:=config.LegacyAuthorityDigest(partitioned,u.AccountID,op);if e!=nil{t.Fatal(e)}
  l,_,e=loadManager(dir);if e!=nil{t.Fatal(e)}
  // TEST ONLY: simulate the future completed runtime handoff here. This test
  // exercises the actual resolver, SQLite and local renderer, NOT activation,
@@ -115,7 +117,12 @@ func TestSharedQuotaLegacyCombinedLocalRemoteHTTP(t *testing.T){
  if s:=readStatus(".status.json");s.Used!=2*sharedquota.GiB+123||s.State!="active"{t.Fatal("local cap incorrectly exhausted global account")}
  updated,e:=config.LoadFrom(path);if e!=nil{t.Fatal(e)}
  if updated.Users[0].Password!=u.Password||handlers.SubscriptionURL(updated,updated.Users[0])!=url{t.Fatal("existing URL or credential changed")}
- raw,e=os.ReadFile(path);if e!=nil{t.Fatal(e)}
- if e=os.WriteFile(path,append(raw,'\n'),0600);e!=nil{t.Fatal(e)}
- if w:=request(".json");w.Code!=503{t.Fatal("foreign config allowed",w.Code)}
+ updated.Users=append(updated.Users,config.UserConfig{Username:"another",Password:"fixture-other",AccountID:sharedquota.ID(),PeriodID:sharedquota.ID(),SubToken:sharedquota.ID()})
+ if e=updated.Save();e!=nil{t.Fatal(e)}
+ assertFeeds(false,false)
+ updated.Users[0].Password="foreign"
+ if e=updated.Save();e==nil{t.Fatal("independent credential change accepted")}
+ raw,e=json.Marshal(updated);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(path,raw,0600);e!=nil{t.Fatal(e)}
+ if w:=request(".json");w.Code!=503{t.Fatal("foreign authority allowed",w.Code)}
 }

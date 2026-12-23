@@ -28,7 +28,7 @@ func planLegacyMigration(ctx context.Context,cfg *config.Config,l *sharedquota.L
  var u *config.UserConfig
  for i:=range cfg.Users{if cfg.Users[i].AccountID==id{if u!=nil{return p,errors.New("ambiguous legacy account")};u=&cfg.Users[i]}}
  if u==nil{return p,errors.New("active local account not found; archived accounts require separate review")}
- if !federation.ID(u.SubToken)||!federation.ID(u.PeriodID)||u.AccountID==u.SubToken||u.AccountID==u.PeriodID||u.SubToken==u.PeriodID||config.ValidateUsername(u.Username)!=nil||u.Password==""||u.Donation||u.FederationGrant!=""||u.QuotaGB<=0||int64(u.QuotaGB)>sharedquota.MaxGB||u.SQLiteMeter==nil{return p,errors.New("account has no eligible finite native binding")}
+ if !federation.ID(u.SubToken)||!federation.ID(u.PeriodID)||u.AccountID==u.SubToken||u.AccountID==u.PeriodID||u.SubToken==u.PeriodID||config.ValidateUsername(u.Username)!=nil||u.Password==""||u.Donation||u.FederationGrant!=""||u.SharedLegacyOperation!=""||u.QuotaGB<=0||int64(u.QuotaGB)>sharedquota.MaxGB||u.SQLiteMeter==nil{return p,errors.New("account has no eligible finite native binding")}
  for _,other:=range cfg.Users{if other.AccountID==id{continue};if other.SubToken==u.SubToken||other.PeriodID==u.PeriodID||other.Username==u.Username{return p,errors.New("legacy identity conflict")}}
  for _,other:=range cfg.Archived{if other.AccountID==id||other.SubToken==u.SubToken||other.PeriodID==u.PeriodID||other.Username==u.Username{return p,errors.New("archived identity conflict")}}
  for _,a:=range l.Accounts{if a.ID==id||a.Token==u.SubToken||a.Period==u.PeriodID{return p,errors.New("coordinator identity conflict")}}

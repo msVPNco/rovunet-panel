@@ -117,6 +117,7 @@ func limitSummary(u config.UserConfig) string {
 // removeUserFully removes a user from the system, the config and every
 // service that holds credentials. Some engines cannot close existing streams.
 func removeUserFully(cfg *config.Config, out actions.OutputWriter, username string) error {
+	if u:=cfg.GetUser(username);u!=nil&&u.SharedLegacyOperation!=""{return config.ErrSharedLegacyAuthority}
 	// A traffic-limited user has no SSH account, so there may be nothing to remove.
 	if err := revokeSSH(username); err != nil {
 		return fmt.Errorf("failed to remove SSH user: %w", err)
@@ -185,6 +186,7 @@ func EnforceLimits(cfg *config.Config, out actions.OutputWriter, now time.Time) 
 	}
 	var gone []string
 	for _, u := range append([]config.UserConfig(nil), cfg.Users...) {
+		if u.SharedLegacyOperation!=""{continue}
 		reason := ""
 		switch {
 		case u.Expired(now):

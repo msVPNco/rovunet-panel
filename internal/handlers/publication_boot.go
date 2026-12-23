@@ -19,6 +19,7 @@ func RecoverBeforeServing(cfg *config.Config) error {
 		if e := cfg.RefreshIfChanged(); e != nil {
 			return e
 		}
+		if cfg.Path()!=""&&config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
 		if e := resumeCarry(cfg); e != nil {
 			return e
 		}
@@ -78,6 +79,7 @@ func CheckSharedFrontBootReady(cfg *config.Config)error{
 }
 func checkSharedFrontBootReady(cfg *config.Config,rotationPath string)error{
  if cfg==nil||cfg.Path()==""{return errors.New("persisted subscription configuration required")}
+ if config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
  for _,p:=range []string{cfg.Path()+".carry.pending",rotationPath}{
   if _,e:=os.Lstat(p);!os.IsNotExist(e){return errors.New("subscription carry or rotation pending; complete ordinary maintenance first")}
  }

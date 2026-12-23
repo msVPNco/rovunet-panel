@@ -82,8 +82,9 @@ func legacyPartitionBytes(raw []byte,s LegacyPartitionSpec)([]byte,error){
   f,e:=legacyObject(rawUser);if e!=nil{return nil,e}
   var u UserConfig;if json.Unmarshal(rawUser,&u)!=nil{return nil,ErrLegacyPartitionPending}
   if u.AccountID!=s.Account&&u.Username!=s.User&&u.PeriodID!=s.Period{continue}
-  if found||u.AccountID!=s.Account||u.Username!=s.User||u.PeriodID!=s.Period||int64(u.QuotaGB)!=s.TotalGB||u.SQLiteMeter==nil||u.SQLiteMeter.Store!=s.Store||u.Donation||u.FederationGrant!=""||f["quota_gb"]==nil{return nil,ErrLegacyPartitionPending}
+  if found||u.AccountID!=s.Account||u.Username!=s.User||u.PeriodID!=s.Period||int64(u.QuotaGB)!=s.TotalGB||u.SQLiteMeter==nil||u.SQLiteMeter.Store!=s.Store||u.Donation||u.FederationGrant!=""||u.SharedLegacyOperation!=""||f["quota_gb"]==nil{return nil,ErrLegacyPartitionPending}
   f["quota_gb"],e=json.Marshal(s.LocalGB);if e!=nil{return nil,e}
+  f["shared_legacy_operation"],e=json.Marshal(s.Operation);if e!=nil{return nil,e}
   users[i],e=json.Marshal(f);if e!=nil{return nil,e};found=true
  }
  if !found{return nil,ErrLegacyPartitionPending}
@@ -126,4 +127,14 @@ func ApplyLegacyPartition(path string,s LegacyPartitionSpec,precheck,commit func
   })
  })
  return after,e
+}
+
+// LegacyPartitionMatches verifies the exact durable hold and committed file
+// before retiring any static subscription authority. The caller additionally
+// holds the config snapshot lock during the atomic filesystem publication.
+func LegacyPartitionMatches(c *Config,account,operation string)bool{
+ if c==nil{return false}
+ j,e:=readLegacyPartition(c.Path());if e!=nil{return false}
+ d,e:=c.WithSnapshotDigest()
+ return e==nil&&j.Spec.Account==account&&j.Spec.Operation==operation&&hex.EncodeToString(d[:])==j.AfterSHA
 }

@@ -52,6 +52,7 @@ func (c *Config) saveObserved(path string, explicit bool, observe func(string) e
 	if _, e := os.Lstat(path + ".carry.pending"); e == nil || !os.IsNotExist(e) {
 		return ErrCoordinatedRecovery
 	}
+	if err := checkLegacyAuthorityChange(old,c); err != nil { return err }
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
