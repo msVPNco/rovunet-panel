@@ -15,6 +15,9 @@ on:
       - 'internal/config/tunnel.go'
       - 'internal/config/config.go'
       - 'internal/config/persistence.go'
+      - 'internal/config/quiesced_commit.go'
+      - 'internal/config/shared_front_publication*.go'
+      - 'internal/transport/shared_subscription_activation*.go'
       - 'internal/config/validation.go'
       - 'internal/transport/shared_subscription_route*.go'
       - 'internal/config/federation_pool.go'
@@ -46,9 +49,9 @@ jobs:
       - name: Test SSH identity, credentials, preflight and signed preparation exchange
         run: go test -race ./internal/vpsbootstrap -count=1 -v
       - name: Test shared quota and coordinator reconciliation
-        run: go test -race ./internal/sharedquota ./internal/federation ./internal/handlers ./cmd -run 'TestSharedQuota' -count=1 -v
+        run: go test -race ./internal/sharedquota ./internal/federation ./internal/handlers ./cmd ./internal/config -run 'TestSharedQuota|TestSharedFrontRuntimeIdentity' -count=1 -v
       - name: Verify empty native systemd command and first real grant traffic
-        run: go test -race ./internal/transport ./internal/proxy -run 'TestSharedQuota|TestFiniteAndUnlimitedShareListenerWithoutBudgetBypass' -count=1 -v
+        run: go test -race ./internal/transport ./internal/proxy -run 'TestSharedQuota|TestSharedSubscriptionActivationPlan|TestFiniteAndUnlimitedShareListenerWithoutBudgetBypass' -count=1 -v
       - name: Verify actual OpenSSH restricted management transport
         run: |
           if ! command -v sshd >/dev/null; then

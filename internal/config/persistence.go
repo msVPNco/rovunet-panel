@@ -45,6 +45,9 @@ func (c *Config) saveObserved(path string, explicit bool, observe func(string) e
 	} else if err == nil && !explicit {
 		return errors.New("existing configuration was not loaded; refusing to overwrite it")
 	}
+	if SharedFrontPublicationPending(path) {
+		return ErrSharedFrontPending
+	}
 	if _, e := os.Lstat(path + ".carry.pending"); e == nil || !os.IsNotExist(e) {
 		return ErrCoordinatedRecovery
 	}

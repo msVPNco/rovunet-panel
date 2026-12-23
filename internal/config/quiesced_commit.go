@@ -33,6 +33,7 @@ func (c *Config) CommitQuiescedFile(work func(*Config) error) error {
 	if sha256.Sum256(old) != c.diskSHA {
 		return ErrConcurrentChange
 	}
+	if SharedFrontPublicationPending(c.path) { return ErrSharedFrontPending }
 	// Only affected users are fenced by the coordinator's same-user operation.
 	return c.quiesceNames([]string{c.carryUser()}, func() error {
 		if e = work(c); e != nil {
