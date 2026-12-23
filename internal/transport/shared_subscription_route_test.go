@@ -36,7 +36,11 @@ func TestSharedQuotaPublicRouteOptIn(t *testing.T){
 }
 func TestSharedQuotaPublicRouteEmitFixture(t *testing.T){
  dest:=os.Getenv("ROVUNET_SHARED_HTTPS_CADDYFILE");if dest==""{t.Skip("real HTTPS fixture only")}
- cfg:=sharedHTTPSConfig(t);cfg.SharedSubscriptionFront="naive"
+ cfg:=sharedHTTPSConfig(t)
+ before,e:=buildNaiveForConfig(cfg.GetTunnel("naive"),cfg);if e!=nil{t.Fatal(e)}
+ candidate,e:=PlanSharedSubscriptionActivation(cfg,"naive",[]byte(before));if e!=nil{t.Fatal(e)}
+ cfg.SharedSubscriptionFront="naive"
  body,e:=buildNaiveForConfig(cfg.GetTunnel("naive"),cfg);if e!=nil{t.Fatal(e)}
- if e=os.WriteFile(dest,[]byte(body),0600);e!=nil{t.Fatal(e)}
+ if string(candidate)!=body{t.Fatal("preflight and generator differ")}
+ if e=os.WriteFile(dest,candidate,0600);e!=nil{t.Fatal(e)}
 }
