@@ -239,6 +239,9 @@ func sharedNodesCommand()*cobra.Command{
   pub,e:=privateRead(filepath.Join(nodeRoot,"controller.pub"),32);if e!=nil{return e}
   key,e:=readSeed(filepath.Join(nodeRoot,"node.key"));if e!=nil{return e}
   raw,e:=io.ReadAll(io.LimitReader(c.InOrStdin(),sharedquota.MaxWire+1));if e!=nil{return e}
+  if q,e:=sharedquota.VerifyReadyRequest(raw,ed25519.PublicKey(pub),cfg.ServerID,time.Now());e==nil{
+   b,e:=sharedquota.ReadyReply(q,key,func()error{return (handlers.FederatedNode{Cfg:cfg}).CheckReadiness(c.Context(),q.Node)});if e!=nil{return e};_,e=c.OutOrStdout().Write(b);return e
+  }
   q,e:=sharedquota.VerifyRequest(raw,ed25519.PublicKey(pub),cfg.ServerID,time.Now());if e!=nil{return e}
   r,e:=sharedquota.Execute(fileJournal{nodeRoot},handlers.FederatedNode{Cfg:cfg},q,time.Now());if e!=nil{return e}
   b,e:=sharedquota.Sign(r,key);if e!=nil{return e};_,e=c.OutOrStdout().Write(b);return e
@@ -251,6 +254,14 @@ func sharedNodesCommand()*cobra.Command{
  enroll.Flags().StringVar(&n.ID,"node","","Node ID");enroll.Flags().StringVar(&n.Host,"host","","SSH hostname/IP");enroll.Flags().IntVar(&n.Port,"port",22,"SSH port")
  enroll.Flags().StringVar(&n.SSHKey,"ssh-key","","Private SSH key");enroll.Flags().StringVar(&n.KnownHosts,"known-hosts","","Verified pinned host keys");enroll.Flags().StringVar(&nodeKey,"public-key","","Pinned node Ed25519 public key")
  for _,f:=range []string{"node","host","ssh-key","known-hosts","public-key"}{_ = enroll.MarkFlagRequired(f)}
+ var readyNode string
+ ready:=&cobra.Command{Use:"verify-ready",Short:"Check an enrolled node's signed strict-quota readiness",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  l,key,e:=loadManager(dir);if e!=nil{return e}
+  n:=l.Node(readyNode);if n==nil{return errors.New("node not enrolled")}
+  if e=verifyNodeReadiness(c.Context(),*n,key,sshNode);e!=nil{return e}
+  fmt.Fprintln(c.OutOrStdout(),"node strict quota readiness verified");return nil
+ }}
+ ready.Flags().StringVar(&readyNode,"node","","Enrolled node ID");_ = ready.MarkFlagRequired("node")
  var name,account,node,grant string;var gb int64;var days int
  create:=&cobra.Command{Use:"create",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   if days<1||days>3650{return errors.New("days must be between 1 and 3650")}
@@ -296,7 +307,18 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,create,allocate,release,revoke,renew,sync,status,link,serve,auto)
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,create,allocate,release,revoke,renew,sync,status,link,serve,auto)
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}
+
+
+// No ledger state changes; the eventual automatic enrollment must complete
+// this check through the pinned SSH transport BEFORE committing a node.
+func verifyNodeReadiness(ctx context.Context,n sharedquota.Node,key ed25519.PrivateKey,transport nodeTransport)error{
+ if len(key)!=ed25519.PrivateKeySize||len(n.PublicKey)!=ed25519.PublicKeySize||!federation.ID(n.ID)||transport==nil{return errors.New("invalid readiness identities")}
+ q:=sharedquota.ReadyRequest{Version:1,Kind:"readiness",Nonce:sharedquota.ID(),Issued:time.Now().Unix(),Controller:sharedquota.BindingID(key.Public().(ed25519.PublicKey)),Node:n.ID}
+ raw,e:=sharedquota.Sign(q,key);if e!=nil{return e}
+ reply,e:=transport(ctx,n,raw);if e!=nil{return errors.New("node readiness unavailable")}
+ return sharedquota.VerifyReadyReport(reply,ed25519.PublicKey(n.PublicKey),q)
+}

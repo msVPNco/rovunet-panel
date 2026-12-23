@@ -3,6 +3,7 @@ package handlers
 import (
  "context"
  "fmt"
+ "os/exec"
  "time"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
@@ -11,6 +12,7 @@ import (
  "github.com/msVPNco/rovunet-panel/internal/geocountry"
  "github.com/msVPNco/rovunet-panel/internal/quota"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
+ "github.com/msVPNco/rovunet-panel/internal/service"
 )
 
 // FederatedNode uses the installed strict quota pool. It intentionally refuses
@@ -115,3 +117,25 @@ func (federationQuiet) Success(string){}
 func (federationQuiet) Warning(string){}
 func (federationQuiet) Error(string){}
 func (federationQuiet) Print(string){}
+
+
+// CheckReadiness reuses the actual strict finite quota pool checks. It
+// additionally requires the native listener and its front to be active.
+func(n FederatedNode) CheckReadiness(ctx context.Context,node string)error{
+ return n.checkReadiness(node,func(name string)error{
+  c,cancel:=context.WithTimeout(ctx,10*time.Second);defer cancel()
+  if e:=exec.CommandContext(c,"systemctl","is-active","--quiet",service.TunnelServiceName(name)+".service").Run();e!=nil{return fmt.Errorf("required tunnel service not active")}
+  return nil
+ })
+}
+func(n FederatedNode) checkReadiness(node string,active func(string)error)error{
+ if n.Cfg==nil||!federation.ID(node)||active==nil{return fmt.Errorf("node readiness unavailable")}
+ store,_,tag,e:=n.pool(sharedquota.NodeRecord{Grant:sharedquota.Grant{Node:node}},true)
+ if e!=nil{return e}
+ defer store.Close()
+ native:=n.Cfg.GetTunnel(tag)
+ front:=n.Cfg.VLESSFront(native)
+ if front==nil||!front.Enabled{return fmt.Errorf("native quota front not enabled")}
+ if e=active(tag);e!=nil{return e}
+ return active(front.Tag)
+}
