@@ -11,8 +11,8 @@ import (
  "github.com/msVPNco/rovunet-panel/internal/i18n"
 )
 type VPSAccountRow struct{
- ID,Name,Expires string
- QuotaGB,ReservedGB,UsedBytes int64
+ ID,Name,Expires,LegacyState string
+ QuotaGB,ReservedGB,UsedBytes,PendingBytes,LocalGB int64
  Revoked,Expired,AllNodes bool
 }
 type VPSAccountCreate struct{Name string; GB int64; Days int}
@@ -39,6 +39,7 @@ func runVPSAccounts(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    policy:=i18n.Key(i18n.VPSAccountManual);if a.AllNodes{policy=i18n.VPSAccountAllNodes}
    fmt.Fprintf(w,"%d) %s [%s] %s %s\n",i+1,vpsAccountName(a.Name),a.ID,i18n.T(status),i18n.T(policy))
    fmt.Fprintf(w,i18n.T(i18n.VPSAccountStats)+"\n",a.QuotaGB,a.ReservedGB,float64(a.UsedBytes)/(1<<30),a.Expires)
+   if a.LegacyState!=""{k:=i18n.Key(i18n.VPSLegacyObservationOK);if a.LegacyState=="staged"{k=i18n.VPSLegacyPending}else if a.LegacyState!="verified"{k=i18n.VPSLegacyObservationBad};vpsText(w,k);fmt.Fprintf(w,i18n.T(i18n.VPSLegacyReserveStats)+"\n",a.LocalGB,a.PendingBytes);vpsText(w,i18n.VPSLegacyLifecycleBlocked)}
   }
   fmt.Fprintln(w,"1) "+i18n.T(i18n.VPSAccountNew))
   fmt.Fprintln(w,"2) "+i18n.T(i18n.VPSAccountLink))
@@ -60,6 +61,8 @@ func runVPSAccounts(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
   sel,e:=vpsInput(r,w,i18n.VPSAccountSelect);if e!=nil{return e}
   n,e:=strconv.Atoi(sel);if e!=nil||n<1||n>len(state.Accounts){continue}
   a:=state.Accounts[n-1]
+  if a.LegacyState!=""&&(choice=="3"||choice=="4"){vpsText(w,i18n.VPSLegacyLifecycleBlocked);continue}
+  if choice=="2"&&a.LegacyState!=""&&a.LegacyState!="verified"{vpsText(w,i18n.VPSAccountLinkUnavailable);continue}
   switch choice{
   case "2":
    links,e:=ops.AccountLinks(a.ID);if e!=nil{vpsText(w,i18n.VPSAccountLinkUnavailable);continue}

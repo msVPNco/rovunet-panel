@@ -128,9 +128,17 @@ type nodeTransport func(context.Context,sharedquota.Node,[]byte)([]byte,error)
 // before sending an open; a lost reply never frees it. Each successful reply
 // is independently committed before another remote side effect.
 func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
+ path:="";if dir==managerRoot{path=config.DefaultConfigFile}
+ return reconcileWithLegacyPath(ctx,dir,path,transport)
+}
+func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport nodeTransport)error{
  release,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer release()
  l,key,e:=loadManager(dir);if e!=nil{return e}
  var problems []error
+ blocked,localErr:=observeLegacyAccounts(ctx,l,legacyPath)
+ if localErr!=nil{problems=append(problems,localErr)}
+ // Commit verified local observations before any network effect.
+ if e=saveManager(dir,l);e!=nil{return e}
  record:=func(id string,ready bool)error{
   if e:=l.RecordHealth(id,ready,time.Now());e!=nil{return e}
   return saveManager(dir,l)
@@ -143,7 +151,7 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
   if e!=nil{problems=append(problems,fmt.Errorf("node %s readiness unavailable",n.ID))}
   if e=record(n.ID,e==nil);e!=nil{return e}
  }
- if e=l.RebalanceReady(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  for i:=range l.Accounts{
   for j:=range l.Accounts[i].Grants{
    if ctx.Err()!=nil{return ctx.Err()}
@@ -152,6 +160,9 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
    q,e:=l.Request(a.ID,g.Grant.ID,time.Now());if e!=nil{return e}
    if e=saveManager(dir,l);e!=nil{return e}
    n:=l.Node(q.Grant.Node)
+   // An unverifiable local partition must not open even an already
+   // reserved pending grant; inspect and signed closure are still allowed.
+   if q.Action=="open"&&blocked[a.ID]{continue}
    // Even an unhealthy node may return a valid final closure. Never
    // reclaim its reservation simply because we cannot reach it.
    if q.Action!="close"&&!n.Ready(time.Now()){problems=append(problems,fmt.Errorf("node %s grant unavailable",n.ID));continue}
@@ -165,7 +176,7 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
    if e=saveManager(dir,l);e!=nil{return e}
   }
  }
- if e=l.RebalanceReady(time.Now());e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
  return errors.Join(problems...)
 }
 func subscriptionHandler(dir string)http.Handler{
@@ -318,7 +329,7 @@ func sharedNodesCommand()*cobra.Command{
  create.Flags().BoolVar(&createAll,"all-nodes",false,"Follow current and future nodes with one shared quota");create.Flags().Int64Var(&createChunk,"chunk-gb",0,"Maximum GiB per new node grant (default 1 with --all-nodes)")
  create.Flags().StringVar(&name,"name","","Account display name");create.Flags().Int64Var(&gb,"gb",0,"Total quota GiB");create.Flags().IntVar(&days,"days",30,"Validity days");_ = create.MarkFlagRequired("name");_ = create.MarkFlagRequired("gb")
  allocate:=&cobra.Command{Use:"allocate",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
-  var id string;e:=managerEdit(dir,func(l *sharedquota.Ledger)error{var e error;id,e=l.Allocate(account,node,gb,time.Now());return e});if e==nil{fmt.Fprintln(c.OutOrStdout(),"reserved grant_id:",id)};return e
+  var id string;e:=managerEdit(dir,func(l *sharedquota.Ledger)error{if a:=l.Account(account);a!=nil&&a.Legacy!=nil{if dir!=managerRoot{return errors.New("installed legacy authority required")};if e:=observeLegacyAccount(c.Context(),l,config.DefaultConfigFile,account);e!=nil{return errors.New("local legacy quota observation unavailable")}};var e error;id,e=l.Allocate(account,node,gb,time.Now());return e});if e==nil{fmt.Fprintln(c.OutOrStdout(),"reserved grant_id:",id)};return e
  }}
  allocate.Flags().StringVar(&account,"account","","Account ID");allocate.Flags().StringVar(&node,"node","","Node ID");allocate.Flags().Int64Var(&gb,"gb",0,"Reserved GiB");for _,f:=range []string{"account","node","gb"}{_ = allocate.MarkFlagRequired(f)}
  release:=&cobra.Command{Use:"release",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{return managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Release(account,grant)})}}
@@ -339,12 +350,15 @@ func sharedNodesCommand()*cobra.Command{
  remove.Flags().StringVar(&removeNode,"node","","Enrolled node ID");_ = remove.MarkFlagRequired("node")
  status:=&cobra.Command{Use:"status",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   l,_,e:=loadManager(dir);if e!=nil{return e}
+  path:="";if dir==managerRoot{path=config.DefaultConfigFile}
+  ctx,cancel:=context.WithTimeout(c.Context(),15*time.Second);defer cancel()
+  blocked,_:=observeLegacyAccounts(ctx,l,path)
   now:=time.Now();for _,n:=range l.Nodes{state:=n.Health;if n.Retired{state="retired"}else if state==""{state="unverified"}else if state=="ready"&&!n.Ready(now){state="stale"};fmt.Fprintln(c.OutOrStdout(),"node",n.ID,state)}
-  for _,a:=range l.Accounts{fmt.Fprintln(c.OutOrStdout(),a.Summary());for _,g:=range a.Grants{country:="unknown";if g.Last!=nil&&g.Last.Country!=""{country=g.Last.Country};fmt.Fprintln(c.OutOrStdout()," ",g.Grant.ID,g.Grant.Node,country,g.State,g.Grant.GB,"GiB")}};return nil
+  for _,a:=range l.Accounts{fmt.Fprintln(c.OutOrStdout(),a.Summary());if a.Legacy!=nil{state:="verified local observation";if !a.Legacy.Ready{state="migration pending"}else if blocked[a.ID]{state="local observation unavailable; last confirmed usage only"};fmt.Fprintln(c.OutOrStdout(),"  legacy:",state,"; local reserve",a.Legacy.LocalGB,"GiB; independent revoke/renew unavailable")};for _,g:=range a.Grants{country:="unknown";if g.Last!=nil&&g.Last.Country!=""{country=g.Last.Country};fmt.Fprintln(c.OutOrStdout()," ",g.Grant.ID,g.Grant.Node,country,g.State,g.Grant.GB,"GiB")}};return nil
  }}
  link:=&cobra.Command{Use:"link",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   l,_,e:=loadManager(dir);if e!=nil{return e};a:=l.Account(account);if a==nil{return errors.New("account not found")}
-  if a.Legacy!=nil{return errors.New("use the existing legacy subscription URL; combined authority required")}
+  if a.Legacy!=nil{links,e:=verifiedVPSAccountLinks(c.Context(),dir,account);if e!=nil{return e};for _,link:=range links{fmt.Fprintln(c.OutOrStdout(),link)};return nil}
   fmt.Fprintln(c.OutOrStdout(),"/sub/"+a.Token+".json");fmt.Fprintln(c.OutOrStdout(),"/sub/"+a.Token+".windows.json");return nil
  }}
  link.Flags().StringVar(&account,"account","","Account ID");_ = link.MarkFlagRequired("account")

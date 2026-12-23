@@ -85,3 +85,21 @@ func TestVPSLegacyMigrationMenu(t *testing.T){
  if e:=runVPSMenu(bufio.NewReader(strings.NewReader("10\n2\nno\n10\n1\nyes\n10\n2\nyes\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
  if plans!=2||migrations!=2||cancels!=1||syncs!=2{t.Fatal("pending operation was not recovered exactly")}
 }
+
+func TestVPSMigratedAccountLifecycleMenu(t *testing.T){
+ previous:=i18n.Current();defer i18n.Set(previous);i18n.Set(i18n.EN)
+ id:=strings.Repeat("a",32)
+ row:=VPSAccountRow{ID:id,Name:"legacy",QuotaGB:5,ReservedGB:2,LocalGB:2,LegacyState:"unavailable",UsedBytes:600}
+ links,stops,renews:=0,0,0
+ ops:=VPSOperations{
+  List:func()(VPSState,error){return VPSState{Initialized:true,Accounts:[]VPSAccountRow{row}},nil},
+  AccountLinks:func(string)([]string,error){links++;return []string{"https://fixture.invalid/sub/existing.json"},nil},
+  RevokeAccount:func(string)error{stops++;return nil},RenewAccount:func(string,int64,int)error{renews++;return nil},
+ }
+ var w bytes.Buffer
+ if e:=runVPSAccounts(bufio.NewReader(strings.NewReader("2\n1\n3\n1\n4\n1\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if links!=0||stops!=0||renews!=0||!strings.Contains(w.String(),"last confirmed only"){t.Fatal("unverified account action or usage warning differs")}
+ row.LegacyState="verified"
+ if e:=runVPSAccounts(bufio.NewReader(strings.NewReader("2\n1\n3\n1\n4\n1\n0\n")),&w,ops);e!=nil{t.Fatal(e)}
+ if links!=1||stops!=0||renews!=0{t.Fatal("verified link or independent lifecycle guard differs")}
+}

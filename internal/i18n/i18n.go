@@ -135,6 +135,10 @@ const (
 	VPSLegacyAudit = "vps.legacy_audit"
 	VPSLegacySummary = "vps.legacy_summary"
 	VPSLegacyNoChange = "vps.legacy_no_change"
+	VPSLegacyObservationOK = "vps.legacy_observation_ok"
+	VPSLegacyObservationBad = "vps.legacy_observation_bad"
+	VPSLegacyReserveStats = "vps.legacy_reserve_stats"
+	VPSLegacyLifecycleBlocked = "vps.legacy_lifecycle_blocked"
 	VPSLegacyMigrate = "vps.legacy_migrate"
 	VPSLegacyPending = "vps.legacy_pending"
 	VPSLegacyRecoveryChoice = "vps.legacy_recovery_choice"
@@ -252,6 +256,10 @@ var catalog = map[Key]map[Lang]string{
 	VPSLegacyAudit: {EN: "Inspect existing local accounts (read-only)", FA: "بررسی حساب‌های محلی قبلی (فقط خواندنی)"},
 	VPSLegacySummary: {EN: "Local active: %d | archived: %d | finite bound: %d | finite unbound: %d | unlimited/special: %d | identity conflicts: %d", FA: "محلی فعال: %d | بایگانی: %d | محدود با اتصال متر: %d | محدود بدون اتصال متر: %d | نامحدود/ویژه: %d | تعارض هویت: %d"},
 	VPSLegacyNoChange: {EN: "Inventory only; no migration or usage verification performed.", FA: "فقط شمارش ساختاری؛ مهاجرت یا اثبات مصرف انجام نشد."},
+	VPSLegacyObservationOK: {EN: "Existing account: local quota verified", FA: "حساب قبلی: سهمیه محلی راستی‌آزمایی شد"},
+	VPSLegacyObservationBad: {EN: "Local quota unavailable; displayed usage is last confirmed only. New allocation blocked.", FA: "سهمیه محلی در دسترس نیست؛ فقط آخرین مصرف قطعی نمایش داده شده. تخصیص جدید مسدود است."},
+	VPSLegacyReserveStats: {EN: "Local reserve: %d GiB | pending: %d bytes", FA: "رزرو محلی: %d گیبی‌بایت | در انتظار: %d بایت"},
+	VPSLegacyLifecycleBlocked: {EN: "Independent stop/renew of migrated accounts is disabled; coordinated settlement required.", FA: "قطع و تمدید مستقل حساب منتقل‌شده غیرفعال است؛ تسویه هماهنگ ضروری است."},
 	VPSLegacyMigrate: {EN: "Migrate existing finite account / recover pending migration", FA: "انتقال حساب محدود قبلی / بازیابی انتقال"},
 	VPSLegacyPending: {EN: "A migration is pending; use exact forward recovery", FA: "انتقال نیمه‌تمام؛ ادامه فقط با همان عملیات"},
 	VPSLegacyRecoveryChoice: {EN: "1) Continue  2) Cancel only if not partitioned  0) Back", FA: "۱) ادامه  ۲) لغو فقط قبل از تقسیم سهمیه  ۰) بازگشت"},

@@ -226,6 +226,16 @@ u["quota_gb"]=5
 assert before==after
 PY
 seed traffic
+# The HTTP path stays read-only; explicit sync persists the exact local
+# observation in the installed coordinator ledger, without opening credit.
+cli sync
+python3 - "$manager/ledger.json" "$finite" <<'PY'
+import json,sys
+a=next(a for a in json.load(open(sys.argv[1]))["accounts"] if a["id"]==sys.argv[2])
+assert a["legacy_escrow"]["ready"] and a["legacy_escrow"]["confirmed"]==600 and not a["grants"]
+PY
+printf "%s.json\n%s.windows.json\n" "$finite_url" "$finite_url" > "$work/expected-legacy-links"
+cli link --account "$finite" | cmp - "$work/expected-legacy-links"
 for suffix in .status.json .windows.status.json; do
  fetch -f "$finite_url$suffix" | python3 -c 'import json,sys; f=json.load(sys.stdin); assert f["used_bytes"]==600 and f["limit_bytes"]==5*1024**3'
 done

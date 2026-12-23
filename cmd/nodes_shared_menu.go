@@ -12,6 +12,7 @@ import (
 
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
+ "github.com/msVPNco/rovunet-panel/internal/handlers"
  "github.com/msVPNco/rovunet-panel/internal/transport"
  "github.com/msVPNco/rovunet-panel/internal/menu"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
@@ -27,6 +28,9 @@ func vpsMenuSnapshot(dir string,now time.Time)(menu.VPSState,error){
  l,_,e:=loadManager(dir);if e!=nil{return view,e}
  view.Initialized=true
  if dir==managerRoot{if cfg,e:=config.Load();e==nil{view.FrontTag,view.FrontState=vpsInstalledFront(cfg)}}
+ legacyPath:="";if dir==managerRoot{legacyPath=config.DefaultConfigFile}
+ ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+ blocked,_:=observeLegacyAccounts(ctx,l,legacyPath)
  index:=map[string]int{}
  for _,n:=range l.Nodes{
   state:=n.Health;if state==""{state="unverified"};if state=="ready"&&!n.Ready(now){state="stale"};if n.Retired{state="retired"}
@@ -35,7 +39,9 @@ func vpsMenuSnapshot(dir string,now time.Time)(menu.VPSState,error){
   view.Rows=append(view.Rows,menu.VPSRow{ID:n.ID,Host:host,Country:"--",State:state,Retired:n.Retired})
  }
  for _,a:=range l.Accounts{
-  view.Accounts=append(view.Accounts,menu.VPSAccountRow{ID:a.ID,Name:a.Name,Expires:time.Unix(a.Expires,0).UTC().Format(time.RFC3339),QuotaGB:a.QuotaGB,ReservedGB:a.ReservedGB(),UsedBytes:a.Confirmed(),Revoked:a.Revoked,Expired:a.Expires<=now.Unix(),AllNodes:a.Auto!=nil&&a.Auto.AllNodes})
+  row:=menu.VPSAccountRow{ID:a.ID,Name:a.Name,Expires:time.Unix(a.Expires,0).UTC().Format(time.RFC3339),QuotaGB:a.QuotaGB,ReservedGB:a.ReservedGB(),UsedBytes:a.Confirmed(),PendingBytes:a.Pending(),Revoked:a.Revoked,Expired:a.Expires<=now.Unix(),AllNodes:a.Auto!=nil&&a.Auto.AllNodes}
+  if a.Legacy!=nil{row.LegacyState="verified";if !a.Legacy.Ready{row.LegacyState="staged"}else if blocked[a.ID]{row.LegacyState="unavailable"};row.LocalGB=a.Legacy.LocalGB}
+  view.Accounts=append(view.Accounts,row)
   occupied:=map[string]bool{}
   for _,g:=range a.Grants{
    row:=&view.Rows[index[g.Grant.Node]]
@@ -174,18 +180,27 @@ func verifiedVPSAccountLinks(ctx context.Context,dir,id string)([]string,error){
  if e=checkInstalledSharedFront(ctx,tag,t.Domain,filepath.Join(config.TunnelDir(tag),"Caddyfile"));e!=nil{return nil,e}
  l,_,e:=loadManager(dir);if e!=nil{return nil,e};a:=l.Account(id)
  if a==nil||a.Revoked||a.Expires<=time.Now().Unix()||!federation.ID(a.Token){return nil,errors.New("account is not active")}
- if a.Legacy!=nil{return nil,errors.New("use the existing legacy link; combined authority required")}
- if owns,e:=legacyOwnsSubscriptionToken(config.DefaultConfigFile,a.Token);e!=nil||owns{return nil,errors.New("subscription authority conflict")}
+ base:=fmt.Sprintf("https://%s/sub/%s",t.Domain,a.Token)
+ if a.Legacy!=nil{
+  obs,e:=inspectLegacyLocal(ctx,config.DefaultConfigFile,a,false);if e!=nil{return nil,errors.New("combined legacy authority unavailable")}
+  if handlers.SubscriptionURL(obs.cfg,*obs.user)!=base+".json"||handlers.WindowsSubscriptionURL(obs.cfg,*obs.user)!=base+".windows.json"{return nil,errors.New("existing subscription address differs")}
+ }else if owns,e:=legacyOwnsSubscriptionToken(config.DefaultConfigFile,a.Token);e!=nil||owns{return nil,errors.New("subscription authority conflict")}
  public,local,done:=sharedFrontProbeClients(t.Domain);defer done()
  for _,suffix:=range sharedFrontProbeSuffixes{
   if _,e=os.Lstat(filepath.Join(transport.SubscriptionDir,"sub",a.Token+suffix));!os.IsNotExist(e){return nil,errors.New("static subscription collision")}
   direct,e:=readSharedFrontResponse(ctx,local,"http://"+coordinatorListen,a.Token,suffix);if e!=nil{return nil,e}
   routed,e:=readSharedFrontResponse(ctx,public,"https://"+t.Domain,a.Token,suffix);if e!=nil{return nil,e}
-  if e=verifySharedFrontProxyResponse(direct,routed,true,strings.Contains(suffix,".status."));e!=nil{return nil,e}
+  status:=strings.Contains(suffix,".status.")
+  if e=verifySharedFrontProxyResponse(direct,routed,true,status);e!=nil{return nil,e}
+  if a.Legacy!=nil{
+   latest,_,e:=loadManager(dir);if e!=nil{return nil,e};platform:="android";if strings.HasPrefix(suffix,".windows"){platform="windows"}
+   expected,e:=combinedLegacyResponse(ctx,config.DefaultConfigFile,latest,id,platform,status,time.Now());if e!=nil{return nil,e}
+   proof:=sharedFrontResponse{status:200,body:expected,noStore:true,nosniff:true}
+   if e=verifySharedFrontProxyResponse(routed,proof,true,status);e!=nil{return nil,e}
+  }
  }
  if e=cfg.WithCurrentFile(func()error{return nil});e!=nil{return nil,e}
  if config.SharedFrontPublicationPending(cfg.Path()){return nil,errors.New("front transition pending")}
- base:=fmt.Sprintf("https://%s/sub/%s",t.Domain,a.Token)
  return []string{base+".json",base+".windows.json"},nil
 }
 // Structural inventory only. A meter binding isn't proof of valid usage.

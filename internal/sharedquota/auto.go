@@ -16,14 +16,17 @@ func(l *Ledger) SetAuto(account string,policy *AutoPolicy)error{
  if e:=l.Validate();e!=nil{a.Auto=old;return e}
  a.Revision++;return nil
 }
-func(l *Ledger) Rebalance(now time.Time)error{return l.rebalance(now,false)}
+func(l *Ledger) Rebalance(now time.Time)error{return l.rebalance(now,false,nil)}
 // The live coordinator never assigns new budget to unverified or unhealthy
 // nodes. Previously allocated budget still requires signed final closure.
-func(l *Ledger) RebalanceReady(now time.Time)error{return l.rebalance(now,true)}
-func(l *Ledger) rebalance(now time.Time,requireReady bool)error{
+func(l *Ledger) RebalanceReady(now time.Time)error{return l.rebalance(now,true,nil)}
+// RebalanceReadyExcept preserves all existing escrow when local quota
+// observation failed; only previously verified accounts can get new credit.
+func(l *Ledger) RebalanceReadyExcept(now time.Time,blocked map[string]bool)error{return l.rebalance(now,true,blocked)}
+func(l *Ledger) rebalance(now time.Time,requireReady bool,blocked map[string]bool)error{
  if e:=l.Validate();e!=nil{return e}
  for i:=range l.Accounts{
-  a:=&l.Accounts[i];if a.Auto==nil||a.Revoked||(a.Legacy!=nil&&!a.Legacy.Ready)||a.Expires<=now.Unix(){continue}
+  a:=&l.Accounts[i];if blocked[a.ID]||a.Auto==nil||a.Revoked||(a.Legacy!=nil&&!a.Legacy.Ready)||a.Expires<=now.Unix(){continue}
   nodes:=a.Auto.Nodes
   if a.Auto.AllNodes{
    nodes=make([]string,0,len(l.Nodes));for _,n:=range l.Nodes{nodes=append(nodes,n.ID)}
