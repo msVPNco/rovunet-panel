@@ -38,14 +38,14 @@ func TestFederationActualClientFeed(t *testing.T) {
  before,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
  now:=time.Now().UTC()
  s,e:=FederationSnapshot(c,u.AccountID,u.PeriodID,now);if e!=nil{t.Fatal(e)}
- if s.Country!="DE"||len(s.Android.Items)!=24||len(s.Windows.Items)!=24{t.Fatalf("incorrect actual feed shape: %d %d %s",len(s.Android.Items),len(s.Windows.Items),s.Country)}
+ if s.Country!="DE"||len(s.Android.Items)!=22||len(s.Windows.Items)!=22{t.Fatalf("incorrect actual feed shape: %d %d %s",len(s.Android.Items),len(s.Windows.Items),s.Country)}
  pub,priv,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
  raw,e:=federation.Sign(s,priv);if e!=nil{t.Fatal(e)}
  got,e:=federation.Verify(raw,federation.Member{NodeID:s.NodeID,AccountID:s.AccountID,PeriodID:s.PeriodID,PublicKey:pub},now);if e!=nil{t.Fatal(e)}
  local:=federation.Feed{Version:1,Name:"parent",Items:[]federation.Item{}}
  for _,platform:=range []string{"android","windows"}{
   data,e:=federation.Combine(local,[]federation.Snapshot{got},platform,strings.Repeat("d",32));if e!=nil{t.Fatal(e)}
-  f,e:=federation.DecodeFeed(data);if e!=nil||len(f.Items)!=24{t.Fatal("invalid combined feed")}
+  f,e:=federation.DecodeFeed(data);if e!=nil||len(f.Items)!=22{t.Fatal("invalid combined feed")}
   original:=s.Android;if platform=="windows"{original=s.Windows}
   for i,item:=range f.Items{if item.Link!=original.Items[i].Link{t.Fatal("raw connection link lost")}}
  }

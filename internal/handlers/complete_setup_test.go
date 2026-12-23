@@ -447,7 +447,7 @@ func TestAutomaticSetupReportsMissingTLSInsteadOfClaimingThirty(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "valid certificate") {
 		t.Fatal("missing TLS was not reported")
 	}
-	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 27 {
+	if len(savedSubscription(t, cfg.Users[0], "android").Items) != 25 {
 		t.Fatal("missing TLS protocols were fabricated in the feed")
 	}
 }

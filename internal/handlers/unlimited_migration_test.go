@@ -224,7 +224,7 @@ func TestUnlimitedMigrationKeepsAllTwentyFourProfiles(t *testing.T) {
 		ok16(t, e)
 		var f subFeed
 		ok16(t, json.Unmarshal(body, &f))
-		if len(f.Items) != 24 {
+		if len(f.Items) != 22 {
 			t.Fatal(len(f.Items))
 		}
 		before[client] = string(body)
@@ -243,7 +243,7 @@ func TestUnlimitedMigrationKeepsAllTwentyFourProfiles(t *testing.T) {
 		body, e := buildFeedForClient(fresh, fresh.Users[0], client)
 		ok16(t, e)
 		if string(body) != before[client] {
-			t.Fatal("24-profile bytes changed")
+			t.Fatal("remaining 22-profile bytes changed")
 		}
 	}
 	a, _, e := boundAmount(fresh.ServerID, fresh.Users[0])

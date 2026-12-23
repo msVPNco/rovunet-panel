@@ -113,6 +113,11 @@ jobs:
               ip link set lo up
               for d in /etc /var/lib /tmp /root /run /usr/local/bin; do mount -t tmpfs tmpfs "$d"; done
               mkdir -p /etc/ssl /etc/systemd/system
+              # OpenSSH resolves the current uid before reading a private key.
+              # These are synthetic entries in the fresh tmpfs /etc, not host accounts.
+              printf "%s\n" "root:x:0:0:root:/root:/bin/bash" >/etc/passwd
+              printf "%s\n" "root:x:0:" >/etc/group
+              printf "%s\n" "passwd: files" "group: files" >/etc/nsswitch.conf
               printf "%s\n" "[req]" "distinguished_name=dn" "[dn]" "CN=localhost" >/tmp/openssl.cnf
               export OPENSSL_CONF=/tmp/openssl.cnf TMPDIR=/tmp
               export GOCACHE="$3" GOMODCACHE="$2" GOPROXY=off GOTOOLCHAIN=local GOENV=off
