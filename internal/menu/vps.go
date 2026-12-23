@@ -107,7 +107,7 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
     if state.FrontState=="disabled"||state.FrontState=="pending"{fmt.Fprintln(w,"7) "+i18n.T(vpsFrontAction(state.FrontState)))}
    }
    if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{fmt.Fprintln(w,"8) "+i18n.T(i18n.VPSAccounts))}
-   if ops.LegacyAudit!=nil{fmt.Fprintln(w,"9) "+i18n.T(i18n.VPSLegacyAudit)}
+   if ops.LegacyAudit!=nil{fmt.Fprintln(w,"9) "+i18n.T(i18n.VPSLegacyAudit))}
   }else if e==nil{
    fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))
   }
