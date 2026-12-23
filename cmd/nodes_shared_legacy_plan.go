@@ -8,6 +8,7 @@ import (
 
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
+ "github.com/msVPNco/rovunet-panel/internal/handlers"
  "github.com/msVPNco/rovunet-panel/internal/quota"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
  "github.com/spf13/cobra"
@@ -41,6 +42,7 @@ func planLegacyMigration(ctx context.Context,cfg *config.Config,l *sharedquota.L
   }
  }
  if !native{return p,errors.New("native VLESS configuration unavailable")}
+ if e:=handlers.CheckLegacyNativeExport(cfg,*u);e!=nil{return p,e}
  expiry,e:=time.Parse(time.RFC3339,u.ExpiresAt)
  if e!=nil||!expiry.After(now)||expiry.Nanosecond()!=0{return p,errors.New("account requires a future exact expiry")}
  total:=int64(u.QuotaGB)

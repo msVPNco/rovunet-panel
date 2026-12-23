@@ -40,7 +40,7 @@ func(l *Ledger) rebalance(now time.Time,requireReady bool)error{
      if e:=l.Release(a.ID,g.Grant.ID);e!=nil{return e}
     }
    }
-   if occupied||l.Node(node).Retired||a.AvailableGB()<1||len(a.Grants)>=256{continue}
+   if occupied||(a.Legacy!=nil&&a.Legacy.Server==node)||l.Node(node).Retired||a.AvailableGB()<1||len(a.Grants)>=256{continue}
    if requireReady&&!l.Node(node).Ready(now){continue}
    gb:=a.Auto.ChunkGB;if gb>a.AvailableGB(){gb=a.AvailableGB()}
    if _,e:=l.Allocate(a.ID,node,gb,now);e!=nil{return e}

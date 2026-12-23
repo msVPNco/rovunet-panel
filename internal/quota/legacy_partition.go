@@ -14,12 +14,13 @@ type LegacyNativeBalance struct {
  Key Key
  Limit, Confirmed, Pending, Sequence, Expires int64
  Partitioned bool
+ PartitionOperation string `json:",omitempty"`
 }
 
 const legacyPartitionKind = "legacy-native-partition"
 
 // One SQL read gives a consistent snapshot even while native tickets settle.
-func (s *Store) legacyNativeBalance(ctx context.Context,q queryer,k Key)(LegacyNativeBalance,error){
+func (s *Store) legacyNativeBalance(ctx context.Context,q queryer,k Key,allowExpired bool)(LegacyNativeBalance,error){
  var b LegacyNativeBalance
  if !valid(k.Account)||!valid(k.Period){return b,ErrConflict}
  b.Server,b.Store,b.Key=s.server,s.id,k
@@ -32,20 +33,33 @@ func (s *Store) legacyNativeBalance(ctx context.Context,q queryer,k Key)(LegacyN
  (SELECT COUNT(*) FROM meter_bindings m WHERE (m.account,m.period)=(p.account,p.period)),
  (SELECT COUNT(*) FROM source_epochs x WHERE (x.account,x.period)=(p.account,p.period)),
  (SELECT COUNT(*) FROM tickets t WHERE (t.account,t.period)=(p.account,p.period) AND t.meter<>'native'),
- (SELECT COUNT(*) FROM receipts r WHERE (r.account,r.period)=(p.account,p.period) AND r.kind=?)
+ (SELECT COUNT(*) FROM receipts r WHERE (r.account,r.period)=(p.account,p.period) AND r.kind=?),
+ COALESCE((SELECT r.id FROM receipts r WHERE (r.account,r.period)=(p.account,p.period) AND r.kind=? LIMIT 1),'')
  FROM periods p JOIN quantities q ON (p.account,p.period)=(q.account,q.period)
- WHERE p.account=? AND p.period=?`,legacyPartitionKind,k.Account,k.Period).Scan(&state,&kind,&b.Limit,&expiry,&b.Expires,&b.Sequence,&opening,&settled,&sampled,&b.Pending,&nativeBindings,&allBindings,&sourceCount,&otherTickets,&partitions)
+ WHERE p.account=? AND p.period=?`,legacyPartitionKind,legacyPartitionKind,k.Account,k.Period).Scan(&state,&kind,&b.Limit,&expiry,&b.Expires,&b.Sequence,&opening,&settled,&sampled,&b.Pending,&nativeBindings,&allBindings,&sourceCount,&otherTickets,&partitions,&b.PartitionOperation)
  if e!=nil{return LegacyNativeBalance{},e}
  if state!="active"||kind!="finite"||b.Limit<=0||b.Sequence<0||nativeBindings!=1||allBindings!=1||sourceCount!=0||sampled!=0||otherTickets!=0||partitions>1{return LegacyNativeBalance{},ErrConflict}
- if (expiry=="none"&&b.Expires!=0)||(expiry=="at"&&b.Expires<=time.Now().Unix())||(expiry!="none"&&expiry!="at"){return LegacyNativeBalance{},ErrConflict}
+ if (expiry=="none"&&b.Expires!=0)||(expiry=="at"&&(b.Expires<=0||(!allowExpired&&b.Expires<=time.Now().Unix())))||(expiry!="none"&&expiry!="at"){return LegacyNativeBalance{},ErrConflict}
  b.Confirmed,e=add(opening,settled);if e!=nil{return LegacyNativeBalance{},e}
  used,e:=add(b.Confirmed,b.Pending);if e!=nil||used>b.Limit{return LegacyNativeBalance{},ErrConflict}
  b.Partitioned=partitions==1
+ if b.Partitioned!=valid(b.PartitionOperation){return LegacyNativeBalance{},ErrConflict}
  return b,nil
 }
 func (s *Store) InspectLegacyNative(ctx context.Context,k Key)(LegacyNativeBalance,error){
  ctx,cancel:=context.WithTimeout(ctx,time.Second);defer cancel()
- return s.legacyNativeBalance(ctx,s.policyDB,k)
+ return s.legacyNativeBalance(ctx,s.policyDB,k,false)
+}
+
+// InspectPartitionedLegacy reads the actual receipt operation and balance in
+// one snapshot. Expired periods remain readable for status only, not admission.
+func (s *Store) InspectPartitionedLegacy(ctx context.Context,k Key,operation string)(LegacyNativeBalance,error){
+ if !valid(operation){return LegacyNativeBalance{},ErrConflict}
+ ctx,cancel:=context.WithTimeout(ctx,time.Second);defer cancel()
+ b,e:=s.legacyNativeBalance(ctx,s.policyDB,k,true)
+ if e!=nil{return LegacyNativeBalance{},e}
+ if !b.Partitioned||b.PartitionOperation!=operation||b.Expires<=0{return LegacyNativeBalance{},ErrConflict}
+ return b,nil
 }
 
 // PartitionLegacyNative is a DB-only cutover primitive. No CLI may invoke it
@@ -53,9 +67,9 @@ func (s *Store) InspectLegacyNative(ctx context.Context,k Key)(LegacyNativeBalan
 // config publication. It never creates a new account/period, resets usage or
 // opens the remote escrow. A committed reduction can only be replayed exactly.
 func (s *Store) PartitionLegacyNative(ctx context.Context,k Key,op string,expected LegacyNativeBalance,localLimit,expires int64)(LegacyNativeBalance,error){
- if expected.Server!=s.server||expected.Store!=s.id||expected.Key!=k||expected.Partitioned||expected.Pending!=0||expected.Confirmed<0||localLimit<=0||localLimit>=expected.Limit||localLimit<expected.Confirmed||expires<=time.Now().Unix()||(expected.Expires!=0&&expected.Expires!=expires){return LegacyNativeBalance{},ErrConflict}
+ if expected.Server!=s.server||expected.Store!=s.id||expected.Key!=k||expected.Partitioned||expected.PartitionOperation!=""||expected.Pending!=0||expected.Confirmed<0||localLimit<=0||localLimit>=expected.Limit||localLimit<expected.Confirmed||expires<=time.Now().Unix()||(expected.Expires!=0&&expected.Expires!=expires){return LegacyNativeBalance{},ErrConflict}
  e:=s.change(ctx,k,legacyPartitionKind,op,[]any{expected,localLimit,expires},func(ctx context.Context,c *sql.Conn)error{
-  current,e:=s.legacyNativeBalance(ctx,c,k);if e!=nil{return e}
+  current,e:=s.legacyNativeBalance(ctx,c,k,false);if e!=nil{return e}
   if current!=expected{return ErrConflict}
   result,e:=c.ExecContext(ctx,"UPDATE periods SET limit_bytes=?,expires_kind='at',expires_utc=? WHERE account=? AND period=? AND status='active' AND limit_kind='finite' AND limit_bytes=? AND sequence=?",localLimit,expires,k.Account,k.Period,expected.Limit,expected.Sequence)
   if e!=nil{return e};n,e:=result.RowsAffected();if e!=nil{return e};if n!=1{return ErrConflict};return nil
@@ -63,7 +77,7 @@ func (s *Store) PartitionLegacyNative(ctx context.Context,k Key,op string,expect
  if e!=nil{return LegacyNativeBalance{},e}
  current,e:=s.InspectLegacyNative(ctx,k)
  if e!=nil{return LegacyNativeBalance{},e}
- if !current.Partitioned||current.Limit!=localLimit||current.Expires!=expires||current.Confirmed<expected.Confirmed||current.Sequence<=expected.Sequence{return LegacyNativeBalance{},ErrConflict}
+ if !current.Partitioned||current.PartitionOperation!=op||current.Limit!=localLimit||current.Expires!=expires||current.Confirmed<expected.Confirmed||current.Sequence<=expected.Sequence{return LegacyNativeBalance{},ErrConflict}
  return current,nil
 }
 

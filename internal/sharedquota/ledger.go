@@ -103,7 +103,7 @@ func (l *Ledger) Validate()error{
   if a.Legacy!=nil{if e:=validateLegacyEscrow(a);e!=nil{return e};if legacyOperations[a.Legacy.Operation]||periods[a.Period]!=1{return errors.New("duplicate legacy operation or period")};legacyOperations[a.Legacy.Operation]=true;if a.Legacy.Ready{reserved=a.Legacy.LocalGB}else{reserved=a.QuotaGB}}
   for _,g:=range a.Grants{
    s:=g.Grant
-   if s.Validate()!=nil||s.Controller!=l.Controller||s.Account!=a.ID||s.Period!=a.Period||s.Expires!=a.Expires||!nodes[s.Node]||grants[s.ID]||g.Charged<0||g.Charged>s.GB||g.HealthEpoch<0||g.HealthEpoch>epochs[s.Node]||(g.HealthEpoch>0&&g.Last==nil){return errors.New("invalid allocation binding")}
+   if s.Validate()!=nil||s.Controller!=l.Controller||s.Account!=a.ID||s.Period!=a.Period||s.Expires!=a.Expires||!nodes[s.Node]||(a.Legacy!=nil&&a.Legacy.Server==s.Node)||grants[s.ID]||g.Charged<0||g.Charged>s.GB||g.HealthEpoch<0||g.HealthEpoch>epochs[s.Node]||(g.HealthEpoch>0&&g.Last==nil){return errors.New("invalid allocation binding")}
    grants[s.ID]=true
    if l.Node(s.Node).Retired&&g.State!="closing"&&g.State!="closed"{return errors.New("retired node has open grant")}
    switch g.State{case "pending","active","closing":reserved+=s.GB;if g.Charged!=0{return errors.New("charged live grant")};case "closed":if g.Last==nil||g.Last.Phase!="closed"||g.Charged!=ChargedGB(*g.Last){return errors.New("closed grant has no final receipt")};reserved+=g.Charged;default:return errors.New("invalid grant state")}
@@ -145,7 +145,7 @@ func (l *Ledger) CreateAllNodes(name string,gb,chunk int64,expires,now time.Time
  return id,nil
 }
 func (l *Ledger) Allocate(account,node string,gb int64,now time.Time)(string,error){
- a:=l.Account(account);if a==nil||l.Node(node)==nil||l.Node(node).Retired||a.Revoked||(a.Legacy!=nil&&!a.Legacy.Ready)||a.Expires<=now.Unix()||gb<1||gb>a.AvailableGB(){return "",errors.New("allocation exceeds available account credit or account is inactive")}
+ a:=l.Account(account);if a==nil||l.Node(node)==nil||l.Node(node).Retired||a.Revoked||(a.Legacy!=nil&&(!a.Legacy.Ready||a.Legacy.Server==node))||a.Expires<=now.Unix()||gb<1||gb>a.AvailableGB(){return "",errors.New("allocation exceeds available account credit or account is inactive")}
  for _,g:=range a.Grants{if g.Grant.Node==node&&g.State!="closed"{return "",errors.New("release the node's existing grant before replacing it")}}
  g:=Grant{ID:ID(),Controller:l.Controller,Node:node,Account:a.ID,Period:a.Period,GB:gb,Expires:a.Expires}
  a.Grants=append(a.Grants,Allocation{Grant:g,State:"pending"});a.Revision++

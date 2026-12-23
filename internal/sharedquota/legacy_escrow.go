@@ -2,6 +2,8 @@ package sharedquota
 
 import (
  "encoding/hex"
+ "encoding/json"
+ "math"
  "errors"
  "strings"
  "time"
@@ -22,6 +24,7 @@ type LegacyEscrow struct {
  Store string `json:"store"`
  BeforeSHA string `json:"before_sha"`
  PublishedSHA string `json:"published_sha,omitempty"`
+ PriorRevision int64 `json:"prior_revision,omitempty"`
  LocalGB int64 `json:"local_gb"`
  InitialConfirmed int64 `json:"initial_confirmed"`
  InitialSequence int64 `json:"initial_sequence"`
@@ -46,8 +49,8 @@ func validateLegacyEscrow(a Account)error{
  if !x.Partitioned&&(x.Ready||x.Sequence!=x.InitialSequence||x.Confirmed!=x.InitialConfirmed||x.Pending!=0){return errors.New("unproven local partition")}
  if x.Partitioned&&x.Sequence<=x.InitialSequence{return errors.New("missing partition sequence")}
  if x.Ready{
-  if !x.Partitioned||!validLegacySHA(x.PublishedSHA)||x.PublishedSHA==x.BeforeSHA||a.Auto==nil||!a.Auto.AllNodes{return errors.New("local cutover not confirmed")}
- }else if x.PublishedSHA!=""||a.Auto!=nil||len(a.Grants)!=0||a.Revoked{return errors.New("incomplete legacy cutover cannot have remote authority")}
+  if !x.Partitioned||!validLegacySHA(x.PublishedSHA)||x.PublishedSHA==x.BeforeSHA||x.PriorRevision<1||a.Revision<=x.PriorRevision||a.Auto==nil||!a.Auto.AllNodes{return errors.New("local cutover not confirmed")}
+ }else if x.PriorRevision!=0||x.PublishedSHA!=""||a.Auto!=nil||len(a.Grants)!=0||a.Revoked{return errors.New("incomplete legacy cutover cannot have remote authority")}
  return nil
 }
 func (l *Ledger) StageLegacy(s LegacyStage,now time.Time)error{
@@ -80,12 +83,12 @@ func (l *Ledger) RecordLegacyPartition(p LocalPartitionProof)error{
 // after exact config CAS, live native limit proof, and combined feed proof.
 // No public CLI wires to it directly. The config digest identifies the
 // reviewed publication; this function alone is NOT runtime proof.
-func (l *Ledger) FinalizeLegacyCutover(account,operation,publishedSHA string,now time.Time)error{
+func (l *Ledger) FinalizeLegacyCutover(account,operation,publishedSHA string,priorRevision int64,now time.Time)error{
  a:=l.Account(account);if a==nil||a.Legacy==nil{return errors.New("legacy account not staged")};x:=a.Legacy
- if !x.Partitioned||x.Operation!=operation||!validLegacySHA(publishedSHA)||publishedSHA==x.BeforeSHA||a.Expires<=now.Unix(){return errors.New("legacy cutover not proven")}
- if x.Ready{if x.PublishedSHA!=publishedSHA{return errors.New("legacy publication changed")};return nil}
+ if !x.Partitioned||x.Operation!=operation||!validLegacySHA(publishedSHA)||publishedSHA==x.BeforeSHA||a.Expires<=now.Unix()||priorRevision<1||priorRevision>math.MaxInt64/2{return errors.New("legacy cutover not proven")}
+ if x.Ready{if x.PublishedSHA!=publishedSHA||x.PriorRevision!=priorRevision{return errors.New("legacy publication changed")};return nil}
  old:=*x;rev:=a.Revision;policy:=a.Auto
- x.Ready=true;x.PublishedSHA=publishedSHA;a.Auto=&AutoPolicy{AllNodes:true,ChunkGB:1};a.Revision++
+ x.Ready=true;x.PublishedSHA=publishedSHA;x.PriorRevision=priorRevision;a.Auto=&AutoPolicy{AllNodes:true,ChunkGB:1};if a.Revision<priorRevision{a.Revision=priorRevision};a.Revision++
  if e:=l.Validate();e!=nil{*x=old;a.Revision=rev;a.Auto=policy;return e};return nil
 }
 // A dedicated future combined publisher may read the authenticated remote
@@ -94,4 +97,36 @@ func (l *Ledger) FinalizeLegacyCutover(account,operation,publishedSHA string,now
 func (l *Ledger) LegacyRemoteFeed(account,platform string,now time.Time)([]byte,error){
  a:=l.Account(account);if a==nil||a.Legacy==nil||!a.Legacy.Ready{return nil,errors.New("legacy cutover not ready")}
  return l.visibleRemoteFeed(a,platform,now)
+}
+
+// LegacyCombinedFeed retains exact local IDs and credentials and appends
+// only the current authenticated remote component. The live caller must
+// have inspected the local SQLite partition in the same resolved snapshot.
+func(l *Ledger) LegacyCombinedFeed(account,platform string,local federation.Feed,now time.Time)([]byte,error){
+ a:=l.Account(account)
+ if a==nil||a.Legacy==nil||!a.Legacy.Ready||local.Name!=a.Name||local.Version!=1||(platform!="android"&&platform!="windows"){return nil,errors.New("combined subscription authority unavailable")}
+ raw,e:=json.Marshal(local);if e!=nil{return nil,e}
+ if _,e=federation.DecodeFeed(raw);e!=nil{return nil,e}
+ f:=federation.Feed{Version:1,Name:a.Name,Items:[]federation.Item{}}
+ if !a.Revoked&&a.Expires>now.Unix()&&a.Confirmed()<a.QuotaGB*GiB{
+  if a.Legacy.Confirmed+a.Legacy.Pending<a.Legacy.LocalGB*GiB{f.Items=append(f.Items,local.Items...)}
+  remote,e:=l.LegacyRemoteFeed(account,platform,now);if e!=nil{return nil,e}
+  r,e:=federation.DecodeFeed(remote);if e!=nil{return nil,e}
+  f.Items=append(f.Items,r.Items...)
+ }
+ b,e:=json.Marshal(f);if e!=nil{return nil,e}
+ if _,e=federation.DecodeFeed(b);e!=nil{return nil,e}
+ return b,nil
+}
+// The revision continues the old URL's revision floor and both authorities'
+// monotonic counters. Even read-only local observations change the revision;
+// recording that observation later cannot make the revision go backwards.
+func(l *Ledger) LegacyCombinedStatus(account string,now time.Time)(Status,error){
+ a:=l.Account(account)
+ if a==nil||a.Legacy==nil||!a.Legacy.Ready{return Status{},errors.New("combined status authority unavailable")}
+ delta:=a.Legacy.Sequence-a.Legacy.InitialSequence
+ if delta<0||a.Revision>=math.MaxInt64-delta{return Status{},errors.New("combined status revision exhausted")}
+ st:=a.Status(l.Controller,now);st.Revision=a.Revision+delta
+ if st.State=="expired"{st.Revision++}
+ return st,nil
 }

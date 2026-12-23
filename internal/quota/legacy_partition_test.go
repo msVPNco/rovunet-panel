@@ -26,6 +26,8 @@ func TestSharedQuotaLegacyNativePartition(t *testing.T){
  if _,e=s.PartitionLegacyNative(ctx,k,"grow",b,1001,expiry);e==nil{t.Fatal("increasing limit accepted")}
  out,e:=s.PartitionLegacyNative(ctx,k,"cut",b,600,expiry);must(t,e)
  if !out.Partitioned||out.Key!=k||out.Confirmed!=135||out.Pending!=0||out.Limit!=600||out.Expires!=expiry||out.Sequence!=b.Sequence+1{t.Fatal("partition did not preserve existing identity/usage")}
+ if proof,e:=s.InspectPartitionedLegacy(ctx,k,"cut");e!=nil||proof!=out||proof.PartitionOperation!="cut"{t.Fatal("partition receipt not readable",e)}
+ if _,e=s.InspectPartitionedLegacy(ctx,k,"foreign-cut");e==nil{t.Fatal("foreign partition receipt accepted")}
  if retry,e:=s.PartitionLegacyNative(ctx,k,"cut",b,600,expiry);e!=nil||retry!=out{t.Fatal("exact retry failed",e)}
  if _,e=s.PartitionLegacyNative(ctx,k,"cut",b,601,expiry);e==nil{t.Fatal("changed replay accepted")}
  if _,e=s.PartitionLegacyNative(ctx,k,"cut-again",out,500,expiry);e==nil{t.Fatal("second partition accepted")}
