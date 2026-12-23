@@ -7,6 +7,7 @@ import (
  "fmt"
  "os"
  "path/filepath"
+ "time"
 
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
@@ -26,34 +27,68 @@ func dedicatedNode(cfg *config.Config)bool{
  for _,u:=range cfg.Archived{if !federation.ID(u.FederationGrant){return false}}
  return true
 }
+// waitLocalReadiness never repairs, starts or enrolls anything. A pending
+// public certificate may become valid while the existing services run.
+func waitLocalReadiness(ctx context.Context,wait,interval time.Duration,check func(context.Context)error)error{
+ if check==nil||wait<0||wait>120*time.Second||interval<=0{return errors.New("invalid readiness wait")}
+ if wait==0{return check(ctx)}
+ c,cancel:=context.WithTimeout(ctx,wait);defer cancel()
+ for {
+  if c.Err()!=nil{return errors.New("strict node readiness unavailable before deadline")}
+  if e:=check(c);e==nil&&c.Err()==nil{return nil}
+  timer:=time.NewTimer(interval)
+  select{
+  case <-c.Done():timer.Stop();return errors.New("strict node readiness unavailable before deadline")
+  case <-timer.C:
+  }
+ }
+}
 func newReadyLocalCommand()*cobra.Command{
- return &cobra.Command{Use:"ready-local",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+ var seconds int
+ command:=&cobra.Command{Use:"ready-local",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if seconds<0||seconds>120{return errors.New("readiness wait must be between zero and 120 seconds")}
   cfg,e:=config.Load();if e!=nil{return errors.New("candidate configuration unavailable")}
   if e=cfg.RefreshIfChanged();e!=nil||!dedicatedNode(cfg){return errors.New("candidate is not a dedicated federation node")}
-  if e=(handlers.FederatedNode{Cfg:cfg}).CheckReadiness(c.Context(),cfg.ServerID);e!=nil{return errors.New("strict node readiness unavailable")}
+  server:=cfg.ServerID
+  if e=waitLocalReadiness(c.Context(),time.Duration(seconds)*time.Second,4*time.Second,func(ctx context.Context)error{
+   if e:=cfg.RefreshIfChanged();e!=nil||cfg.ServerID!=server||!dedicatedNode(cfg){return errors.New("candidate identity or dedicated state changed")}
+   return (handlers.FederatedNode{Cfg:cfg}).CheckReadiness(ctx,server)
+  });e!=nil{return errors.New("strict node readiness unavailable")}
   fmt.Fprintln(c.OutOrStdout(),"ready");return nil
  }}
+ command.Flags().IntVar(&seconds,"wait-seconds",0,"Wait for existing native services and trusted TLS (maximum 120s; no mutation)")
+ return command
 }
 
-func newOnboardReadyCommand(dir *string)*cobra.Command{
- var ip,digest,fingerprint string
- command:=&cobra.Command{Use:"onboard-ready",Short:"Enroll an already prepared dedicated candidate (preview; no service installation)",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+func newOnboardReadyCommand(dir *string)*cobra.Command{return newOnboardCommand(dir,false)}
+func newOnboardNativeCommand(dir *string)*cobra.Command{return newOnboardCommand(dir,true)}
+
+func newOnboardCommand(dir *string,native bool)*cobra.Command{
+ var ip,digest,fingerprint,domain,email string
+ use,short:="onboard-ready","Enroll an already prepared dedicated candidate (preview; no service installation)"
+ if native{use,short="onboard-native","Configure and enroll a fresh dedicated VPS with an independently trusted candidate already installed (preview)"}
+ command:=&cobra.Command{Use:use,Short:short,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   tty,e:=os.OpenFile("/dev/tty",os.O_RDWR,0);if e!=nil{return errors.New("onboarding requires an interactive terminal")}
   isTTY:=term.IsTerminal(int(tty.Fd()));tty.Close();if !isTTY{return errors.New("onboarding requires an interactive terminal")}
   _,key,e:=loadManager(*dir);if e!=nil{return errors.New("initialize the coordinator before onboarding")}
   var identity nodeSSHIdentity
-  result,e:=vpsbootstrap.PrepareCompatibleNode(c.Context(),ip,digest,key.Public().(ed25519.PublicKey),
-   func(actual string)(bool,error){return actual==fingerprint,nil},
-   func()(string,error){return prompt.Password("VPS root password (not saved)")},
-   func(candidate vpsbootstrap.CompatibleNode,agent func([]byte)([]byte,error))error{
-    n:=sharedquota.Node{ID:candidate.ID,PublicKey:candidate.PublicKey}
-    return verifyNodeReadiness(c.Context(),n,key,func(_ context.Context,_ sharedquota.Node,raw []byte)([]byte,error){return agent(raw)})
-   },
-   func(host ssh.PublicKey)(ssh.PublicKey,error){
-    var e error
-    identity,e=persistNodeSSHIdentity(c.Context(),*dir,ip,host);if e!=nil{return nil,e}
-    return identity.PublicKey,nil
-   })
+  confirm:=func(actual string)(bool,error){return actual==fingerprint,nil}
+  password:=func()(string,error){return prompt.Password("VPS root password (not saved)")}
+  prove:=func(candidate vpsbootstrap.CompatibleNode,agent func([]byte)([]byte,error))error{
+   n:=sharedquota.Node{ID:candidate.ID,PublicKey:candidate.PublicKey}
+   return verifyNodeReadiness(c.Context(),n,key,func(_ context.Context,_ sharedquota.Node,raw []byte)([]byte,error){return agent(raw)})
+  }
+  management:=func(host ssh.PublicKey)(ssh.PublicKey,error){
+   var e error
+   identity,e=persistNodeSSHIdentity(c.Context(),*dir,ip,host);if e!=nil{return nil,e}
+   return identity.PublicKey,nil
+  }
+  var result vpsbootstrap.CompatibleNode
+  if native{
+   result,e=vpsbootstrap.PrepareNativeCompatibleNode(c.Context(),vpsbootstrap.NativeBootstrapRequest{IP:ip,Domain:domain,ACMEEmail:email},digest,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
+  }else{
+   result,e=vpsbootstrap.PrepareCompatibleNode(c.Context(),ip,digest,key.Public().(ed25519.PublicKey),confirm,password,prove,management)
+  }
   if e!=nil{return e}
   n:=sharedquota.Node{ID:result.ID,Host:identity.Host,Port:22,SSHKey:identity.KeyPath,KnownHosts:identity.KnownHostsPath,PublicKey:result.PublicKey}
   // Key-only transport is separate: proof using the initial password session
@@ -62,10 +97,15 @@ func newOnboardReadyCommand(dir *string)*cobra.Command{
   fmt.Fprintln(c.OutOrStdout(),"dedicated candidate node verified and enrolled:",n.ID)
   return nil
  }}
- command.Flags().StringVar(&ip,"ip","","IP of the dedicated prepared VPS")
+ command.Flags().StringVar(&ip,"ip","","IP of the dedicated candidate VPS")
  command.Flags().StringVar(&digest,"sha256","","Independently trusted installed candidate binary SHA-256")
  command.Flags().StringVar(&fingerprint,"fingerprint","","Exact SSH SHA256 fingerprint from provider console")
  for _,name:=range []string{"ip","sha256","fingerprint"}{_ = command.MarkFlagRequired(name)}
+ if native{
+  command.Flags().StringVar(&domain,"domain","","Explicit owner-controlled DNS hostname already pointing to the VPS")
+  command.Flags().StringVar(&email,"acme-email","","Explicit owner-authorized ACME contact email")
+  for _,name:=range []string{"domain","acme-email"}{_ = command.MarkFlagRequired(name)}
+ }
  return command
 }
 

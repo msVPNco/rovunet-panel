@@ -49,7 +49,10 @@ func (b *candidateOutput)Write(p []byte)(int,error){
  return b.Buffer.Write(p)
 }
 func candidateSession(client *ssh.Client,raw net.Conn,command string,input []byte,limit int)([]byte,error){
- _=raw.SetDeadline(time.Now().Add(25*time.Second))
+ return candidateSessionTimeout(client,raw,command,input,limit,25*time.Second)
+}
+func candidateSessionTimeout(client *ssh.Client,raw net.Conn,command string,input []byte,limit int,timeout time.Duration)([]byte,error){
+ _=raw.SetDeadline(time.Now().Add(timeout))
  session,e:=client.NewSession();if e!=nil{return nil,errors.New("candidate SSH session unavailable")}
  defer session.Close()
  session.Stdin=bytes.NewReader(input)

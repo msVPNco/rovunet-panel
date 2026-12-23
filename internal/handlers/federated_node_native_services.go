@@ -178,10 +178,17 @@ func StartNativeFederationServices(ctx context.Context)error{
   }
  }
  b:=config.CanonicalFederationPool(cfg.Path(),cfg.ServerID)
- for _,unit:=range []string{nativeName,frontName}{if e=nativeSystemctl(ctx,"is-active","--quiet",unit);e!=nil{return errors.New("dedicated service not active; committed units are not restarted automatically")}}
- if e=verifyNativeMainProcess(ctx,nativeName,cfg,cfg.GetTunnel("vless"),b);e!=nil{return e}
- if e=verifyNativeLoopback(ctx,plan.Native.Name,2053);e!=nil{return e}
- if e=verifyDedicatedFrontProcess(ctx,frontName,plan.CaddyPath);e!=nil{return e}
+ // Type=simple can report active before the actual listeners bind.
+ // Allow only a bounded, read-only wait on newly activated units. An
+ // already committed stopped service remains a hard failure, not a restart.
+ verify:=func(proofCtx context.Context)error{
+  for _,unit:=range []string{nativeName,frontName}{if e:=nativeSystemctl(proofCtx,"is-active","--quiet",unit);e!=nil{return errors.New("dedicated service not active; committed units are not restarted automatically")}}
+  if e:=verifyNativeMainProcess(proofCtx,nativeName,cfg,cfg.GetTunnel("vless"),b);e!=nil{return e}
+  if e:=verifyNativeLoopback(proofCtx,plan.Native.Name,2053);e!=nil{return e}
+  return verifyDedicatedFrontProcess(proofCtx,frontName,plan.CaddyPath)
+ }
+ if state.Phase=="started"{e=verify(ctx)}else{e=waitNativeActivation(ctx,25*time.Second,250*time.Millisecond,verify)}
+ if e!=nil{return e}
  if state.Phase!="started"{state.Phase="started";if e=persistNativeServiceState(receipt,state);e!=nil{return e}}
  return nil
 }
@@ -230,4 +237,18 @@ func verifyPublicTLSAt(ctx context.Context,address,hostname string,roots *x509.C
  conn,e:=d.DialContext(c,"tcp",address)
  if e!=nil{return errors.New("dedicated front TLS hostname or trust check failed; certificate may still be pending")}
  return conn.Close()
+}
+
+func waitNativeActivation(ctx context.Context,limit,interval time.Duration,verify func(context.Context)error)error{
+ if limit<=0||interval<=0||verify==nil{return errors.New("invalid activation wait")}
+ c,cancel:=context.WithTimeout(ctx,limit);defer cancel()
+ for{
+  if c.Err()!=nil{return errors.New("dedicated process/listener proof not available before activation deadline")}
+  if e:=verify(c);e==nil&&c.Err()==nil{return nil}
+  timer:=time.NewTimer(interval)
+  select{
+  case <-c.Done():timer.Stop();return errors.New("dedicated process/listener proof not available before activation deadline")
+  case <-timer.C:
+  }
+ }
 }
