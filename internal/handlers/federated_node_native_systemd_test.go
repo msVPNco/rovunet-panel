@@ -17,7 +17,6 @@ import (
  "net"
  "net/http"
  "net/netip"
- "net/url"
  "os"
  "os/exec"
  "path/filepath"
@@ -25,6 +24,7 @@ import (
  "testing"
  "time"
 
+ "github.com/msVPNco/rovunet-panel/internal/clientcfg"
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
  "github.com/msVPNco/rovunet-panel/internal/geocountry"
@@ -289,8 +289,19 @@ func nativeSystemdFixtureRealAgent(t *testing.T,dir,candidate string,cfg *config
  for _,suffix:=range []string{".json",".windows.json"}{
   f:=feed(suffix)
   if len(f.Items)!=1{t.Fatal("expected one strict native profile")}
-  link,e:=url.Parse(f.Items[0].Link);nativeSystemdFixtureMust(t,e)
-  if link.Scheme!="vless"||link.User==nil||link.User.Username()!=keys.FormatUUID(id)||link.Hostname()!=nativeSystemdFixtureDomain{t.Fatal("published profile does not match the live native credential")}
+  // Subscriptions use the actual v33 Rovunet portable format, not the
+  // separate standard vless:// export shown by the CLI.
+  link:=f.Items[0].Link
+  if !strings.HasPrefix(link,"rovunet://"){t.Fatal("unexpected subscription profile format")}
+  decoded,e:=base64.StdEncoding.DecodeString(strings.TrimPrefix(link,"rovunet://"));if e!=nil{t.Fatal("invalid portable profile encoding")}
+  fields:=strings.Split(string(decoded),"|")
+  if len(fields)!=clientcfg.TotalFieldsV33||fields[clientcfg.FVersion]!="33"||fields[clientcfg.FTunnelType]!="vless"{t.Fatal("unexpected portable VLESS profile schema")}
+  publishedID,e:=keys.ParseUUID(fields[clientcfg.FVlessUUID]);if e!=nil||publishedID!=id{t.Fatal("published UUID does not match live credential")}
+  if fields[clientcfg.FDomain]!=nativeSystemdFixtureDomain||fields[clientcfg.FCdnIP]!=nativeSystemdFixtureDomain||fields[clientcfg.FCdnPort]!="443"||fields[clientcfg.FVlessSecurity]!="tls"||fields[clientcfg.FVlessTransport]!="ws"||fields[clientcfg.FVlessWsPath]!=path{t.Fatal("published VLESS TLS endpoint differs from live service")}
+  credsRaw,e:=base64.StdEncoding.DecodeString(fields[clientcfg.FCredentialsV33]);if e!=nil{t.Fatal("invalid portable credential extension")}
+  var creds map[string]string;if json.Unmarshal(credsRaw,&creds)!=nil||len(creds)!=4{t.Fatal("invalid portable credential extension")}
+  for _,k:=range []string{"socksUser","socksPass","sshUser","sshPass"}{if v,ok:=creds[k];!ok||v!=""{t.Fatal("VLESS profile disclosed a non-VLESS credential")}}
+  id=publishedID
   if linkID==""{linkID=f.Items[0].ID}
  }
  // Exercise the credential taken from the actual signed feed, then compare
