@@ -259,12 +259,18 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		if err=sj.Commit(ctx,journalDir,head.Ledger,plan.Ledger);err!=nil{t.Fatal(err)}
 		closeWire,err:=sj.AuthorizeNodeRequest(journalDir,closeReq,now);if err!=nil{t.Fatal(err)}
 		raw,err=dispatch(closeWire);if err!=nil{t.Fatal(err)}
-		if err=sharedquota.Verify(raw,np,&report);err!=nil||sharedquota.ValidateReport(report,closeReq)!=nil||report.Confirmed!=100{t.Fatal("actual successor closure usage not proven",err)}
+		// JSON decoding into a reused open receipt retains omitted feed fields.
+		// Decode the signed closing receipt into a fresh value, just as
+		// reconcile does for each response; validate every field normally.
+		var closeReport sharedquota.Report
+		if err=sharedquota.Verify(raw,np,&closeReport);err!=nil{t.Fatal("successor closure signature not proven",err)}
+		if err=sharedquota.ValidateReport(closeReport,closeReq);err!=nil{t.Fatal("successor closure receipt not valid",err)}
+		if closeReport.Confirmed!=100||closeReport.Pending!=0{t.Fatalf("actual successor closure usage not proven: confirmed=%d pending=%d",closeReport.Confirmed,closeReport.Pending)}
 		if _,err=dispatch(openWire);err==nil{t.Fatal("older acknowledged open replayed after newer close")}
 		head,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
 		plan,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
 		if plan.Ledger.Account(id).AvailableGB()!=7{t.Fatal("escrow released ahead of signed closure")}
-		if err=plan.Ledger.Apply(closeReq,report,now);err!=nil{t.Fatal(err)}
+		if err=plan.Ledger.Apply(closeReq,closeReport,now);err!=nil{t.Fatal(err)}
 		if err=sj.Commit(ctx,journalDir,head.Ledger,plan.Ledger);err!=nil{t.Fatal(err)}
 		final,_,err:=sharedquota.ReadSuccessorEpochHead(nextDir,proof,pub,cert,nextIdentity,nextACK);if err!=nil{t.Fatal(err)}
 		fa:=final.Ledger.Account(id)
