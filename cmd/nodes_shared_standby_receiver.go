@@ -1,0 +1,28 @@
+//go:build linux
+
+package cmd
+
+import (
+	"errors"
+	"os"
+
+	"github.com/msVPNco/rovunet-panel/internal/sharedquota"
+	"github.com/spf13/cobra"
+)
+
+func newStandbyReceiverCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:"standby-receive",Hidden:true,Args:cobra.NoArgs,
+		// In particular, never run the root command's operational migration
+		// while serving this separately scoped SSH identity.
+		PersistentPreRunE:func(_ *cobra.Command,_ []string)error{return nil},
+		RunE:func(c *cobra.Command,_ []string)error{
+			if os.Getenv("SSH_ORIGINAL_COMMAND")!=sharedquota.StandbyReceiveCommand {
+				return errors.New("standby receiver requires its fixed SSH command")
+			}
+			return sharedquota.ReceiveStandbyFromDirectory(sharedquota.StandbyReceiverDirectory,c.InOrStdin(),c.OutOrStdout())
+		},
+	}
+}
+
+func init(){rootCmd.AddCommand(newStandbyReceiverCommand())}

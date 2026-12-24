@@ -11,7 +11,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -21,3 +21,13 @@ jobs:
           go-version: '1.27.5'
       - run: go test -race ./internal/sharedquota -count=1 -v
       - run: go vet ./internal/sharedquota
+      - name: Prove actual pinned SSH receiver and signed durable ACK on isolated host
+        run: |
+          if ! command -v sshd >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          go build -o "${RUNNER_TEMP}/standby-fixture-rovunet" .
+          go test -c ./internal/sharedquota -o "${RUNNER_TEMP}/standby-ssh-fixture.test"
+          bash -n internal/vpsbootstrap/test-standby-openssh-fixture.sh
+          sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-standby-openssh-fixture.sh "${RUNNER_TEMP}/standby-fixture-rovunet" "${RUNNER_TEMP}/standby-ssh-fixture.test"

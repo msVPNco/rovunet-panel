@@ -107,16 +107,20 @@ func lockStandbyStore(dir string) (*os.File,error) {
 }
 
 func readStandbyFile(dir *os.File,name string) ([]byte,error) {
+	return readStandbyFileLimit(dir,name,maxStandbyRecord)
+}
+
+func readStandbyFileLimit(dir *os.File,name string,limit int) ([]byte,error) {
 	fd,err:=unix.Openat(int(dir.Fd()),name,unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC,0)
 	if err!=nil {return nil,err}
 	f:=os.NewFile(uintptr(fd),name)
 	defer f.Close()
 	var st unix.Stat_t
-	if err=unix.Fstat(fd,&st);err!=nil || st.Mode&unix.S_IFMT!=unix.S_IFREG || st.Mode&07777!=0600 || st.Uid!=uint32(os.Geteuid()) || st.Nlink!=1 || st.Size<=0 || st.Size>int64(maxStandbyRecord) {
+	if err=unix.Fstat(fd,&st);err!=nil || st.Mode&unix.S_IFMT!=unix.S_IFREG || st.Mode&07777!=0600 || st.Uid!=uint32(os.Geteuid()) || st.Nlink!=1 || st.Size<=0 || st.Size>int64(limit) {
 		return nil,errors.New("unsafe standby record")
 	}
-	b,err:=io.ReadAll(io.LimitReader(f,int64(maxStandbyRecord)+1))
-	if err!=nil || len(b)>maxStandbyRecord || int64(len(b))!=st.Size {
+	b,err:=io.ReadAll(io.LimitReader(f,int64(limit)+1))
+	if err!=nil || len(b)>limit || int64(len(b))!=st.Size {
 		return nil,errors.New("invalid standby record size")
 	}
 	return b,nil
