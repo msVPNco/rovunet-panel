@@ -326,7 +326,14 @@ func forgetArchived(cfg *config.Config, username string) bool {
 // renewedUser is a stopped user brought back: the same password, link and
 // account, a new period, and limits counted from now.
 func renewedUser(arch config.ArchivedUser, days, gb int, now time.Time) config.UserConfig {
+	if arch.Donation {
+		days, gb = 0, donationQuotaGB
+	}
 	u := newUser(arch.Username, arch.Password, days, gb, now) // a new PeriodID
+	if arch.Donation {
+		u.Donation = true
+		u.DonationCreatedAt = now.UTC().Format(time.RFC3339)
+	}
 	if arch.SubToken != "" {
 		u.SubToken = arch.SubToken // the same link works again
 	}
@@ -366,6 +373,18 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	if arch.FederationGrant != "" || strings.HasPrefix(arch.Username, "rvf-") { return fmt.Errorf("federated accounts must be renewed by their coordinator") }
 	if cfg.GetUser(username) != nil {
 		return fmt.Errorf("user %q already exists", username)
+	}
+	if arch.Donation {
+		if strings.TrimSpace(daysArg) != "" || strings.TrimSpace(gbArg) != "" {
+			days, gb, err := askUserLimits(daysArg, gbArg)
+			if err != nil {
+				return err
+			}
+			if days != 0 || (strings.TrimSpace(gbArg) != "" && gb != donationQuotaGB) {
+				return fmt.Errorf("Free config renewal requires 50 GB and no expiry")
+			}
+		}
+		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
 	}
 	days, gb, err := askUserLimits(daysArg, gbArg)
 	if err != nil {

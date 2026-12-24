@@ -35,7 +35,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		var err error
 		action, err = prompt.Select("Action", []actions.SelectOption{
 			{Value: "add", Label: "Add user"},
-			{Value: "donate", Label: "Free config (50 GB / 30 days)"},
+			{Value: "donate", Label: "Free config (50 GB, no expiry)"},
 			{Value: "donation-export", Label: "Export Free config for review"},
 			{Value: "bulk_add", Label: "Add multiple users (random creds)"},
 			{Value: "edit_password", Label: "Edit user password"},
@@ -133,7 +133,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 				}
 			}
 			if len(options) == 0 {
-				out.Info("No Free config accounts. Choose 'Free config (50 GB / 30 days)' to create one.")
+				out.Info("No Free config accounts. Choose 'Free config (50 GB, no expiry)' to create one.")
 				return nil
 			}
 			var err error
@@ -456,7 +456,7 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 			return err
 		}
 	} else {
-		daysArg, gbArg = strconv.Itoa(donationDays), strconv.Itoa(donationQuotaGB)
+		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
 	}
 	if password == "" {
 		password = system.GeneratePassword(16)
@@ -470,8 +470,12 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 		return err
 	}
 
-	nu := newUser(username, password, days, gb, time.Now())
+	now := time.Now()
+	nu := newUser(username, password, days, gb, now)
 	nu.Donation = donation
+	if donation {
+		nu.DonationCreatedAt = now.UTC().Format(time.RFC3339)
+	}
 	if err := rememberNewPeriod(cfg, nu); err != nil {
 		return err
 	}

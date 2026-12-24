@@ -42,7 +42,7 @@ func init() {
 		Inputs: []InputField{
 			{Key: "action", Label: "Action", Required: true, Options: []SelectOption{
 				{Value: "add", Label: "Add user"},
-				{Value: "donate", Label: "Free config (50 GB / 30 days)"},
+				{Value: "donate", Label: "Free config (50 GB, no expiry)"},
 				{Value: "donation-export", Label: "Export Free config for review"},
 				{Value: "bulk_add", Label: "Add multiple users (random creds)"},
 				{Value: "edit_password", Label: "Edit user password"},

@@ -17,7 +17,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/safefile"
 )
 
-const donationDays = 30
+const legacyDonationDays = 30
 const donationQuotaGB = 50
 const donationMaxItems = 128
 
@@ -32,7 +32,7 @@ type donationCandidate struct {
 	Kind       string    `json:"kind"`
 	DonationID string    `json:"donation_id"`
 	CreatedAt  string    `json:"created_at"`
-	ExpiresAt  string    `json:"expires_at"`
+	ExpiresAt  *string   `json:"expires_at"`
 	QuotaGB    int       `json:"quota_gb"`
 	Items      []subItem `json:"items"`
 }
@@ -62,21 +62,30 @@ func createDonationUser(cfg *config.Config, out actions.OutputWriter, username s
 	return nil
 }
 
-func donationExpiry(u config.UserConfig, now time.Time) (time.Time, error) {
+func donationWindow(u config.UserConfig, now time.Time) (created string, expires *string, err error) {
 	if !u.Donation || u.QuotaGB != donationQuotaGB || !u.MeteredOnly() {
-		return time.Time{}, fmt.Errorf("only marked 50 GiB Free config accounts can be exported")
-	}
-	expiry, err := time.Parse(time.RFC3339, u.ExpiresAt)
-	if err != nil || !expiry.After(now) {
-		return time.Time{}, fmt.Errorf("Free config has expired or has no valid expiry")
-	}
-	if expiry.After(now.Add(donationDays * 24 * time.Hour)) {
-		return time.Time{}, fmt.Errorf("Free config expiry exceeds the 30-day policy")
+		return "", nil, fmt.Errorf("only marked 50 GiB Free config accounts can be exported")
 	}
 	if !validPublicationID(u.AccountID, u.PeriodID) {
-		return time.Time{}, fmt.Errorf("Free config has no stable account and period identifiers")
+		return "", nil, fmt.Errorf("Free config has no stable account and period identifiers")
 	}
-	return expiry, nil
+	if u.ExpiresAt == "" {
+		start, err := time.Parse(time.RFC3339, u.DonationCreatedAt)
+		if err != nil || start.After(now) {
+			return "", nil, fmt.Errorf("Free config has no valid creation time")
+		}
+		return start.UTC().Format(time.RFC3339), nil, nil
+	}
+	// Keep dated donations compatible until their original deadline.
+	expiry, err := time.Parse(time.RFC3339, u.ExpiresAt)
+	if err != nil || !expiry.After(now) {
+		return "", nil, fmt.Errorf("Free config has expired or has no valid expiry")
+	}
+	if expiry.After(now.Add(legacyDonationDays * 24 * time.Hour)) {
+		return "", nil, fmt.Errorf("Free config expiry exceeds the legacy 30-day policy")
+	}
+	end := expiry.UTC().Format(time.RFC3339)
+	return expiry.Add(-legacyDonationDays * 24 * time.Hour).UTC().Format(time.RFC3339), &end, nil
 }
 
 func donationQuotaReady(cfg *config.Config, u config.UserConfig) error {
@@ -94,14 +103,13 @@ func donationQuotaReady(cfg *config.Config, u config.UserConfig) error {
 }
 
 func buildDonationCandidate(u config.UserConfig, profiles []clientexport.Profile, now time.Time) (donationCandidate, error) {
-	expiry, err := donationExpiry(u, now)
+	created, expires, err := donationWindow(u, now)
 	if err != nil {
 		return donationCandidate{}, err
 	}
 	candidate := donationCandidate{
 		Version: 1, Kind: "rovunet-donation", DonationID: u.AccountID,
-		CreatedAt: expiry.Add(-donationDays * 24 * time.Hour).UTC().Format(time.RFC3339),
-		ExpiresAt: expiry.UTC().Format(time.RFC3339), QuotaGB: donationQuotaGB,
+		CreatedAt: created, ExpiresAt: expires, QuotaGB: donationQuotaGB,
 		Items: make([]subItem, 0, len(profiles)),
 	}
 	if len(profiles) == 0 || len(profiles) > donationMaxItems {
@@ -166,7 +174,7 @@ func writeDonationCandidate(cfg *config.Config, username string, out actions.Out
 		return fmt.Errorf("Free config account %q not found", username)
 	}
 	u := *user
-	if _, err := donationExpiry(u, time.Now()); err != nil {
+	if _, _, err := donationWindow(u, time.Now()); err != nil {
 		return err
 	}
 	if err := donationQuotaReady(cfg, u); err != nil {
@@ -192,7 +200,7 @@ func writeDonationCandidate(cfg *config.Config, username string, out actions.Out
 	dir := filepath.Join(filepath.Dir(cfg.Path()), "donations")
 	path := filepath.Join(dir, username+".json")
 	err = cfg.WithCurrentFile(func() error {
-		if _, err := donationExpiry(u, time.Now()); err != nil {
+		if _, _, err := donationWindow(u, time.Now()); err != nil {
 			return err
 		}
 		if err := donationQuotaReady(cfg, u); err != nil {
@@ -214,7 +222,7 @@ func writeDonationCandidate(cfg *config.Config, username string, out actions.Out
 	if err != nil {
 		return err
 	}
-	out.Success(fmt.Sprintf("Free config candidate (%d links; 50 GiB shared / 30 days): %s", len(candidate.Items), path))
+	out.Success(fmt.Sprintf("Free config candidate (%d links; %s): %s", len(candidate.Items), limitSummary(u), path))
 	out.Info("Review this private candidate before catalog signing or publication. The export does not publish credentials or enable the app's Free config feature.")
 	return nil
 }

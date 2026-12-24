@@ -1,7 +1,7 @@
 name: Coordinator standby preview CI
 on:
   push:
-    branches: ['feature/v2.3.1-coordinator-standby']
+    branches: ['feature/v2.3.1-coordinator-standby', 'feature/free-50gib-no-expiry']
 permissions:
   contents: read
 jobs:

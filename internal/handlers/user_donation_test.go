@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func donationUserFixture(now time.Time) config.UserConfig {
 		Username: "gift-fixture", Password: "synthetic-secret", Donation: true,
 		AccountID: strings.Repeat("da", 16), PeriodID: strings.Repeat("db", 16),
 		SubToken: strings.Repeat("dc", 16), QuotaGB: donationQuotaGB,
-		ExpiresAt: now.Add(donationDays * 24 * time.Hour).UTC().Format(time.RFC3339),
+		DonationCreatedAt: now.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -37,15 +38,22 @@ func TestBuildDonationCandidatePolicyAndStandardLinks(t *testing.T) {
 		{ID: "trojan", Link: "trojan://synthetic@fixture.test:443"},
 		{ID: "hy2", Link: "hysteria2://synthetic@fixture.test:8443"},
 	}
-	candidate, err := buildDonationCandidate(u, profiles, now)
+	candidate, err := buildDonationCandidate(u, profiles, now.Add(75*24*time.Hour))
 	ok16(t, err)
-	if candidate.Version != 1 || candidate.Kind != "rovunet-donation" || candidate.DonationID != u.AccountID || candidate.QuotaGB != 50 || u.QuotaBytes() != 50*(1<<30) || candidate.CreatedAt != now.Format(time.RFC3339) || candidate.ExpiresAt != u.ExpiresAt || len(candidate.Items) != len(profiles) {
+	if candidate.Version != 1 || candidate.Kind != "rovunet-donation" || candidate.DonationID != u.AccountID || candidate.QuotaGB != 50 || u.QuotaBytes() != 50*(1<<30) || candidate.CreatedAt != now.Format(time.RFC3339) || candidate.ExpiresAt != nil || len(candidate.Items) != len(profiles) {
 		t.Fatal("Free config shared quota, lifetime or stable identity changed")
 	}
 	for i, item := range candidate.Items {
 		if item.ID != profiles[i].ID || item.Link != profiles[i].Link {
 			t.Fatal("candidate rewrote a profile or credential")
 		}
+	}
+	u.DonationCreatedAt = ""
+	u.ExpiresAt = now.Add(legacyDonationDays * 24 * time.Hour).Format(time.RFC3339)
+	legacy, err := buildDonationCandidate(u, profiles, now)
+	ok16(t, err)
+	if legacy.ExpiresAt == nil || *legacy.ExpiresAt != u.ExpiresAt || legacy.CreatedAt != now.Format(time.RFC3339) {
+		t.Fatal("legacy donation lost its original window")
 	}
 }
 
@@ -73,7 +81,7 @@ func TestDonationCandidateMatchesV2PublisherLimits(t *testing.T) {
 func TestBuildDonationCandidateRejectsIneligibleOrUnsafe(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	good := []clientexport.Profile{{ID: "vless", Link: "vless://synthetic@fixture.test:443?security=tls"}}
-	for _, kind := range []string{"ordinary-account", "wrong-quota", "expired", "missing-expiry", "longer-than-30-days", "invalid-identity", "empty", "duplicate", "plain-vless", "implicit-plain-vless", "insecure-tls", "duplicate-insecure-flag", "insecure-hy2", "private-envelope", "no-login", "file-profile"} {
+	for _, kind := range []string{"ordinary-account", "wrong-quota", "expired", "missing-creation-time", "longer-than-30-days", "invalid-identity", "empty", "duplicate", "plain-vless", "implicit-plain-vless", "insecure-tls", "duplicate-insecure-flag", "insecure-hy2", "private-envelope", "no-login", "file-profile"} {
 		t.Run(kind, func(t *testing.T) {
 			u := donationUserFixture(now)
 			profiles := append([]clientexport.Profile(nil), good...)
@@ -84,8 +92,8 @@ func TestBuildDonationCandidateRejectsIneligibleOrUnsafe(t *testing.T) {
 				u.QuotaGB = 0
 			case "expired":
 				u.ExpiresAt = now.Format(time.RFC3339)
-			case "missing-expiry":
-				u.ExpiresAt = ""
+			case "missing-creation-time":
+				u.DonationCreatedAt = ""
 			case "longer-than-30-days":
 				u.ExpiresAt = now.Add(31 * 24 * time.Hour).Format(time.RFC3339)
 			case "invalid-identity":
@@ -156,6 +164,9 @@ func TestDonationExportPrivateMeteredOnlyAndPreservesAccounts(t *testing.T) {
 	ok16(t, err)
 	var candidate donationCandidate
 	ok16(t, json.Unmarshal(body, &candidate))
+	if candidate.ExpiresAt != nil || !bytes.Contains(body, []byte(`"expires_at": null`)) {
+		t.Fatal("quota-only export has an expiry")
+	}
 	if len(candidate.Items) != 1 || candidate.Items[0].ID != "vless" || strings.Contains(string(body), oldUser.Password) || strings.Contains(string(body), cfg.Users[1].Password) {
 		t.Fatal("Free config exported an unmetered path or another account's credentials")
 	}
@@ -177,6 +188,31 @@ func TestDonationExportPrivateMeteredOnlyAndPreservesAccounts(t *testing.T) {
 	ok16(t, err)
 	if !bytes.Equal(body, again) {
 		t.Fatal("repeat export changed stable candidate identity")
+	}
+}
+
+func TestDonationUsesSameMeteredProfilesAsAnOrdinaryFiniteAccount(t *testing.T) {
+	cfg, _, _ := donationExportFixture(t)
+	user := *cfg.GetUser("gift-fixture")
+	opts := clientexport.Options{Format: "standard", Client: "android", StatsWorking: statsWorking}
+	donation, err := clientexport.Build(cfg, user, cfg.Tunnels, opts)
+	ok16(t, err)
+	user.Donation = false
+	ordinary, err := clientexport.Build(cfg, user, cfg.Tunnels, opts)
+	ok16(t, err)
+	if len(donation) == 0 || !reflect.DeepEqual(donation, ordinary) {
+		t.Fatal("donation marker changes finite account profile selection")
+	}
+}
+
+func TestRenewedDonationKeepsSharedQuotaAndHasNoExpiry(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	old := donationUserFixture(now.Add(-90 * 24 * time.Hour))
+	u := renewedUser(config.ArchivedUser{UserConfig: old}, 0, donationQuotaGB, now)
+	if !u.Donation || u.QuotaGB != 50 || u.ExpiresAt != "" ||
+		u.DonationCreatedAt != now.Format(time.RFC3339) || u.PeriodID == old.PeriodID ||
+		u.AccountID != old.AccountID || u.SubToken != old.SubToken || u.Password != old.Password {
+		t.Fatal("manual donation renewal did not keep the account or apply a fresh quota-only period")
 	}
 }
 
@@ -277,9 +313,9 @@ func TestDonationCreationFailureKeepsMarkedAccountAndOldURLs(t *testing.T) {
 	saved, err := config.LoadFrom(cfg.Path())
 	ok16(t, err)
 	u := saved.GetUser("gift-partial")
-	expiry, err := time.Parse(time.RFC3339, u.ExpiresAt)
+	created, err := time.Parse(time.RFC3339, u.DonationCreatedAt)
 	ok16(t, err)
-	if !u.Donation || u.Password == "" || expiry.Before(start.Add(30*24*time.Hour)) || expiry.After(time.Now().Add(30*24*time.Hour)) || saved.Users[0] != oldUser || len(accounts.added) != 0 || len(accounts.removed) != 0 {
+	if !u.Donation || u.Password == "" || u.ExpiresAt != "" || created.Before(start) || created.After(time.Now()) || saved.Users[0] != oldUser || len(accounts.added) != 0 || len(accounts.removed) != 0 {
 		t.Fatal("partial creation changed policy, existing account, or SSH access")
 	}
 	same16(t, oldAliases, aliases16(t, oldUser.SubToken))
@@ -334,7 +370,7 @@ func TestDonationMenuActionsAreRegistered(t *testing.T) {
 			}
 		}
 	}
-	if choices["donate"] != "Free config (50 GB / 30 days)" || choices["donation-export"] != "Export Free config for review" || !dependencies["donate"] || !dependencies["donation-export"] {
+	if choices["donate"] != "Free config (50 GB, no expiry)" || choices["donation-export"] != "Export Free config for review" || !dependencies["donate"] || !dependencies["donation-export"] {
 		t.Fatal("registered Users menu cannot create/export a named Free config")
 	}
 }
