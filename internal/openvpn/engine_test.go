@@ -96,13 +96,12 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 		t.Fatalf("create fixture control key: %v: %s", err, output)
 	}
 	address := "127.0.0.1"
-	serverDevice, clientDevice := "dev null\n", "dev null\n"
+	serverDevice := "dev null\n"
 	if tunnel {
 		// The CI wrapper provides the veth underlay and a separate client
 		// namespace. No default route or forwarding is enabled.
 		address = "192.0.2.1"
-		serverDevice = "dev tun\nifconfig 10.77.0.1 10.77.0.2\n"
-		clientDevice = "dev tun\nifconfig 10.77.0.2 10.77.0.1\n"
+		serverDevice = "dev tun\ntopology subnet\nserver 10.77.0.0 255.255.255.0\n"
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(address, "0"))
 	if err != nil {
@@ -117,9 +116,23 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 	write("server.conf", []byte(serverDevice+common+"proto tcp-server\n"+
 		fmt.Sprintf("local %s\nport %d\n", address, port)+
 		"tls-server\ndh none\nremote-cert-tls client\ncert server.pem\nkey server-key.pem\ncrl-verify crl.pem\n"))
-	write("client.conf", []byte(clientDevice+common+"proto tcp-client\nnobind\n"+
-		fmt.Sprintf("remote %s %d\n", address, port)+
-		"tls-client\nremote-cert-tls server\nverify-x509-name rovunet-test-server name\ncert client.pem\nkey client-key.pem\n"))
+	clientFile := "client.conf"
+	if tunnel {
+		controlKey, err := os.ReadFile(filepath.Join(dir, "tls-crypt.key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, err := ClientProfile(address, uint16(port), "rovunet-test-server", caPEM, controlKey, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientFile = "client.ovpn"
+		write(clientFile, profile)
+	} else {
+		write(clientFile, []byte("dev null\n"+common+"proto tcp-client\nnobind\n"+
+			fmt.Sprintf("remote %s %d\n", address, port)+
+			"tls-client\nremote-cert-tls server\nverify-x509-name rovunet-test-server name\ncert client.pem\nkey client-key.pem\n"))
+	}
 	start := func(name string) string {
 		t.Helper()
 		logName := filepath.Join(dir, name+".log")
@@ -129,7 +142,7 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 		}
 		cmd := exec.CommandContext(ctx, engine, "--config", name+".conf")
 		if tunnel && name == "client" {
-			cmd = exec.CommandContext(ctx, "ip", "netns", "exec", "openvpn-client", engine, "--config", name+".conf")
+			cmd = exec.CommandContext(ctx, "ip", "netns", "exec", "openvpn-client", engine, "--config", clientFile, "--disable-dco", "--verb", "3")
 		}
 		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
 		err = cmd.Start()
