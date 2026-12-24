@@ -32,9 +32,16 @@ chmod 755 /run/sshd
 chmod 700 /root/.ssh
 touch /root/.ssh/authorized_keys
 # Unlocked *fixture-only* root account, key-only SSH. The host shadow is untouched.
-awk -F: 'BEGIN{OFS=":"} $1=="root"{$2="x"} {print}' /etc/shadow >/root/fixture-shadow
-chmod 600 /root/fixture-shadow
-mount --bind /root/fixture-shadow /etc/shadow
+# node-custody already has a synthetic shadow on its private /etc tmpfs.
+# Do not invoke awk there: /usr/bin/awk resolves via /etc/alternatives,
+# intentionally absent in this synthetic /etc.
+if [[ ${4:-} == node-custody ]]; then
+  chmod 600 /etc/shadow
+else
+  awk -F: 'BEGIN{OFS=":"} $1=="root"{$2="x"} {print}' /etc/shadow >/root/fixture-shadow
+  chmod 600 /root/fixture-shadow
+  mount --bind /root/fixture-shadow /etc/shadow
+fi
 for name in host wrong-host transport wrong-key; do
   ssh-keygen -q -t ed25519 -N '' -f "/root/standby-$name"
 done
