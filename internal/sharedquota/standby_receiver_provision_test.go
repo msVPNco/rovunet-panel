@@ -113,4 +113,45 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  session,e=client.NewSession();if e!=nil{t.Fatal(e)}
  if x:=session.RequestPty("xterm",24,80,ssh.TerminalModes{});x==nil{session.Close();t.Fatal("dedicated key allocated PTY")};session.Close()
  if conn,x:=client.Dial("tcp","127.0.0.1:22222");x==nil{conn.Close();t.Fatal("dedicated key permitted forwarding")}
+ // Root candidate has independent old pins, but never reads/copies the
+ // receiver's private identities in the ceremony. The receiver's own UID
+ // retains the only preparation journal and signs the exact certificate.
+ session,e=client.NewSession();if e!=nil{t.Fatal(e)}
+ if output,x:=session.CombinedOutput(bin+" standby-receiver-ceremony-local");x==nil||bytes.Contains(output,[]byte(l.Account(id).Token)){session.Close();t.Fatal("SSH capability exposed local receiver ceremony")};session.Close()
+ candidate:=filepath.Join(t.TempDir(),"candidate")
+ runCandidate:=func(phase,confirm string)([]byte,error){return exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"standby-candidate-"+phase+"-preview","--confirm",confirm).Output()}
+ candidateOutput,e:=runCandidate("init","create-candidate-key-only");if e!=nil{t.Fatal("candidate init",e)}
+ successor,e:=base64.StdEncoding.DecodeString(strings.TrimSpace(string(candidateOutput)));if e!=nil||len(successor)!=ed25519.PublicKeySize{t.Fatal("candidate public key unavailable")}
+ newIdentity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)}
+ newACK,_,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ nextRaw,e:=os.ReadFile("/root/standby-wrong-key");if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(candidate,"successor-replica.key"),nextRaw,0600);e!=nil{t.Fatal(e)}
+ plan:=map[string]any{"version":1,"recipient":newIdentity.Recipient().String(),"ack_public_key":newACK,"replica":map[string]any{"address":"127.0.0.1:22222","user":account,"host_key":host.Marshal(),"transport_key":wrongSigner.PublicKey().Marshal()},"nodes":map[string]any{},"old_receiver":p}
+ writePlan:=func(){t.Helper();b,x:=json.Marshal(plan);if x!=nil{t.Fatal(x)};if x=os.WriteFile(filepath.Join(candidate,"successor-custody.json"),b,0600);x!=nil{t.Fatal(x)}}
+ writePlan()
+ if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("candidate accepted unfrozen receiver")}
+ if _,e=os.Lstat(filepath.Join(candidate,"successor-custody.seal"));!os.IsNotExist(e){t.Fatal("unsealed receiver staged custody")}
+ primary:=primaryFixtureDir(t,l)
+ replica:=PrimaryReplica{Controller:key,Recipient:recipient,Standby:ed25519.PublicKey(p.ACKPublicKey),
+  Deliver:func(c context.Context,seq uint64,prev,digest string,w []byte)([]byte,error){return SendStandbyCheckpoint(c,peer,controller,recipient,ed25519.PublicKey(p.ACKPublicKey),seq,prev,digest,w)},
+  DeliverHandover:func(c context.Context,proposal []byte)([]byte,error){return SendStandbyHandover(c,peer,proposal)}}
+ if e=replica.Init(primary);e!=nil{t.Fatal(e)}
+ if e=replica.Commit(ctx,primary,l,l);e!=nil{t.Fatal(e)}
+ if e=replica.Freeze(ctx,primary);e!=nil{t.Fatal(e)}
+ if _,e=replica.Handover(ctx,primary,ed25519.PublicKey(successor));e!=nil{t.Fatal("actual dedicated terminal seal",e)}
+ wrongPins:=p;wrongPins.ACKPublicKey=newACK;plan["old_receiver"]=wrongPins;writePlan()
+ if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("incorrect independent old ACK pin accepted")}
+ plan["old_receiver"]=p;writePlan()
+ if _,e=runCandidate("prepare","fence-certified-handover");e!=nil{t.Fatal("root candidate local receiver bridge",e)}
+ certPath:=filepath.Join(candidate,"successor-prepared.cert")
+ cert,e:=os.ReadFile(certPath);if e!=nil{t.Fatal(e)}
+ preparedPath:=filepath.Join(StandbyReceiverDirectory,"store",standbySuccessorPrepareName)
+ saved,e:=os.ReadFile(preparedPath);if e!=nil{t.Fatal(e)}
+ var prepared successorPreparation
+ if !standbyCanonical(saved,&prepared)||!bytes.Equal(prepared.Certificate,cert){t.Fatal("candidate certificate was not issued by original receiver store")}
+ if _,e=runCandidate("prepare","fence-certified-handover");e!=nil{t.Fatal("local bridge exact retry",e)}
+ if again,x:=os.ReadFile(certPath);x!=nil||!bytes.Equal(again,cert){t.Fatal("retry changed certificate",x)}
+ for _,name:=range []string{"age.key","ack.key","controller.pub","standby-successor.required","ledger.json"}{if _,e=os.Lstat(filepath.Join(candidate,name));!os.IsNotExist(e){t.Fatal("candidate copied receiver secrets or activated prematurely",name)}}
+ if _,e=send(peer);e==nil{t.Fatal("sealed receiver accepted old checkpoint")}
+
 }

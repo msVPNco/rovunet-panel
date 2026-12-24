@@ -38,6 +38,7 @@ type candidateCustody struct {
  ACK []byte `json:"ack_public_key"`
  Replica successorPeerPin `json:"replica"`
  Nodes map[string]successorPeerPin `json:"nodes"`
+ OldReceiver *sharedquota.StandbyReceiverPins `json:"old_receiver,omitempty"`
 }
 type candidateSeal struct {
  Purpose string `json:"purpose"`
@@ -49,7 +50,8 @@ type candidateCeremony struct {
  dir,store string
  cp *sharedquota.StandbyCheckpoint
  proof sharedquota.HandoverProof
- old,ack ed25519.PublicKey
+ old,ack,oldACKPublic ed25519.PublicKey
+ ctx context.Context
  key,oldACK ed25519.PrivateKey
  oldIdentity *age.X25519Identity
  recipient *age.X25519Recipient
@@ -105,26 +107,46 @@ func initCandidate(ctx context.Context,dir string)(ed25519.PublicKey,error){
  return pub,nil
 }
 
-func readCandidateCeremony(dir,receiver string,requireSeal bool)(*candidateCeremony,error){
+func readCandidateCeremony(ctx context.Context,dir,receiver string,requireSeal bool)(*candidateCeremony,error){
  if e:=candidateOnly(dir);e!=nil{return nil,e}
- if !filepath.IsAbs(receiver)||filepath.Clean(receiver)!=receiver||receiver==dir||strings.HasPrefix(receiver,dir+"/")||strings.HasPrefix(dir,receiver+"/"){return nil,errors.New("candidate and sealed receiver must be separate")}
- st,e:=os.Lstat(receiver);if e!=nil||!st.IsDir(){return nil,errors.New("sealed receiver unavailable")}
- if e=secureDirectory(receiver);e!=nil{return nil,e}
+ local:=receiver==""
+ if !local{
+  if !filepath.IsAbs(receiver)||filepath.Clean(receiver)!=receiver||receiver==dir||strings.HasPrefix(receiver,dir+"/")||strings.HasPrefix(dir,receiver+"/"){return nil,errors.New("candidate and sealed receiver must be separate")}
+  st,e:=os.Lstat(receiver);if e!=nil||!st.IsDir(){return nil,errors.New("sealed receiver unavailable")}
+  if e=secureDirectory(receiver);e!=nil{return nil,e}
+ }
  seed,e:=candidateRead(filepath.Join(dir,managerSuccessorKey),ed25519.SeedSize);if e!=nil||len(seed)!=ed25519.SeedSize{return nil,errors.New("candidate signing key unavailable")}
  key:=ed25519.NewKeyFromSeed(seed)
  raw,e:=candidateRead(filepath.Join(dir,candidateCustodyName),sharedquota.MaxWire);if e!=nil{return nil,e}
  var plan candidateCustody
  if sharedquota.Strict(raw,&plan)!=nil||plan.Version!=1||len(plan.ACK)!=ed25519.PublicKeySize||len(plan.Nodes)>1024{return nil,errors.New("invalid local candidate custody plan")}
  recipient,e:=age.ParseX25519Recipient(plan.Recipient);if e!=nil||recipient.String()!=plan.Recipient{return nil,errors.New("invalid candidate replica recipient")}
- old,e:=candidateRead(filepath.Join(receiver,"controller.pub"),ed25519.PublicKeySize);if e!=nil||len(old)!=ed25519.PublicKeySize{return nil,errors.New("old controller pin unavailable")}
- raw,e=candidateRead(filepath.Join(receiver,"age.key"),256);if e!=nil{return nil,e}
- identity,e:=age.ParseX25519Identity(strings.TrimSpace(string(raw)));if e!=nil{return nil,errors.New("old replica identity invalid")}
- seed,e=candidateRead(filepath.Join(receiver,"ack.key"),ed25519.SeedSize);if e!=nil||len(seed)!=ed25519.SeedSize{return nil,errors.New("old replica ACK unavailable")}
- oldACK:=ed25519.NewKeyFromSeed(seed)
- store:=filepath.Join(receiver,"store")
- cp,proof,e:=sharedquota.ReadSealedStandbyHandover(store,ed25519.PublicKey(old),identity,oldACK.Public().(ed25519.PublicKey));if e!=nil{return nil,e}
- if _,e=sharedquota.NewSuccessorPrepareIntent(proof,ed25519.PublicKey(old),key,time.Now());e!=nil{return nil,e}
- if recipient.String()==identity.Recipient().String(){return nil,errors.New("new replica recipient must differ")}
+ var old,oldACKPublic ed25519.PublicKey
+ var oldACK ed25519.PrivateKey
+ var identity *age.X25519Identity
+ var cp *sharedquota.StandbyCheckpoint
+ var proof sharedquota.HandoverProof
+ var store,oldRecipient string
+ if local{
+  if plan.OldReceiver==nil{return nil,errors.New("independent old receiver pins required in local custody plan")}
+  q:=sharedquota.LocalReceiverCeremonyRequest{Phase:"read",Pins:*plan.OldReceiver,Successor:key.Public().(ed25519.PublicKey)}
+  r,x:=callLocalReceiverCeremony(ctx,q);if x!=nil{return nil,x}
+  cp,proof=r.Checkpoint,r.Proof
+  old=ed25519.PublicKey(plan.OldReceiver.Controller);oldACKPublic=ed25519.PublicKey(plan.OldReceiver.ACKPublicKey);oldRecipient=plan.OldReceiver.Recipient
+ }else{
+  // Existing isolated root-owned fixtures use direct local storage only.
+  if plan.OldReceiver!=nil{return nil,errors.New("dedicated receiver pins require local pipe ceremony")}
+  pin,x:=candidateRead(filepath.Join(receiver,"controller.pub"),ed25519.PublicKeySize);if x!=nil||len(pin)!=ed25519.PublicKeySize{return nil,errors.New("old controller pin unavailable")}
+  old=ed25519.PublicKey(pin)
+  raw,x:=candidateRead(filepath.Join(receiver,"age.key"),256);if x!=nil{return nil,x}
+  identity,x=age.ParseX25519Identity(strings.TrimSpace(string(raw)));if x!=nil{return nil,errors.New("old replica identity invalid")}
+  seed,x:=candidateRead(filepath.Join(receiver,"ack.key"),ed25519.SeedSize);if x!=nil||len(seed)!=ed25519.SeedSize{return nil,errors.New("old replica ACK unavailable")}
+  oldACK=ed25519.NewKeyFromSeed(seed);oldACKPublic=oldACK.Public().(ed25519.PublicKey);oldRecipient=identity.Recipient().String()
+  store=filepath.Join(receiver,"store")
+  cp,proof,x=sharedquota.ReadSealedStandbyHandover(store,old,identity,oldACKPublic);if x!=nil{return nil,x}
+ }
+ if _,e=sharedquota.NewSuccessorPrepareIntent(proof,old,key,time.Now());e!=nil{return nil,e}
+ if recipient.String()==oldRecipient{return nil,errors.New("new replica recipient must differ")}
  // Application signer, former ACK, new ACK, node signing keys, host
  // pins and each transport key must remain separate capabilities.
  protected:=map[string]bool{}
@@ -132,8 +154,9 @@ func readCandidateCeremony(dir,receiver string,requireSeal bool)(*candidateCerem
   k,x:=ssh.NewPublicKey(pub);if x!=nil{return x}
   id:=string(k.Marshal());if protected[id]{return errors.New("candidate application identities not independent")};protected[id]=true;return nil
  }
- for _,pub:=range []ed25519.PublicKey{key.Public().(ed25519.PublicKey),ed25519.PublicKey(old),oldACK.Public().(ed25519.PublicKey),ed25519.PublicKey(plan.ACK)}{if e=addApplication(pub);e!=nil{return nil,e}}
+ for _,pub:=range []ed25519.PublicKey{key.Public().(ed25519.PublicKey),old,oldACKPublic,ed25519.PublicKey(plan.ACK)}{if e=addApplication(pub);e!=nil{return nil,e}}
  for _,n:=range cp.Ledger.Nodes{if e=addApplication(ed25519.PublicKey(n.PublicKey));e!=nil{return nil,e}}
+ if local{oldTransport:=string(plan.OldReceiver.TransportKey);if protected[oldTransport]{return nil,errors.New("old receiver transport duplicates application identity")};protected[oldTransport]=true}
  replica,e:=readSuccessorPeer(dir,managerSuccessorTransportKey,plan.Replica);if e!=nil{return nil,e}
  runtime:=&managerSuccessorRuntime{dir:filepath.Join(dir,managerSuccessorJournalName),nodes:map[string]sharedquota.StandbySSHPeer{},replica:replica}
  for id,pin:=range plan.Nodes{
@@ -156,14 +179,33 @@ func readCandidateCeremony(dir,receiver string,requireSeal bool)(*candidateCerem
   }
  }else if x!=nil{return nil,x}
  if e=candidatePut(dir,candidateSealName,seal);e!=nil{return nil,e}
- return &candidateCeremony{dir:dir,store:store,cp:cp,proof:proof,old:ed25519.PublicKey(old),ack:ed25519.PublicKey(plan.ACK),key:key,oldACK:oldACK,oldIdentity:identity,recipient:recipient,plan:plan,runtime:runtime},nil
+ return &candidateCeremony{dir:dir,store:store,cp:cp,proof:proof,old:old,ack:ed25519.PublicKey(plan.ACK),oldACKPublic:oldACKPublic,ctx:ctx,key:key,oldACK:oldACK,oldIdentity:identity,recipient:recipient,plan:plan,runtime:runtime},nil
 }
 
 func (c *candidateCeremony) preparedCertificate()([]byte,error){
- cp,proof,cert,e:=sharedquota.ReadPreparedStandbySuccessor(c.store,c.old,c.oldIdentity,c.oldACK.Public().(ed25519.PublicKey));if e!=nil{return nil,e}
+ var cp *sharedquota.StandbyCheckpoint
+ var proof sharedquota.HandoverProof
+ var cert []byte
+ var e error
+ if c.plan.OldReceiver!=nil{
+  q:=sharedquota.LocalReceiverCeremonyRequest{Phase:"prepared",Pins:*c.plan.OldReceiver,Successor:c.key.Public().(ed25519.PublicKey)}
+  r,x:=callLocalReceiverCeremony(c.ctx,q);if x!=nil{return nil,x}
+  cp,proof,cert=r.Checkpoint,r.Proof,r.Certificate
+ }else{
+  cp,proof,cert,e=sharedquota.ReadPreparedStandbySuccessor(c.store,c.old,c.oldIdentity,c.oldACKPublic);if e!=nil{return nil,e}
+ }
  a,e:=sharedquota.SuccessorGenesisHandoverJSON(c.proof,c.old);if e!=nil{return nil,e}
  b,e:=sharedquota.SuccessorGenesisHandoverJSON(proof,c.old);if e!=nil||!bytes.Equal(a,b)||cp.Digest!=c.cp.Digest{return nil,errors.New("prepared terminal checkpoint changed")}
+ if len(cert)==0{return nil,os.ErrNotExist}
  return cert,nil
+}
+func (c *candidateCeremony) issueCertificate(intent []byte,evidence map[string]sharedquota.NodeFenceEvidence,now time.Time)([]byte,error){
+ if c.plan.OldReceiver==nil{return sharedquota.PrepareStandbySuccessor(c.store,c.old,c.oldIdentity,c.oldACK,intent,evidence,now)}
+ q:=sharedquota.LocalReceiverCeremonyRequest{Phase:"prepare",Pins:*c.plan.OldReceiver,Successor:c.key.Public().(ed25519.PublicKey),Intent:intent,Evidence:evidence}
+ r,e:=callLocalReceiverCeremony(c.ctx,q);if e!=nil{return nil,e}
+ a,e:=sharedquota.SuccessorGenesisHandoverJSON(c.proof,c.old);if e!=nil{return nil,e}
+ b,e:=sharedquota.SuccessorGenesisHandoverJSON(r.Proof,c.old);if e!=nil||!bytes.Equal(a,b)||r.Checkpoint.Digest!=c.cp.Digest{return nil,errors.New("local prepared checkpoint changed")}
+ return r.Certificate,nil
 }
 func (c *candidateCeremony) prepareNodes(ctx context.Context,cert []byte,send successorNodeTransport)(map[string]sharedquota.NodePreparedEvidence,error){
  evidence:=map[string]sharedquota.NodePreparedEvidence{}
@@ -182,7 +224,7 @@ func (c *candidateCeremony) prepareNodes(ctx context.Context,cert []byte,send su
 func prepareCandidate(ctx context.Context,dir,receiver string,send successorNodeTransport)error{
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
  if _,e=os.Lstat(filepath.Join(dir,managerSuccessorProfileName));!os.IsNotExist(e){return errors.New("candidate profile already published or unavailable")}
- c,e:=readCandidateCeremony(dir,receiver,false);if e!=nil{return e}
+ c,e:=readCandidateCeremony(ctx,dir,receiver,false);if e!=nil{return e}
  cert,e:=c.preparedCertificate()
  if os.IsNotExist(e){
   fences:=map[string]sharedquota.NodeFenceEvidence{}
@@ -193,7 +235,7 @@ func prepareCandidate(ctx context.Context,dir,receiver string,send successorNode
    if x=sharedquota.VerifyNodeFenceEvidence(c.proof,c.old,n,ev,time.Now());x!=nil{return x};fences[n.ID]=ev
   }
   now:=time.Now();intent,x:=sharedquota.NewSuccessorPrepareIntent(c.proof,c.old,c.key,now);if x!=nil{return x}
-  cert,e=sharedquota.PrepareStandbySuccessor(c.store,c.old,c.oldIdentity,c.oldACK,intent,fences,now)
+  cert,e=c.issueCertificate(intent,fences,now)
  }
  if e!=nil{return e}
  if _,e=c.prepareNodes(ctx,cert,send);e!=nil{return e}
@@ -211,7 +253,7 @@ func bootstrapCandidate(ctx context.Context,dir,receiver string,prepare,activate
  if _,e=os.Lstat(filepath.Join(dir,managerSuccessorProfileName));e==nil{
   _,e=loadManagerSuccessor(dir);return e
  }else if !os.IsNotExist(e){return e}
- c,e:=readCandidateCeremony(dir,receiver,true);if e!=nil{return e}
+ c,e:=readCandidateCeremony(ctx,dir,receiver,true);if e!=nil{return e}
  cert,e:=c.preparedCertificate();if e!=nil{return e}
  published,e:=candidateRead(filepath.Join(dir,candidateCertName),sharedquota.MaxWire);if e!=nil||!bytes.Equal(published,cert){return errors.New("phase one certificate not published")}
  proofJSON,e:=sharedquota.SuccessorGenesisHandoverJSON(c.proof,c.old);if e!=nil{return e}
@@ -255,11 +297,11 @@ func newCandidateCeremonyCommand(dir *string,phase string)*cobra.Command{
    fmt.Fprintln(c.OutOrStdout(),base64.StdEncoding.EncodeToString(pub))
   case "prepare":
    if confirm!="fence-certified-handover"{return errors.New("explicit planned fence confirmation required")}
-   if e:=prepareCandidate(c.Context(),*dir,sharedquota.StandbyReceiverDirectory,sharedquota.SendSuccessorPreparation);e!=nil{return e}
+   if e:=prepareCandidate(c.Context(),*dir,"",sharedquota.SendSuccessorPreparation);e!=nil{return e}
    fmt.Fprintln(c.OutOrStdout(),"All nodes fenced and prepared. Provision independent successor replica and node pins locally. No new writer yet.")
   case "bootstrap":
    if confirm!="activate-certified-successor"{return errors.New("explicit certified candidate activation confirmation required")}
-   if e:=bootstrapCandidate(c.Context(),*dir,sharedquota.StandbyReceiverDirectory,sharedquota.SendSuccessorPreparation,sharedquota.SendSuccessorNode);e!=nil{return e}
+   if e:=bootstrapCandidate(c.Context(),*dir,"",sharedquota.SendSuccessorPreparation,sharedquota.SendSuccessorNode);e!=nil{return e}
    fmt.Fprintln(c.OutOrStdout(),"Candidate authority and profile verified. First sync must durably reset health before publication.")
   default:return errors.New("invalid ceremony phase")
   }
