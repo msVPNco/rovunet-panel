@@ -10,6 +10,7 @@ import (
  "encoding/base64"
  "encoding/json"
  "errors"
+ "fmt"
  "os"
  "os/exec"
  "path/filepath"
@@ -64,7 +65,10 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  controller64:=base64.StdEncoding.EncodeToString(controller)
  transport64:=base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal())
  wrong64:=base64.StdEncoding.EncodeToString(wrongSigner.PublicKey().Marshal())
- ctx,cancel:=context.WithTimeout(context.Background(),85*time.Second);defer cancel()
+ multi:=os.Getenv("ROVUNET_ISOLATED_STANDBY_MULTI")=="1"
+ deadline:=85*time.Second
+ if multi{deadline=135*time.Second}
+ ctx,cancel:=context.WithTimeout(context.Background(),deadline);defer cancel()
  setup:=func(controller,transport string)(StandbyReceiverPins,error){
   var p StandbyReceiverPins
   c:=exec.CommandContext(ctx,"runuser","-u",account,"--",bin,"standby-receiver-setup-preview","--controller-key",controller,"--transport-key",transport,"--confirm","create-dedicated-receiver")
@@ -97,7 +101,37 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  recipient,e:=age.ParseX25519Recipient(p.Recipient);if e!=nil{t.Fatal(e)}
  peer:=StandbySSHPeer{Address:"127.0.0.1:22222",User:account,HostKey:host,Signer:signer}
  l:=&Ledger{Version:1,Controller:BindingID(controller)}
+ type nodeFixture struct{n Node;base,pid string;host ssh.PublicKey;legacy ssh.Signer;next ssh.Signer}
+ var nodes []nodeFixture
+ if multi{
+  own,x:=os.Readlink("/proc/self/ns/mnt");if x!=nil{t.Fatal(x)}
+  seen:=map[string]bool{own:true}
+  for i:=1;i<=2;i++{
+   base:=fmt.Sprintf("/root/fixture-node-%d",i)
+   pid,x:=os.ReadFile(filepath.Join(base,"pid"));if x!=nil{t.Fatal(x)}
+   proc:=filepath.Join("/proc",strings.TrimSpace(string(pid)),"ns/mnt")
+   ns,x:=os.Readlink(proc);if x!=nil||seen[ns]{t.Fatal("node mount identities not independent",x)};seen[ns]=true
+   pub,priv,x:=ed25519.GenerateKey(rand.Reader);if x!=nil{t.Fatal(x)}
+   n:=Node{ID:ID(),Host:"127.0.0.1",Port:22222+i,SSHKey:"/fixture/old-node-key",KnownHosts:"/fixture/old-host-pin",PublicKey:pub}
+   if x=l.AddNode(n);x!=nil{t.Fatal(x)}
+   root:=filepath.Join(base,"quota","federation-node")
+   if x=os.Mkdir(root,0700);x!=nil{t.Fatal(x)}
+   cfg,x:=json.Marshal(map[string]string{"server_id":n.ID});if x!=nil{t.Fatal(x)}
+   for path,data:=range map[string][]byte{filepath.Join(root,"controller.pub"):controller,filepath.Join(root,"node.key"):priv.Seed(),filepath.Join(base,"etc","rovunet","config.json"):cfg}{
+    if x=os.WriteFile(path,data,0600);x!=nil{t.Fatal(x)}
+   }
+   nodes=append(nodes,nodeFixture{n:n,base:base,pid:strings.TrimSpace(string(pid)),host:standbyFixtureSSHKey(t,filepath.Join(base,"host")).PublicKey(),legacy:standbyFixtureSSHKey(t,filepath.Join(base,"legacy"))})
+  }
+ }
+ nodeLocal:=func(n nodeFixture,args ...string)error{
+  return exec.CommandContext(ctx,"nsenter",append([]string{"--mount=/proc/"+n.pid+"/ns/mnt","--",bin,"nodes"},args...)...).Run()
+ }
+ markerExists:=func(n nodeFixture,name string,want bool){
+  t.Helper();_,x:=os.Lstat(filepath.Join(n.base,"quota","federation-node",name))
+  if (want&&x!=nil)||(!want&&!os.IsNotExist(x)){t.Fatal("unexpected durable node marker",name,want,x)}
+ }
  id,e:=l.Create("fixture",10,time.Now().Add(time.Hour));if e!=nil{t.Fatal(e)}
+ for _,n:=range nodes{if _,e=l.Allocate(id,n.n.ID,2,time.Now());e!=nil{t.Fatal(e)}}
  wire,digest,e:=SealStandbyCheckpoint(l,key,recipient,1,"");if e!=nil{t.Fatal(e)}
  send:=func(peer StandbySSHPeer)([]byte,error){return SendStandbyCheckpoint(ctx,peer,controller,recipient,ed25519.PublicKey(p.ACKPublicKey),1,"",digest,wire)}
  bad:=peer;bad.Signer=wrongSigner
@@ -113,7 +147,7 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  identityRaw,e:=os.ReadFile(filepath.Join(StandbyReceiverDirectory,"age.key"));if e!=nil{t.Fatal(e)}
  identity,e:=age.ParseX25519Identity(strings.TrimSpace(string(identityRaw)));if e!=nil{t.Fatal(e)}
  cp,e:=OpenStandbyCheckpoint(record.Wire,controller,identity,1,"")
- if e!=nil||cp.Ledger.Account(id).Token!=l.Account(id).Token||cp.Ledger.Account(id).AvailableGB()!=10{t.Fatal("receiver ledger lost identity or quota",e)}
+ if e!=nil||cp.Ledger.Account(id).Token!=l.Account(id).Token||cp.Ledger.Account(id).AvailableGB()!=l.Account(id).AvailableGB(){t.Fatal("receiver ledger lost identity or quota",e)}
  readyPath:=filepath.Join(StandbyReceiverDirectory,receiverReadyName)
  if e=os.Rename(readyPath,readyPath+".held");e!=nil{t.Fatal(e)}
  if _,e=send(peer);e==nil{t.Fatal("missing setup seal accepted by non-root receiver")}
@@ -161,7 +195,26 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  if e=authorizeGenesis(newTransport64);e!=nil{t.Fatal("genesis key exact retry",e)}
  if e=authorizeGenesis(transport64);e==nil{t.Fatal("genesis authorized key replaced")}
  if e=exec.CommandContext(ctx,"runuser","-u",genesisAccount,"--","/usr/bin/touch","/etc/ssh/rovunet-genesis-authorized_keys").Run();e==nil{t.Fatal("genesis receiver could modify SSH authorization")}
- plan:=map[string]any{"version":1,"recipient":nextPins.Recipient,"ack_public_key":newACK,"replica":map[string]any{"address":"127.0.0.1:22222","user":genesisAccount,"host_key":host.Marshal(),"transport_key":newTransportSigner.PublicKey().Marshal()},"nodes":map[string]any{},"old_receiver":p}
+ pinOld:=func(n nodeFixture)error{return nodeLocal(n,"standby-node-pin-preview","--age-recipient",p.Recipient,"--ack-public-key",base64.StdEncoding.EncodeToString(p.ACKPublicKey),"--confirm","pin-without-promotion")}
+ pinNext:=func(n nodeFixture)error{return nodeLocal(n,"standby-node-successor-pin-preview","--age-recipient",nextPins.Recipient,"--ack-public-key",base64.StdEncoding.EncodeToString(newACK),"--confirm","pin-certified-successor-replica")}
+ nodePins:=map[string]any{}
+ for i:=range nodes{
+  n:=&nodes[i]
+  output,x:=runTransport("--node",n.n.ID);if x!=nil{t.Fatal("node transport provisioning",x)}
+  encoded:=strings.TrimSpace(string(output))
+  n.next=standbyFixtureSSHKey(t,filepath.Join(candidate,"successor-node-"+n.n.ID+".key"))
+  if base64.StdEncoding.EncodeToString(n.next.PublicKey().Marshal())!=encoded{t.Fatal("node public output mismatch")}
+  if x=nodeLocal(*n,"standby-node-transport-authorize-preview","--node",n.n.ID,"--transport-key",encoded,"--candidate-key",successor64,"--confirm","install-dedicated-successor-node-key");x!=nil{t.Fatal("local node authorization",x)}
+  nodePins[n.n.ID]=map[string]any{"address":fmt.Sprintf("127.0.0.1:%d",n.n.Port),"user":"root","host_key":n.host.Marshal(),"transport_key":n.next.PublicKey().Marshal()}
+ }
+ if multi{
+  if e=pinOld(nodes[0]);e!=nil{t.Fatal("first independent node pin",e)}
+  bad:=StandbySSHPeer{Address:fmt.Sprintf("127.0.0.1:%d",nodes[1].n.Port),User:"root",HostKey:nodes[1].host,Signer:nodes[0].next}
+  if c,x:=bad.connect(ctx);x==nil{c.Close();t.Fatal("cross-node transport authenticated")}
+  bad.Signer=nodes[1].next;bad.HostKey=nodes[0].host
+  if c,x:=bad.connect(ctx);x==nil{c.Close();t.Fatal("cross-node host pin accepted")}
+ }
+ plan:=map[string]any{"version":1,"recipient":nextPins.Recipient,"ack_public_key":newACK,"replica":map[string]any{"address":"127.0.0.1:22222","user":genesisAccount,"host_key":host.Marshal(),"transport_key":newTransportSigner.PublicKey().Marshal()},"nodes":nodePins,"old_receiver":p}
  writePlan:=func(){t.Helper();b,x:=json.Marshal(plan);if x!=nil{t.Fatal(x)};if x=os.WriteFile(filepath.Join(candidate,"successor-custody.json"),b,0600);x!=nil{t.Fatal(x)}}
  writePlan()
  if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("candidate accepted unfrozen receiver")}
@@ -177,6 +230,12 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  wrongPins:=p;wrongPins.ACKPublicKey=newACK;plan["old_receiver"]=wrongPins;writePlan()
  if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("incorrect independent old ACK pin accepted")}
  plan["old_receiver"]=p;writePlan()
+ if multi{
+  if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("partial fence permitted ceremony")}
+  markerExists(nodes[0],NodeFenceName,true);markerExists(nodes[1],NodeFenceName,false)
+  for _,name:=range []string{"successor-prepared.cert","standby-successor.required"}{if _,e=os.Lstat(filepath.Join(candidate,name));!os.IsNotExist(e){t.Fatal("partial fence published authority",name)}}
+  if e=pinOld(nodes[1]);e!=nil{t.Fatal("second independent node pin",e)}
+ }
  if _,e=runCandidate("prepare","fence-certified-handover");e!=nil{t.Fatal("root candidate local receiver bridge",e)}
  certPath:=filepath.Join(candidate,"successor-prepared.cert")
  cert,e:=os.ReadFile(certPath);if e!=nil{t.Fatal(e)}
@@ -210,6 +269,15 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  binding:=GenesisReceiverBinding{Proof:proof,Certificate:cert}
  if e=bind(binding);e!=nil{t.Fatal("bind actual terminal certificate",e)}
  if e=bind(binding);e!=nil{t.Fatal("binding exact retry",e)}
+ if multi{
+  for _,n:=range nodes{markerExists(n,NodeFenceName,true);markerExists(n,NodeSuccessorPrepareName,true)}
+  if e=pinNext(nodes[0]);e!=nil{t.Fatal("first successor replica pin",e)}
+  if _,e=runCandidate("bootstrap","activate-certified-successor");e==nil{t.Fatal("partial activation permitted writer")}
+  markerExists(nodes[0],NodeSuccessorActivationName,true);markerExists(nodes[1],NodeSuccessorActivationName,false)
+  if _,e=os.Lstat(filepath.Join(candidate,"standby-successor.required"));!os.IsNotExist(e){t.Fatal("partial activation exposed writer")}
+  if _,e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output();e==nil{t.Fatal("partial activation exposed subscription")}
+  if e=pinNext(nodes[1]);e!=nil{t.Fatal("second successor replica pin",e)}
+ }
  if _,e=runCandidate("bootstrap","activate-certified-successor");e!=nil{t.Fatal("actual candidate bootstrap through dedicated SSH",e)}
  if _,e=runCandidate("bootstrap","activate-certified-successor");e!=nil{t.Fatal("actual bootstrap retry",e)}
  if _,e=os.Lstat(filepath.Join(candidate,"standby-successor.required"));e!=nil{t.Fatal("certified successor profile missing",e)}
@@ -220,13 +288,46 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  if !verifySuccessorCanonicalSigned(marker,ed25519.PublicKey(newACK),4096,&genesisACK){t.Fatal("invalid independent genesis ACK")}
  newRecipient,e:=age.ParseX25519Recipient(nextPins.Recipient);if e!=nil{t.Fatal(e)}
  if e=VerifySuccessorGenesisACK(marker,proof,controller,cert,newRecipient,ed25519.PublicKey(newACK),genesisACK.Digest);e!=nil{t.Fatal(e)}
- if e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"sync").Run();e!=nil{t.Fatal("actual first successor sync",e)}
+ syncCandidate:=func(){
+  t.Helper()
+  err:=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"sync").Run()
+  if multi{if err==nil{t.Fatal("unready isolated nodes falsely marked healthy")}}else if err!=nil{t.Fatal("actual successor sync",err)}
+ }
+ if multi{
+  for _,n:=range nodes{
+   markerExists(n,NodeSuccessorActivationName,true)
+   // Real old capability must now reject a valid signed old readiness request.
+   q:=ReadyRequest{Version:1,Kind:"readiness",Nonce:ID(),Issued:time.Now().Unix(),Controller:l.Controller,Node:n.n.ID}
+   frame,x:=Sign(q,key);if x!=nil{t.Fatal(x)}
+   peer:=StandbySSHPeer{Address:fmt.Sprintf("127.0.0.1:%d",n.n.Port),User:"root",HostKey:n.host,Signer:n.legacy}
+   cl,x:=peer.connect(ctx);if x!=nil{t.Fatal("old SSH transport not exercised",x)}
+   se,x:=cl.NewSession();if x!=nil{cl.Close();t.Fatal(x)}
+   se.Stdin=bytes.NewReader(frame)
+   out,x:=se.CombinedOutput(bin+" nodes agent");se.Close();cl.Close()
+   if x==nil||!bytes.Contains(out,[]byte("node authority fenced")){t.Fatal("old authority not rejected by durable fence",x)}
+  }
+ }
+ syncCandidate()
  link,e:=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output()
  if e!=nil||!bytes.Contains(link,[]byte("/sub/"+l.Account(id).Token+".json")){t.Fatal("successor lost original subscription token",e)}
  raw,e=os.ReadFile(storePath);if e!=nil{t.Fatal(e)}
  var epochRecord successorEpochRecord
  if !standbyCanonical(raw,&epochRecord)||epochRecord.Version!=2||epochRecord.GenesisDigest!=genesisACK.Digest||!bytes.Equal(epochRecord.GenesisACK,marker){t.Fatal("first successor mutation not durably replicated")}
  if st,x:=status(genesisAccount,"standby-genesis-status-local");x!=nil||st.Sequence!=epochRecord.Sequence||st.CommitUnix<=0{t.Fatal("verified successor replica metadata",st,x)}
+ if multi{
+  seed,x:=os.ReadFile(filepath.Join(candidate,"successor.key"));if x!=nil||len(seed)!=ed25519.SeedSize{t.Fatal("candidate seed unavailable",x)}
+  epoch,x:=NewSuccessorEpoch(proof,controller,cert,newRecipient,ed25519.PublicKey(newACK),genesisACK.Digest,marker);if x!=nil{t.Fatal(x)}
+  journal:=SuccessorEpochJournal{Epoch:epoch,Signer:ed25519.NewKeyFromSeed(seed)}
+  final,x:=journal.ReadOperational(filepath.Join(candidate,"successor-epoch"));if x!=nil||final.Sequence!=epochRecord.Sequence{t.Fatal("successor durable epoch not synchronized",x)}
+  a,b:=final.Ledger.Account(id),l.Account(id)
+  if a==nil||a.ID!=b.ID||a.Token!=b.Token||a.Period!=b.Period||a.Expires!=b.Expires||a.QuotaGB!=b.QuotaGB||a.Confirmed()!=b.Confirmed()||a.AvailableGB()!=6||len(a.Grants)!=2{t.Fatal("successor lost account or reserved quota")}
+  for _,n:=range nodes{if got:=final.Ledger.Node(n.n.ID);got==nil||got.Health!="unavailable"{t.Fatal("unready node health not durably recorded")}}
+  for _,g:=range a.Grants{if g.State!="pending"||g.Grant.GB!=2||b.Allocation(g.Grant.ID)==nil{t.Fatal("unready node released or replaced escrow")}}
+  for _,platform:=range []string{"android","windows"}{
+   feed,x:=final.Ledger.Feed(id,platform,time.Now());if x!=nil||!bytes.Contains(feed,[]byte(`"items":[]`)){t.Fatal("unready route exposed by successor",x)}
+  }
+  t.Log("actual two isolated SSH node fences, partial activation recovery, durable successor escrow and empty unhealthy feed verified")
+ }
  if _,e=genesisSetup(old64,newTransport64);e!=nil{t.Fatal("used receiver setup retry",e)}
  if e=os.Rename(storePath,storePath+".held");e!=nil{t.Fatal(e)}
  if _,e=genesisSetup(old64,newTransport64);e==nil{t.Fatal("missing accepted highwater recreated")}
@@ -238,7 +339,9 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  sealPath:=filepath.Join(candidate,"successor-replica.key.seal")
  if e=os.Rename(sealPath,sealPath+".held");e!=nil{t.Fatal(e)}
  if e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"sync").Run();e==nil{t.Fatal("missing transport seal allowed successor mutation")}
+ if _,e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output();e==nil{t.Fatal("missing transport seal allowed successor read")}
  if _,e=runTransport("--replica");e==nil{t.Fatal("missing seal recreated after activation")}
  if e=os.Rename(sealPath+".held",sealPath);e!=nil{t.Fatal(e)}
- if e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"sync").Run();e!=nil{t.Fatal("restored exact transport seal rejected",e)}
+ syncCandidate()
+ if _,e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output();e!=nil{t.Fatal("restored exact transport seal rejected",e)}
 }

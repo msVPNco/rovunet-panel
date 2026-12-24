@@ -71,7 +71,7 @@ Match User root
     KbdInteractiveAuthentication no
 CFG
 fi
-if [[ ${4:-} == dedicated ]]; then
+if [[ ${4:-} == dedicated || ${4:-} == dedicated-multi ]]; then
   # Synthetic account and SSH configuration visible only inside this mount
   # namespace. No host account, authorized_keys or sshd change.
   if getent passwd rovunet-standby >/dev/null || getent passwd rovunet-genesis >/dev/null || getent passwd 61993 >/dev/null || getent group 61993 >/dev/null || getent passwd 61994 >/dev/null || getent group 61994 >/dev/null; then exit 1; fi
@@ -99,17 +99,82 @@ Match User rovunet-genesis
     KbdInteractiveAuthentication no
 CFG
 fi
+# Two independent actual node agent hosts: separate mount namespaces,
+# private /etc and node stores, distinct sshd host keys and restricted keys.
+# They share only the isolated loopback network and the fixture binary.
+node_pids=()
+pid=""
+trap 'for child in "${node_pids[@]}" ${pid:+"$pid"}; do kill "$child" 2>/dev/null || true; done; for child in "${node_pids[@]}" ${pid:+"$pid"}; do wait "$child" 2>/dev/null || true; done' EXIT
+unset ROVUNET_ISOLATED_STANDBY_MULTI
+if [[ ${4:-} == dedicated-multi ]]; then
+  install -d -m 0700 /var/lib/rovunet-quota
+  for n in 1 2; do
+    base="/root/fixture-node-$n"
+    port=$((22222+n))
+    install -d -m 0700 "$base" "$base/quota" "$base/ssh-home"
+    install -d -m 0755 "$base/etc" "$base/etc/ssh" "$base/etc/rovunet"
+    install -m 0644 /etc/passwd "$base/etc/passwd"
+    install -m 0644 /etc/group "$base/etc/group"
+    printf '%s\n' 'root:x:20000:0:99999:7:::' 'sshd:!:20000:0:99999:7:::' >"$base/etc/shadow"
+    printf '%s\n' 'passwd: files' 'group: files' 'shadow: files' 'hosts: files dns' >"$base/etc/nsswitch.conf"
+    for role in host legacy; do
+      ssh-keygen -q -t ed25519 -N '' -f "$base/$role"
+    done
+    printf 'restrict,command="/usr/local/bin/rovunet nodes agent" ' >"$base/ssh-home/authorized_keys"
+    cat "$base/legacy.pub" >>"$base/ssh-home/authorized_keys"
+    cat >"$base/sshd_config" <<CFG
+Port $port
+ListenAddress 127.0.0.1
+HostKey $base/host
+PidFile /run/sshd-node-$n.pid
+AuthorizedKeysFile /root/.ssh/authorized_keys /etc/ssh/rovunet-successor-node-authorized_keys
+StrictModes yes
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+AllowTcpForwarding yes
+AllowAgentForwarding yes
+PermitTTY yes
+LogLevel ERROR
+CFG
+    unshare --mount --propagation private -- /bin/bash -ec '
+      mount --bind "$1/etc" /etc
+      mount --bind "$1/quota" /var/lib/rovunet-quota
+      mount --bind "$1/ssh-home" /root/.ssh
+      /usr/sbin/sshd -t -f "$1/sshd_config"
+      exec /usr/sbin/sshd -D -e -f "$1/sshd_config"
+    ' fixture-node "$base" >"$base/sshd.log" 2>&1 &
+    node_pids+=("$!")
+    printf '%s\n' "$!" >"$base/pid"
+  done
+fi
 /usr/sbin/sshd -t -f /root/sshd_config
 /usr/sbin/sshd -D -e -f /root/sshd_config >/root/sshd.log 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 for i in {1..50}; do
   kill -0 "$pid"
   if (echo >/dev/tcp/127.0.0.1/22222) 2>/dev/null; then break; fi
   sleep 0.1
 done
-if ! ROVUNET_ISOLATED_STANDBY_SSH=1 timeout 100s "$testbin" -test.run "$test_pattern" -test.v; then
+if [[ ${4:-} == dedicated-multi ]]; then
+  for n in 1 2; do
+    base="/root/fixture-node-$n"
+    port=$((22222+n))
+    for i in {1..50}; do
+      kill -0 "${node_pids[n-1]}"
+      if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then break; fi
+      sleep 0.1
+    done
+  done
+  export ROVUNET_ISOLATED_STANDBY_MULTI=1
+fi
+limit=100s
+if [[ ${4:-} == dedicated-multi ]]; then limit=160s; fi
+if ! ROVUNET_ISOLATED_STANDBY_SSH=1 timeout "$limit" "$testbin" -test.run "$test_pattern" -test.v; then
   cat /root/sshd.log >&2
+  if [[ ${4:-} == dedicated-multi ]]; then cat /root/fixture-node-{1,2}/sshd.log >&2; fi
   exit 1
 fi
 echo "PASS isolated OpenSSH fixture: $test_pattern"
