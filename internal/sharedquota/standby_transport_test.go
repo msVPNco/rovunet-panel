@@ -27,24 +27,30 @@ type standbyTransportFixture struct {
 	account,node,dir string
 }
 
-func makeStandbyTransportFixture(t *testing.T,dir string) standbyTransportFixture {
+func makeStandbyTransportFixture(t *testing.T,dir string,transportPins ...ssh.PublicKey) standbyTransportFixture {
 	t.Helper()
 	pub,key,err:=ed25519.GenerateKey(rand.Reader)
 	if err!=nil {t.Fatal(err)}
-	standby,ack,err:=ed25519.GenerateKey(rand.Reader)
-	if err!=nil {t.Fatal(err)}
 	other,_,err:=ed25519.GenerateKey(rand.Reader)
 	if err!=nil {t.Fatal(err)}
-	identity,err:=age.GenerateX25519Identity()
-	if err!=nil {t.Fatal(err)}
+	var transport ssh.PublicKey
+	if len(transportPins)==1 {
+		transport=transportPins[0]
+	} else if len(transportPins)==0 {
+		transportPub,_,e:=ed25519.GenerateKey(rand.Reader)
+		if e!=nil {t.Fatal(e)}
+		transport,e=ssh.NewPublicKey(transportPub)
+		if e!=nil {t.Fatal(e)}
+	} else {t.Fatal("expected at most one fixture transport pin")}
 	if err=os.MkdirAll(dir,0700);err!=nil {t.Fatal(err)}
 	if err=os.Chmod(dir,0700);err!=nil {t.Fatal(err)}
-	for name,data:=range map[string][]byte{"controller.pub":pub,"age.key":[]byte(identity.String()+"\n"),"ack.key":ack.Seed()} {
-		if err=os.WriteFile(filepath.Join(dir,name),data,0600);err!=nil {t.Fatal(err)}
-	}
-	store:=filepath.Join(dir,"store")
-	if err=os.Mkdir(store,0700);err!=nil {t.Fatal(err)}
-	if err=InitStandbyStore(store,pub,identity,standby);err!=nil {t.Fatal(err)}
+	pins,err:=ProvisionStandbyReceiver(dir,pub,transport)
+	if err!=nil {t.Fatal(err)}
+	identityRaw,err:=os.ReadFile(filepath.Join(dir,"age.key"))
+	if err!=nil {t.Fatal(err)}
+	identity,err:=age.ParseX25519Identity(strings.TrimSpace(string(identityRaw)))
+	if err!=nil||identity.Recipient().String()!=pins.Recipient {t.Fatal("fixture recipient pin mismatch",err)}
+	standby:=ed25519.PublicKey(pins.ACKPublicKey)
 	l:=&Ledger{Version:1,Controller:BindingID(pub)}
 	n:=Node{ID:ID(),Host:"192.0.2.1",Port:22,SSHKey:"/fixture/key",KnownHosts:"/fixture/known_hosts",PublicKey:other}
 	if err=l.AddNode(n);err!=nil {t.Fatal(err)}
@@ -119,8 +125,8 @@ func TestStandbyRestrictedOpenSSHFixture(t *testing.T) {
 		if e!=nil || e2!=nil || own==init {t.Fatal("fixture is not isolated")}
 	}
 	t.Setenv("TMPDIR","/root") // All primary fixture state is on the isolated tmpfs.
-	f:=makeStandbyTransportFixture(t,StandbyReceiverDirectory)
 	signer:=standbyFixtureSSHKey(t,"/root/standby-transport")
+	f:=makeStandbyTransportFixture(t,StandbyReceiverDirectory,signer.PublicKey())
 	host:=standbyFixtureSSHKey(t,"/root/standby-host").PublicKey()
 	wrongHost:=standbyFixtureSSHKey(t,"/root/standby-wrong-host").PublicKey()
 	wrongSigner:=standbyFixtureSSHKey(t,"/root/standby-wrong-key")
