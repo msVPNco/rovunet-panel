@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"golang.org/x/sys/unix"
@@ -234,6 +235,7 @@ func AcceptStandbyCheckpoint(dir string,wire []byte,controller ed25519.PublicKey
 	if err!=nil {return nil,err}
 	if sequence==current.Sequence && previous==current.Previous && cp.Digest==current.Digest && pending==nil {
 		if err=f.Sync();err!=nil {return nil,err}
+		if err=writeStandbyDaily(f,current,ackKey,time.Now());err!=nil{return nil,err}
 		return current.ACK,nil
 	}
 	if current.Sequence==^uint64(0) || sequence!=current.Sequence+1 || previous!=current.Digest {
@@ -256,6 +258,7 @@ func AcceptStandbyCheckpoint(dir string,wire []byte,controller ed25519.PublicKey
 	d:=int(f.Fd())
 	if err=unix.Renameat(d,standbyPendingName,d,standbyStateName);err!=nil {return nil,err}
 	if err=f.Sync();err!=nil {return nil,err}
+	if err=writeStandbyDaily(f,pending,ackKey,time.Now());err!=nil{return nil,err}
 	return pending.ACK,nil
 }
 

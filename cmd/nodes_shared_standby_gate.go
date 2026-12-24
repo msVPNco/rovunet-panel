@@ -40,7 +40,7 @@ type managerStandbyProfile struct{
 // outside this local guard; activation/fencing still require separate proof.
 func managerStandbyPresence(dir string)(bool,error){
 	present:=false
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey}{
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName}{
 		if _,err:=os.Lstat(filepath.Join(dir,name));err==nil{present=true}else if !os.IsNotExist(err){return false,err}
 	}
 	return present,nil

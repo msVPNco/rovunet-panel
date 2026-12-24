@@ -10,12 +10,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"filippo.io/age"
 	"golang.org/x/sys/unix"
 )
 
 const PrimaryStandbyDirectoryName = "standby-primary"
+const PrimaryStandbyFreezeName = "standby-primary.frozen"
 const primaryHeadName = "head.json"
 const primaryPendingName = "transaction.json"
 const primaryACKName = "ack.json"
@@ -185,6 +187,7 @@ func (p PrimaryReplica) Init(dir string)error{
 	a,err:=p.open(dir)
 	if err!=nil{return err}
 	defer a.close()
+	if err=primaryRequireUnfrozen(a);err!=nil{return err}
 	if err=a.manager.Sync();err!=nil{return err}
 	if r,_,err:=p.readPending(a);err!=nil || r!=nil{return errors.New("primary standby recovery required")}
 	if ack,err:=primaryReadACK(a);err!=nil || ack!=nil{return errors.New("primary standby ACK recovery required")}
@@ -282,6 +285,7 @@ func (p PrimaryReplica) Recover(ctx context.Context,dir string)error{
 	a,err:=p.open(dir)
 	if err!=nil{return err}
 	defer a.close()
+	if err=primaryRequireUnfrozen(a);err!=nil{return err}
 	h,headACK,err:=p.readHead(a)
 	if err!=nil{return err}
 	r,b,err:=p.readPending(a)
@@ -301,6 +305,7 @@ func (p PrimaryReplica) Commit(ctx context.Context,dir string,before,next *Ledge
 	a,err:=p.open(dir)
 	if err!=nil{return err}
 	defer a.close()
+	if err=primaryRequireUnfrozen(a);err!=nil{return err}
 	if err=ctx.Err();err!=nil{return err}
 	// The planning caller supplies the exact old immutable ledger it read
 	// under the coordinator lock; stale plans cannot replace newer state.
@@ -316,23 +321,90 @@ func (p PrimaryReplica) Commit(ctx context.Context,dir string,before,next *Ledge
 	return p.resume(ctx,a,h,headACK,r,b)
 }
 
-// ReadCommitted is a read-only publication gate. Until the first verified
-// checkpoint, and during any pending transaction, fail closed. Inspection
-// reads the exact local ledger and head under the same descriptor locks.
+// PrimaryStandbyPosition is deliberately metadata only, not a fencing token.
+// The commitment is authenticated by both pinned parties.
+type PrimaryStandbyPosition struct {
+ Sequence uint64
+ Digest string
+ Frozen bool
+ LocalCommitTime time.Time
+}
+const primaryFreezePurpose = "rovunet/coordinator-standby-planned-freeze/v1"
+type primaryFreezeBody struct{
+ Version int `json:"version"`
+ Purpose string `json:"purpose"`
+ Pins standbyPins `json:"pins"`
+ Sequence uint64 `json:"sequence"`
+ Digest string `json:"digest"`
+ LedgerSHA string `json:"ledger_sha256"`
+}
+
+func primaryRequireUnfrozen(a *primaryAccess)error{
+ var st unix.Stat_t
+ if err:=unix.Fstatat(int(a.manager.Fd()),PrimaryStandbyFreezeName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
+  return errors.New("primary is frozen or freeze marker unavailable")
+ }
+ return nil
+}
+func (p PrimaryReplica) committedHead(a *primaryAccess)(primaryHeadBody,error){
+ h,_,err:=p.readHead(a)
+ if err!=nil{return h,err}
+ if h.Sequence==0||h.LedgerSHA!=a.localSHA{return h,errors.New("primary standby has no matching committed checkpoint")}
+ for _,name:=range []string{primaryPendingName,primaryACKName}{
+  var st unix.Stat_t
+  if err=unix.Fstatat(int(a.journal.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
+   return h,errors.New("primary standby transaction recovery required")
+  }
+ }
+ return h,nil
+}
+func primaryFrozen(a *primaryAccess,h primaryHeadBody)(bool,error){
+ raw,err:=readStandbyFileLimit(a.manager,PrimaryStandbyFreezeName,16384)
+ if errors.Is(err,unix.ENOENT){return false,nil}
+ if err!=nil{return true,err}
+ var env standbyEnvelope
+ expected,err:=json.Marshal(primaryFreezeBody{Version:1,Purpose:primaryFreezePurpose,Pins:a.pins,Sequence:h.Sequence,Digest:h.Digest,LedgerSHA:h.LedgerSHA})
+ if err!=nil||!standbyCanonical(raw,&env)||!bytes.Equal(env.Body,expected)||!ed25519.Verify(a.pub,env.Body,env.Signature){
+  return true,errors.New("invalid or stale planned freeze marker")
+ }
+ return true,nil
+}
+
+// ReadCommitted gates live publication. A frozen primary is not a live reader.
 func (p PrimaryReplica) ReadCommitted(dir string)(*Ledger,error){
-	a,err:=p.open(dir)
-	if err!=nil{return nil,err}
-	defer a.close()
-	h,_,err:=p.readHead(a)
-	if err!=nil{return nil,err}
-	if h.Sequence==0 || h.LedgerSHA!=a.localSHA{return nil,errors.New("primary standby has no matching committed checkpoint")}
-	// A pending name of any type prevents publication; do not read a large
-	// staged candidate or perform disk I/O beyond the authenticated head/ledger.
-	for _,name:=range []string{primaryPendingName,primaryACKName}{
-		var st unix.Stat_t
-		if err=unix.Fstatat(int(a.journal.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
-			return nil,errors.New("primary standby transaction recovery required")
-		}
-	}
-	return a.localLedger,nil
+ a,err:=p.open(dir);if err!=nil{return nil,err};defer a.close()
+ if err=primaryRequireUnfrozen(a);err!=nil{return nil,err}
+ if _,err=p.committedHead(a);err!=nil{return nil,err}
+ return a.localLedger,nil
+}
+
+// Position verifies both the exact ACK and the optional durable freeze marker.
+// It does not expose credentials or grant authority.
+func (p PrimaryReplica) Position(dir string)(PrimaryStandbyPosition,error){
+ a,err:=p.open(dir);if err!=nil{return PrimaryStandbyPosition{},err};defer a.close()
+ h,err:=p.committedHead(a);if err!=nil{return PrimaryStandbyPosition{},err}
+ frozen,err:=primaryFrozen(a,h);if err!=nil{return PrimaryStandbyPosition{},err}
+ var st unix.Stat_t
+ if err=unix.Fstatat(int(a.journal.Fd()),primaryHeadName,&st,unix.AT_SYMLINK_NOFOLLOW);err!=nil{return PrimaryStandbyPosition{},err}
+ return PrimaryStandbyPosition{Sequence:h.Sequence,Digest:h.Digest,Frozen:frozen,LocalCommitTime:time.Unix(st.Mtim.Sec,st.Mtim.Nsec).UTC()},nil
+}
+
+// Freeze performs a final synchronous checkpoint and publishes an irreversible
+// local stop marker under the caller's manager write.lock. It is not proof of
+// old-host destruction, provider fencing or transfer of the signing key.
+func (p PrimaryReplica) Freeze(ctx context.Context,dir string)error{
+ a,err:=p.open(dir);if err!=nil{return err};defer a.close()
+ h,err:=p.committedHead(a);if err!=nil{return err}
+ frozen,err:=primaryFrozen(a,h);if err!=nil{return err}
+ if frozen{return a.manager.Sync()}
+ if err=ctx.Err();err!=nil{return err}
+ // Publish an exact new checkpoint before writing the stop marker. If
+ // delivery fails, the pending transaction remains; no freeze success.
+ _,ack,err:=p.readHead(a);if err!=nil{return err}
+ r,b,err:=p.stage(a,h,a.localLedger);if err!=nil{return err}
+ if err=p.resume(ctx,a,h,ack,r,b);err!=nil{return err}
+ h,err=p.committedHead(a);if err!=nil{return err}
+ body,err:=json.Marshal(primaryFreezeBody{Version:1,Purpose:primaryFreezePurpose,Pins:a.pins,Sequence:h.Sequence,Digest:h.Digest,LedgerSHA:h.LedgerSHA});if err!=nil{return err}
+ raw,err:=json.Marshal(standbyEnvelope{Body:body,Signature:ed25519.Sign(p.Controller,body)});if err!=nil{return err}
+ return publishStandbyRaw(a.manager,PrimaryStandbyFreezeName,raw,false)
 }

@@ -122,6 +122,18 @@ func saveManagerContext(ctx context.Context,dir string,l *sharedquota.Ledger)err
  if e=validateManagerStandbyLedger(dir,l);e!=nil{return e}
  return p.Commit(ctx,dir,before,l)
 }
+// saveManagerWhenChanged is only for observations / internal no-op plans.
+// The initial sync barrier and every mutating node request retain the
+// unconditional exact durable replication barrier.
+func saveManagerWhenChanged(ctx context.Context,dir string,l *sharedquota.Ledger)error{
+ on,e:=managerStandbyPresence(dir);if e!=nil{return e}
+ if !on{return saveManagerContext(ctx,dir,l)}
+ before,_,e:=loadManager(dir);if e!=nil{return e}
+ old,e:=json.Marshal(before);if e!=nil{return e};next,e:=json.Marshal(l);if e!=nil{return e}
+ if bytes.Equal(old,next){return nil}
+ return saveManagerContext(ctx,dir,l)
+}
+
 func managerEdit(dir string,fn func(*sharedquota.Ledger)error)error{
  release,e:=lockDirectory(dir);if e!=nil{return e};defer release()
  l,_,e:=loadManagerForMutation(context.Background(),dir);if e!=nil{return e};if e=fn(l);e!=nil{return e};return saveManager(dir,l)
@@ -161,7 +173,7 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
  if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
  record:=func(id string,ready bool)error{
   if e:=l.RecordHealth(id,ready,time.Now());e!=nil{return e}
-  return saveManagerContext(ctx,dir,l)
+  return saveManagerWhenChanged(ctx,dir,l)
  }
  // Check the actual pinned node before assigning or refreshing a grant.
  for i:=range l.Nodes{
@@ -171,13 +183,15 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
   if e!=nil{problems=append(problems,fmt.Errorf("node %s readiness unavailable",n.ID))}
   if e=record(n.ID,e==nil);e!=nil{return e}
  }
- if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerWhenChanged(ctx,dir,l);e!=nil{return e}
  for i:=range l.Accounts{
   for j:=range l.Accounts[i].Grants{
    if ctx.Err()!=nil{return ctx.Err()}
    a:=&l.Accounts[i];g:=&a.Grants[j]
    if g.State=="closed"{continue}
    q,e:=l.Request(a.ID,g.Grant.ID,time.Now());if e!=nil{return e}
+   // Even inspect can complete an earlier node closure. Keep every
+   // agent request synchronous, including unchanged ledger bytes.
    if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
    n:=l.Node(q.Grant.Node)
    // An unverifiable local partition must not open even an already
@@ -196,7 +210,7 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
    if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
   }
  }
- if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerWhenChanged(ctx,dir,l);e!=nil{return e}
  return errors.Join(problems...)
 }
 func subscriptionHandler(dir string)http.Handler{
@@ -258,7 +272,12 @@ func runSharedSync(ctx context.Context, interval time.Duration, sync func(contex
  }
 }
 func serveShared(ctx context.Context,dir,listen string)error{
- return serveSharedUsing(ctx,dir,listen,time.Minute,func(c context.Context)error{return reconcile(c,dir,sshNode)},func(message string){fmt.Fprintln(os.Stderr,message)})
+ on,e:=managerStandbyPresence(dir);if e!=nil{return e}
+ interval:=time.Minute
+ // Keep strictly inside the existing five-minute readiness TTL. Slow
+ // sweeps can still expire routes; never extend that security bound.
+ if on{interval=4*time.Minute}
+ return serveSharedUsing(ctx,dir,listen,interval,func(c context.Context)error{return reconcile(c,dir,sshNode)},func(message string){fmt.Fprintln(os.Stderr,message)})
 }
 func serveSharedUsing(ctx context.Context,dir,listen string,interval time.Duration,sync func(context.Context)error,report func(string))error{
  addr,e:=net.ResolveTCPAddr("tcp",listen);if e!=nil||addr.IP==nil||!addr.IP.IsLoopback()||addr.Port==0{return errors.New("only an explicit loopback address and port are allowed")}
@@ -402,7 +421,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true))
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true),newStandbyStatusCommand(&dir),newStandbyFreezePreviewCommand(&dir))
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}

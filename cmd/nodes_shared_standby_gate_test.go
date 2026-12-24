@@ -28,7 +28,7 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
 	// Each marker independently prevents fallback, even if malformed.
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey}{
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
@@ -147,6 +147,12 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	a=got.Account(id);ra:=remote().Account(id)
 	if a.Token!=token||a.Period!=period||a.AvailableGB()!=8||a.Confirmed()!=2*sharedquota.GiB||a.Allocation(gid).State!="closed"||closes!=1||
 		ra.AvailableGB()!=a.AvailableGB()||ra.Confirmed()!=a.Confirmed(){t.Fatal("signed final receipt recovery or escrow incorrect")}
+	// Final acknowledged checkpoint and durable local planned freeze.
+	if e=freezeManagerPreview(ctx,dir);e!=nil{t.Fatal(e)}
+	pos,e:=p.Position(dir);if e!=nil||!pos.Frozen{t.Fatal("freeze not committed",e)}
+	if remote().Account(id).AvailableGB()!=8||httpStatus()!=503{t.Fatal("freeze lost escrow or exposed old publication")}
+	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("frozen mutation ran");return nil});e==nil{t.Fatal("frozen manager mutation accepted")}
+	if e=reconcile(ctx,dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("frozen reconcile reached node");return nil,nil});e==nil{t.Fatal("frozen reconcile accepted")}
 	// A mismatched signed host/key profile or missing marker cannot disable HA.
 	if e=os.Rename(filepath.Join(dir,managerStandbyProfileName),filepath.Join(dir,"fixture-profile.old"));e!=nil{t.Fatal(e)}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran with missing profile");return nil});e==nil{t.Fatal("missing profile silently disabled standby")}
