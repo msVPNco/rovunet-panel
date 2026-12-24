@@ -43,6 +43,28 @@ AllowAgentForwarding yes
 PermitTTY yes
 LogLevel ERROR
 CFG
+if [[ ${4:-} == dedicated ]]; then
+  # Synthetic account and SSH configuration visible only inside this mount
+  # namespace. No host account, authorized_keys or sshd change.
+  if getent passwd rovunet-standby >/dev/null || getent passwd 61993 >/dev/null || getent group 61993 >/dev/null; then exit 1; fi
+  { cat /etc/passwd; printf '%s\n' 'rovunet-standby:x:61993:61993:Fixture standby:/var/lib/rovunet/standby-home:/bin/sh'; } >/root/fixture-passwd
+  { cat /etc/group; printf '%s\n' 'rovunet-standby:x:61993:'; } >/root/fixture-group
+  { cat /etc/shadow; printf '%s\n' 'rovunet-standby:x:20000:0:99999:7:::'; } >/root/dedicated-shadow
+  chmod 644 /root/fixture-passwd /root/fixture-group
+  chmod 600 /root/dedicated-shadow
+  mount --bind /root/fixture-passwd /etc/passwd
+  mount --bind /root/fixture-group /etc/group
+  mount --bind /root/dedicated-shadow /etc/shadow
+  mount -t tmpfs -o mode=0755,size=4m tmpfs /etc/ssh
+  install -d -m 0755 /var/lib/rovunet /var/lib/rovunet/standby-home
+  install -d -m 0700 -o 61993 -g 61993 /var/lib/rovunet/standby-receiver
+  cat >>/root/sshd_config <<'CFG'
+Match User rovunet-standby
+    AuthorizedKeysFile /etc/ssh/rovunet-standby-authorized_keys
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+CFG
+fi
 /usr/sbin/sshd -t -f /root/sshd_config
 /usr/sbin/sshd -D -e -f /root/sshd_config >/root/sshd.log 2>&1 &
 pid=$!
