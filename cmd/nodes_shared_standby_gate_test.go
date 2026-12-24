@@ -154,7 +154,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("frozen mutation ran");return nil});e==nil{t.Fatal("frozen manager mutation accepted")}
 	if e=reconcile(ctx,dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("frozen reconcile reached node");return nil,nil});e==nil{t.Fatal("frozen reconcile accepted")}
 	// Actual restricted OpenSSH terminal seal after planned freeze.
-	successor,_,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	successor,successorKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
 	auth(false)
 	if e=handoverManagerPreview(ctx,dir,successor);e==nil{t.Fatal("disconnected standby sealed handover")}
 	pos,e=p.Position(dir);if e!=nil||!pos.HandoverPrepared||pos.HandoverSealed{t.Fatal("queued handover proof was lost",e)}
@@ -164,6 +164,43 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if remote().Account(id).AvailableGB()!=8||httpStatus()!=503{t.Fatal("handover lost escrow or reactivated old feed")}
 	next,digest,e:=sharedquota.SealStandbyCheckpoint(remote(),key,identity.Recipient(),pos.Sequence+1,pos.Digest);if e!=nil{t.Fatal(e)}
 	if _,e=p.Deliver(ctx,pos.Sequence+1,pos.Digest,digest,next);e==nil{t.Fatal("sealed standby accepted further checkpoint")}
+	// The production agent dispatch now enforces a durable node-local fence.
+	// Use the exact terminal checkpoint received over real SSH above. Node
+	// transport remains in-process, holding the same write.lock as nodes agent.
+	cp,proof,e:=sharedquota.ReadSealedStandbyHandover(filepath.Join(replica,"store"),pub,identity,ackPub)
+	if e!=nil{t.Fatal(e)}
+	now:=time.Now()
+	fence,e:=sharedquota.NewNodeFenceRequest(proof,pub,node.ID,successorKey,now);if e!=nil{t.Fatal(e)}
+	readyCalls:=0
+	dispatch:=func(raw []byte)([]byte,error){
+		t.Helper()
+		u,err:=lockDirectory(nd);if err!=nil{t.Fatal(err)};defer u()
+		return executeSharedNodeAgent(nd,node.ID,pub,nk,raw,m,func()error{readyCalls++;return nil},now)
+	}
+	q:=sharedquota.ReadyRequest{Version:1,Kind:"readiness",Nonce:sharedquota.ID(),Issued:now.Unix(),Controller:l.Controller,Node:node.ID}
+	oldReady,e:=sharedquota.Sign(q,key);if e!=nil{t.Fatal(e)}
+	if _,e=dispatch(fence);e==nil{t.Fatal("untrusted standby fenced node")}
+	if r,e:=dispatch(oldReady);e!=nil||sharedquota.VerifyReadyReport(r,np,q)!=nil||readyCalls!=1{t.Fatal("rejected fence disrupted old agent",e)}
+	u,e:=lockDirectory(nd);if e!=nil{t.Fatal(e)}
+	e=sharedquota.PinNodeStandby(nd,pub,node.ID,identity.Recipient(),ackPub);u();if e!=nil{t.Fatal(e)}
+	receipt,e:=dispatch(fence);if e!=nil{t.Fatal(e)}
+	if e=sharedquota.VerifyAllNodeFences(cp.Ledger,proof,pub,map[string]sharedquota.NodeFenceEvidence{node.ID:{Request:fence,Receipt:receipt}},now);e!=nil{t.Fatal(e)}
+	// Old and successor credentials must not issue regular agent commands.
+	var newGrant=sharedquota.Grant{ID:sharedquota.ID(),Controller:l.Controller,Node:node.ID,Account:id,Period:period,GB:1,Expires:now.Add(time.Hour).Unix()}
+	for _,signer:=range []ed25519.PrivateKey{key,successorKey}{
+		q.Controller=sharedquota.BindingID(signer.Public().(ed25519.PublicKey))
+		ready,e:=sharedquota.Sign(q,signer);if e!=nil{t.Fatal(e)}
+		if _,e=dispatch(ready);e==nil{t.Fatal("fenced node returned regular readiness")}
+		newGrant.Controller=q.Controller
+		for _,action:=range []string{"open","inspect","close"}{
+			raw,e:=sharedquota.Sign(sharedquota.Request{Version:1,Action:action,Nonce:sharedquota.ID(),Issued:now.Unix(),Grant:newGrant},signer);if e!=nil{t.Fatal(e)}
+			if _,e=dispatch(raw);e==nil{t.Fatal("regular command accepted after fence",action)}
+		}
+	}
+	if readyCalls!=1{t.Fatal("fenced readiness reached runtime")}
+	if r,e:=j.Load(newGrant.ID);e!=nil||r!=nil{t.Fatal("fenced requests caused a journal effect",e)}
+	if r,e:=j.Load(gid);e!=nil||r==nil||r.Final==nil||r.Final.Confirmed!=2*sharedquota.GiB{t.Fatal("node fence changed final usage receipt",e)}
+	if remote().Account(id).AvailableGB()!=8{t.Fatal("fence changed escrow")}
 	// A mismatched signed host/key profile or missing marker cannot disable HA.
 	if e=os.Rename(filepath.Join(dir,managerStandbyProfileName),filepath.Join(dir,"fixture-profile.old"));e!=nil{t.Fatal(e)}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran with missing profile");return nil});e==nil{t.Fatal("missing profile silently disabled standby")}

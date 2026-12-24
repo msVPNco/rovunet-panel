@@ -316,6 +316,9 @@ func sharedNodesCommand()*cobra.Command{
   pub,e:=base64.StdEncoding.DecodeString(controllerKey);if e!=nil||len(pub)!=32{return errors.New("valid coordinator public key required")}
   cfg,e:=config.Load();if e!=nil||!federation.ID(cfg.ServerID){return errors.New("node identity unavailable")}
   unlock,e:=lockDirectory(nodeRoot);if e!=nil{return e};defer unlock()
+  // Never reset a node with any planned standby trust or authority fence.
+  if e=sharedquota.RequireNodeUnfenced(nodeRoot);e!=nil{return e}
+  if _,e=os.Lstat(filepath.Join(nodeRoot,sharedquota.NodeStandbyPinName));!os.IsNotExist(e){return errors.New("node standby trust already pinned; node-init is blocked")}
   // Never replace a pinned coordinator or a signing identity.
   pin:=filepath.Join(nodeRoot,"controller.pub")
   if _,e=os.Lstat(pin);os.IsNotExist(e){if e=privateCreate(pin,pub);e!=nil{return e}}else if e!=nil{return e}else{
@@ -335,12 +338,10 @@ func sharedNodesCommand()*cobra.Command{
   pub,e:=privateRead(filepath.Join(nodeRoot,"controller.pub"),32);if e!=nil{return e}
   key,e:=readSeed(filepath.Join(nodeRoot,"node.key"));if e!=nil{return e}
   raw,e:=io.ReadAll(io.LimitReader(c.InOrStdin(),sharedquota.MaxWire+1));if e!=nil{return e}
-  if q,e:=sharedquota.VerifyReadyRequest(raw,ed25519.PublicKey(pub),cfg.ServerID,time.Now());e==nil{
-   b,e:=sharedquota.ReadyReply(q,key,func()error{return (handlers.FederatedNode{Cfg:cfg}).CheckReadiness(c.Context(),q.Node)});if e!=nil{return e};_,e=c.OutOrStdout().Write(b);return e
-  }
-  q,e:=sharedquota.VerifyRequest(raw,ed25519.PublicKey(pub),cfg.ServerID,time.Now());if e!=nil{return e}
-  r,e:=sharedquota.Execute(fileJournal{nodeRoot},handlers.FederatedNode{Cfg:cfg},q,time.Now());if e!=nil{return e}
-  b,e:=sharedquota.Sign(r,key);if e!=nil{return e};_,e=c.OutOrStdout().Write(b);return e
+  reply,e:=executeSharedNodeAgent(nodeRoot,cfg.ServerID,ed25519.PublicKey(pub),key,raw,handlers.FederatedNode{Cfg:cfg},func()error{
+   return (handlers.FederatedNode{Cfg:cfg}).CheckReadiness(c.Context(),cfg.ServerID)
+  },time.Now());if e!=nil{return e}
+  _,e=c.OutOrStdout().Write(reply);return e
  }}
  var n sharedquota.Node;var nodeKey string;var enrollReady bool
  enroll:=&cobra.Command{Use:"enroll",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
@@ -421,7 +422,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true),newStandbyStatusCommand(&dir),newStandbyFreezePreviewCommand(&dir),newStandbyHandoverPreviewCommand(&dir))
+ group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true),newStandbyStatusCommand(&dir),newStandbyFreezePreviewCommand(&dir),newStandbyHandoverPreviewCommand(&dir),newNodeStandbyPinPreviewCommand())
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}
