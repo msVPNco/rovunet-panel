@@ -156,7 +156,20 @@ func (e *SuccessorEpoch) SendCheckpoint(ctx context.Context,peer StandbySSHPeer,
  return append([]byte(nil),out.buf.Bytes()...),nil
 }
 
-const SuccessorNodeCommand = "/usr/local/bin/rovunet nodes agent"
+const SuccessorNodeCommand = "/usr/local/bin/rovunet nodes standby-successor-agent"
+const successorNodeForcedCommand = "/usr/bin/timeout --signal=KILL 300s " + SuccessorNodeCommand
+
+func SuccessorNodeAuthorizedKeyLine(key ssh.PublicKey)(string,error){
+ if key==nil||key.Type()!=ssh.KeyAlgoED25519{return "",errors.New("successor node requires dedicated Ed25519 SSH key")}
+ canonical,e:=ssh.ParsePublicKey(key.Marshal())
+ if e!=nil||canonical.Type()!=ssh.KeyAlgoED25519{return "",errors.New("invalid successor node SSH key")}
+ return `restrict,command="`+successorNodeForcedCommand+`" `+string(ssh.MarshalAuthorizedKey(canonical)),nil
+}
+
+// Keep the old manager SSH capability distinct from the successor.
+func IsSuccessorNodeFrame(raw []byte)bool{
+ return IsNodeFenceRequest(raw)||IsNodePrepareRequest(raw)||IsNodeActivationRequest(raw)||IsNodeEpochReadyRequest(raw)||IsNodeEpochGrantRequest(raw)
+}
 
 // Only the new epoch capability is sent; never reuse an old controller
 // private key or fall back to password/ambient SSH configuration.

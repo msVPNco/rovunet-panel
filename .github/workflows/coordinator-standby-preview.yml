@@ -35,5 +35,6 @@ jobs:
       - name: Exercise coordinator mutation gate with standby and SQLite node fixture
         run: |
           go test -c ./cmd -o "${RUNNER_TEMP}/standby-manager-fixture.test"
-          "${RUNNER_TEMP}/standby-manager-fixture.test" -test.run '^(TestSharedQuotaStandbyPartialMarkerFailsClosed|TestSharedQuotaCoordinatorTwoDurableNodes|TestSharedQuotaOccupiedListenerDoesNotSync)$' -test.v
+          "${RUNNER_TEMP}/standby-manager-fixture.test" -test.run '^(TestSharedQuotaStandbyPartialMarkerFailsClosed|TestSharedQuotaCoordinatorTwoDurableNodes|TestSharedQuotaOccupiedListenerDoesNotSync|TestCandidatePeerCustody)$' -test.v
           sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-standby-openssh-fixture.sh "${RUNNER_TEMP}/standby-fixture-rovunet" "${RUNNER_TEMP}/standby-manager-fixture.test" '^TestSharedQuotaStandbyCoordinatorGateOpenSSH$'
+          sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-standby-openssh-fixture.sh "${RUNNER_TEMP}/standby-fixture-rovunet" "${RUNNER_TEMP}/standby-manager-fixture.test" '^TestSuccessorNodeTransportOpenSSH$' node-custody

@@ -32,7 +32,7 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
 	// Each marker independently prevents fallback, even if malformed.
-	for _,name:=range []string{managerStandbySetupName,managerStandbySetupReadyName,managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
+	for _,name:=range []string{managerStandbySetupName,managerStandbySetupReadyName,managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorTransportKey+candidatePeerSealSuffix,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}

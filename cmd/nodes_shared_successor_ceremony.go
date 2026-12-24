@@ -163,6 +163,10 @@ func readCandidateCeremony(ctx context.Context,dir,receiver string,requireSeal b
   if !federation.ID(id)||pin.User!="root"{return nil,errors.New("invalid candidate node pin")}
   p,x:=readSuccessorPeer(dir,managerSuccessorNodePrefix+id+".key",pin);if x!=nil{return nil,x};runtime.nodes[id]=p
  }
+ if local{
+  if e=verifyCandidatePeerSeal(dir,managerSuccessorTransportKey,replica.Signer.PublicKey(),key);e!=nil{return nil,e}
+  for id,p:=range runtime.nodes{if e=verifyCandidatePeerSeal(dir,managerSuccessorNodePrefix+id+".key",p.Signer.PublicKey(),key);e!=nil{return nil,e}}
+ }
  if e=runtime.validate(dir,cp.Ledger);e!=nil{return nil,e}
  protected[string(replica.HostKey.Marshal())]=true
  for _,p:=range runtime.nodes{protected[string(p.HostKey.Marshal())]=true}
@@ -282,7 +286,7 @@ func bootstrapCandidate(ctx context.Context,dir,receiver string,prepare,activate
   if e=j.ActivateNodeAuthority(c.runtime.dir,ev,time.Now());e!=nil{return e}
  }
  if e=j.CheckOperationalAuthority(c.runtime.dir);e!=nil{return e}
- profile:=managerSuccessorProfile{Version:1,Purpose:managerSuccessorPurpose,Old:c.old,Proof:c.proof,Certificate:cert,GenesisDigest:digest,GenesisACK:ack,Recipient:c.plan.Recipient,ACK:c.ack,Replica:c.plan.Replica,Nodes:c.plan.Nodes}
+ profile:=managerSuccessorProfile{Version:1,Purpose:managerSuccessorPurpose,Old:c.old,Proof:c.proof,Certificate:cert,GenesisDigest:digest,GenesisACK:ack,Recipient:c.plan.Recipient,ACK:c.ack,Replica:c.plan.Replica,Nodes:c.plan.Nodes,TransportSealed:c.plan.OldReceiver!=nil}
  raw,e:=sharedquota.Sign(profile,c.key);if e!=nil{return e}
  return candidatePut(dir,managerSuccessorProfileName,raw)
 }

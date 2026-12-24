@@ -25,7 +25,6 @@ import (
 
  "github.com/msVPNco/rovunet-panel/internal/config"
  "github.com/msVPNco/rovunet-panel/internal/federation"
- "github.com/msVPNco/rovunet-panel/internal/handlers"
  "github.com/msVPNco/rovunet-panel/internal/safefile"
  "github.com/msVPNco/rovunet-panel/internal/sharedquota"
  "github.com/spf13/cobra"
@@ -360,17 +359,8 @@ func sharedNodesCommand()*cobra.Command{
   fmt.Fprintln(c.OutOrStdout(),"node_id:",cfg.ServerID,"public_key:",base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)));return nil
  }}
  nodeInit.Flags().StringVar(&controllerKey,"controller-key","","Pinned coordinator public key (Base64)");_ = nodeInit.MarkFlagRequired("controller-key")
- agent:=&cobra.Command{Use:"agent",Hidden:true,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
-  unlock,e:=lockDirectory(nodeRoot);if e!=nil{return e};defer unlock()
-  cfg,e:=config.Load();if e!=nil{return e}
-  pub,e:=privateRead(filepath.Join(nodeRoot,"controller.pub"),32);if e!=nil{return e}
-  key,e:=readSeed(filepath.Join(nodeRoot,"node.key"));if e!=nil{return e}
-  raw,e:=io.ReadAll(io.LimitReader(c.InOrStdin(),sharedquota.MaxWire+1));if e!=nil{return e}
-  reply,e:=executeSharedNodeAgent(nodeRoot,cfg.ServerID,ed25519.PublicKey(pub),key,raw,handlers.FederatedNode{Cfg:cfg},func()error{
-   return (handlers.FederatedNode{Cfg:cfg}).CheckReadiness(c.Context(),cfg.ServerID)
-  },time.Now());if e!=nil{return e}
-  _,e=c.OutOrStdout().Write(reply);return e
- }}
+ agent:=newSharedNodeAgentCommand(false)
+ successorAgent:=newSharedNodeAgentCommand(true)
  var n sharedquota.Node;var nodeKey string;var enrollReady bool
  enroll:=&cobra.Command{Use:"enroll",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   pub,e:=base64.StdEncoding.DecodeString(nodeKey);if e!=nil||len(pub)!=32{return errors.New("invalid node public key")};n.PublicKey=pub
@@ -455,7 +445,7 @@ func sharedNodesCommand()*cobra.Command{
  auto.Flags().Int64Var(&autoChunk,"chunk-gb",0,"Maximum GiB per new grant")
  auto.Flags().BoolVar(&autoOff,"off",false,"Disable policy without releasing existing grants")
  _=auto.MarkFlagRequired("account")
- group.AddCommand(initManager,nodeInit,agent,enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true),newStandbyStatusCommand(&dir),newPrimaryStandbySetupCommand(&dir),newStandbyFreezePreviewCommand(&dir),newStandbyHandoverPreviewCommand(&dir),newNodeStandbyPinPreviewCommand(),newNodeSuccessorPinPreviewCommand(),newCandidateCeremonyCommand(&dir,"init"),newCandidateCeremonyCommand(&dir,"prepare"),newCandidateCeremonyCommand(&dir,"bootstrap"))
+ group.AddCommand(initManager,nodeInit,agent,successorAgent,newNodeSuccessorTransportAuthorizeCommand(),enroll,ready,newReadyLocalCommand(),newPrepareNativeConfigCommand(),newPrepareEmptyPoolCommand(),newPrepareNativeEngineCommand(),newStartNativeServicesCommand(),newOnboardReadyCommand(&dir),newOnboardNativeCommand(&dir),create,allocate,release,revoke,renew,sync,status,link,serve,auto,remove,newCoordinatorServiceCommand(&dir),newSharedSubscriptionPreflightCommand(&dir),newSharedSubscriptionActivationCommand(&dir,false),newSharedSubscriptionActivationCommand(&dir,true),newLegacyMigrationPlanCommand(&dir),newLegacyMigrationCommand(&dir,false),newLegacyMigrationCommand(&dir,true),newStandbyStatusCommand(&dir),newPrimaryStandbySetupCommand(&dir),newStandbyFreezePreviewCommand(&dir),newStandbyHandoverPreviewCommand(&dir),newNodeStandbyPinPreviewCommand(),newNodeSuccessorPinPreviewCommand(),newCandidateCeremonyCommand(&dir,"init"),newCandidateTransportCommand(&dir),newCandidateCeremonyCommand(&dir,"prepare"),newCandidateCeremonyCommand(&dir,"bootstrap"))
  return group
 }
 func init(){rootCmd.AddCommand(sharedNodesCommand())}

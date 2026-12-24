@@ -14,6 +14,19 @@ mount -t tmpfs -o mode=0755,size=64m tmpfs /var/lib
 mount -t tmpfs -o mode=0755,size=16m tmpfs /run
 ip link set lo up
 umask 077
+if [[ ${4:-} == node-custody ]]; then
+  # The actual node CLI reads /etc/rovunet/config.json. Give this fixture
+  # its own /etc; copy only public user/group lookup metadata required
+  # by sshd, and use synthetic shadow and a completely private config.
+  cp /etc/passwd /root/node-fixture-passwd
+  cp /etc/group /root/node-fixture-group
+  mount -t tmpfs -o mode=0755,size=16m tmpfs /etc
+  install -m 0644 /root/node-fixture-passwd /etc/passwd
+  install -m 0644 /root/node-fixture-group /etc/group
+  printf '%s\n' 'root:x:20000:0:99999:7:::' 'sshd:!:20000:0:99999:7:::' >/etc/shadow
+  printf '%s\n' 'passwd: files' 'group: files' 'shadow: files' 'hosts: files dns' >/etc/nsswitch.conf
+  install -d -m 0755 /etc/ssh /etc/rovunet
+fi
 mkdir -p /run/sshd /root/.ssh
 chmod 755 /run/sshd
 chmod 700 /root/.ssh
@@ -43,6 +56,14 @@ AllowAgentForwarding yes
 PermitTTY yes
 LogLevel ERROR
 CFG
+if [[ ${4:-} == node-custody ]]; then
+  cat >>/root/sshd_config <<'CFG'
+Match User root
+    AuthorizedKeysFile /root/.ssh/authorized_keys /etc/ssh/rovunet-successor-node-authorized_keys
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+CFG
+fi
 if [[ ${4:-} == dedicated ]]; then
   # Synthetic account and SSH configuration visible only inside this mount
   # namespace. No host account, authorized_keys or sshd change.

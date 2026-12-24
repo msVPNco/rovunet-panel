@@ -45,6 +45,7 @@ type managerSuccessorProfile struct {
  ACK []byte `json:"ack_public_key"`
  Replica successorPeerPin `json:"replica"`
  Nodes map[string]successorPeerPin `json:"nodes"`
+ TransportSealed bool `json:"transport_sealed,omitempty"`
 }
 type managerSuccessorRuntime struct {
  journal sharedquota.SuccessorEpochJournal
@@ -56,7 +57,7 @@ func managerSuccessorPresence(dir string)(bool,error){
  entries,e:=os.ReadDir(dir);if os.IsNotExist(e){return false,nil};if e!=nil{return false,e}
  for _,entry:=range entries{
   name:=entry.Name()
-  if name==managerSuccessorProfileName||name==managerSuccessorKey||name==managerSuccessorTransportKey||name==managerSuccessorJournalName||name==candidateCustodyName||name==candidateSealName||name==candidateCertName||name==candidateProofName||name==candidateOutboxName||name==candidateBootstrapName||strings.HasPrefix(name,managerSuccessorNodePrefix){return true,nil}
+  if name==managerSuccessorProfileName||name==managerSuccessorKey||name==managerSuccessorTransportKey||name==managerSuccessorTransportKey+candidatePeerSealSuffix||name==managerSuccessorJournalName||name==candidateCustodyName||name==candidateSealName||name==candidateCertName||name==candidateProofName||name==candidateOutboxName||name==candidateBootstrapName||strings.HasPrefix(name,managerSuccessorNodePrefix){return true,nil}
  }
  return false,nil
 }
@@ -97,6 +98,7 @@ func loadManagerSuccessor(dir string)(*managerSuccessorRuntime,error){
   k:=string(peer.Signer.PublicKey().Marshal());if used[k]{return errors.New("successor transport identities must be independent")};used[k]=true;return nil
  }
  if e=take(peer);e!=nil{return nil,e}
+ if p.TransportSealed{if e=verifyCandidatePeerSeal(dir,managerSuccessorTransportKey,peer.Signer.PublicKey(),key);e!=nil{return nil,e}}
  out:=&managerSuccessorRuntime{dir:filepath.Join(dir,managerSuccessorJournalName),nodes:map[string]sharedquota.StandbySSHPeer{},replica:peer}
  if st,x:=os.Lstat(out.dir);x!=nil||!st.IsDir()||st.Mode().Perm()!=0700{return nil,errors.New("successor journal missing or unsafe")}
  if e=secureDirectory(out.dir);e!=nil{return nil,e}
@@ -106,7 +108,9 @@ func loadManagerSuccessor(dir string)(*managerSuccessorRuntime,error){
  for id,pin:=range p.Nodes{
   if !federation.ID(id)||pin.User!="root"{return nil,errors.New("invalid successor node custody identity")}
   nodePeer,x:=readSuccessorPeer(dir,managerSuccessorNodePrefix+id+".key",pin);if x!=nil{return nil,x}
-  if x=take(nodePeer);x!=nil{return nil,x};out.nodes[id]=nodePeer
+  if x=take(nodePeer);x!=nil{return nil,x}
+  if p.TransportSealed{if x=verifyCandidatePeerSeal(dir,managerSuccessorNodePrefix+id+".key",nodePeer.Signer.PublicKey(),key);x!=nil{return nil,x}}
+  out.nodes[id]=nodePeer
  }
  if e=out.journal.CheckOperationalAuthority(out.dir);e!=nil{return nil,e}
  return out,nil
