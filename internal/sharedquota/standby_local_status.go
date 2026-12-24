@@ -6,6 +6,7 @@ import (
  "bytes"
  "crypto/ed25519"
  "errors"
+ "os"
  "path/filepath"
  "time"
 
