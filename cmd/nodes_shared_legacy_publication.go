@@ -133,6 +133,7 @@ func finishStagedLegacyCutover(ctx context.Context,dir,path,id,operation string,
  if runtime.check==nil||runtime.prove==nil{return errors.New("runtime proof required")}
  maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return e};defer maintenance()
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
+ if e=requireNoManagerStandby(dir);e!=nil{return e}
  j,e:=readLegacyCutover(dir);if e!=nil||j==nil||j.ConfigPath!=path||j.Stage.Operation!=operation{return errors.New("exact cutover journal required")}
  l,_,e:=loadManager(dir);if e!=nil{return e}
  a,e:=legacyPublicationAccount(l,j,id);if e!=nil{return e}

@@ -4,6 +4,7 @@ set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 panel=$(realpath "$1")
 testbin=$(realpath "$2")
+test_pattern=${3:-'^TestStandbyRestrictedOpenSSHFixture$'}
 [[ $EUID -eq 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" &&
    $(readlink /proc/self/ns/net) != "$(readlink /proc/1/ns/net)" ]]
 mount --make-rprivate /
@@ -51,8 +52,8 @@ for i in {1..50}; do
   if (echo >/dev/tcp/127.0.0.1/22222) 2>/dev/null; then break; fi
   sleep 0.1
 done
-if ! ROVUNET_ISOLATED_STANDBY_SSH=1 timeout 100s "$testbin" -test.run '^TestStandbyRestrictedOpenSSHFixture$' -test.v; then
+if ! ROVUNET_ISOLATED_STANDBY_SSH=1 timeout 100s "$testbin" -test.run "$test_pattern" -test.v; then
   cat /root/sshd.log >&2
   exit 1
 fi
-echo 'PASS actual restricted OpenSSH checkpoint/ACK, pins, retry, escrow and no shell/PTY/forwarding'
+echo "PASS isolated OpenSSH fixture: $test_pattern"

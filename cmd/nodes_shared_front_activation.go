@@ -50,6 +50,7 @@ func activatePreparedSharedFront(ctx context.Context,path,front,tag string,runti
  return sharedFrontHTTPProof{},errors.New("activation failed; previous front, configuration and HTTPS resources restored and verified")
 }
 func lockSharedFrontCLI(dir,tag string)(func(),error){
+ if e:=requireNoManagerStandby(dir);e!=nil{return nil,e}
  if dir!=managerRoot||config.ValidateTagName(tag)!=nil{return nil,errors.New("canonical installed coordinator and front tag required")}
  if e:=trustedCoordinatorExecutable();e!=nil{return nil,e}
  maintenance,e:=config.LockSharedFrontMaintenance(config.DefaultConfigFile,true);if e!=nil{return nil,e}

@@ -66,6 +66,7 @@ func prepareLegacyCutover(ctx context.Context,dir,path,id,operation string,local
  if !federation.ID(id)||!federation.ID(operation){return zero,errors.New("invalid cutover identity")}
  maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return zero,e};defer maintenance()
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return zero,e};defer unlock()
+ if e=requireNoManagerStandby(dir);e!=nil{return zero,e}
  cfg,e:=config.LoadFrom(path);if e!=nil{return zero,e}
  if config.SharedFrontPublicationPending(path)||cfg.RecoverySealed{return zero,errors.New("configuration recovery pending")}
  l,_,e:=loadManager(dir);if e!=nil{return zero,e}
@@ -95,6 +96,7 @@ func prepareLegacyCutover(ctx context.Context,dir,path,id,operation string,local
 func applyStagedLegacyPartition(ctx context.Context,dir,path,id,operation string,now time.Time)(string,error){
  maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return "",e};defer maintenance()
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return "",e};defer unlock()
+ if e=requireNoManagerStandby(dir);e!=nil{return "",e}
  j,e:=readLegacyCutover(dir);if e!=nil||j==nil{return "",errors.New("staged legacy cutover journal required")}
  l,_,e:=loadManager(dir);if e!=nil{return "",e}
  s,b:=j.Stage,j.Baseline
@@ -128,6 +130,7 @@ func applyStagedLegacyPartition(ctx context.Context,dir,path,id,operation string
 func cancelUnpartitionedLegacyCutover(ctx context.Context,dir,path,id,operation string)error{
  maintenance,e:=config.LockSharedFrontMaintenance(path,true);if e!=nil{return e};defer maintenance()
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
+ if e=requireNoManagerStandby(dir);e!=nil{return e}
  j,e:=readLegacyCutover(dir);if e!=nil||j==nil||j.Publication!=nil||j.ConfigPath!=path||j.Stage.Account!=id||j.Stage.Operation!=operation||config.LegacyPartitionPending(path){return errors.New("only an exact unpartitioned stage can be cancelled")}
  l,_,e:=loadManager(dir);if e!=nil{return e}
  s:=j.Stage

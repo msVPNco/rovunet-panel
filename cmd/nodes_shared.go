@@ -92,19 +92,39 @@ func (j fileJournal) Load(id string)(*sharedquota.NodeRecord,error){
 func (j fileJournal) Save(r sharedquota.NodeRecord)error{
  if r.Grant.Validate()!=nil{return errors.New("invalid journal grant")};return atomicJSON(filepath.Join(j.dir,r.Grant.ID+".json"),r)
 }
-func loadManager(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
+func loadManagerRaw(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
  key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return nil,nil,e}
  raw,e:=privateRead(filepath.Join(dir,"ledger.json"),sharedquota.MaxState);if e!=nil{return nil,nil,e}
  var l sharedquota.Ledger
  if sharedquota.Strict(raw,&l)!=nil||l.Validate()!=nil||l.Controller!=sharedquota.BindingID(key.Public().(ed25519.PublicKey)){return nil,nil,errors.New("invalid coordinator state or identity")}
  return &l,key,nil
 }
+func loadManager(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
+ key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return nil,nil,e}
+ p,e:=loadManagerReplica(dir,key);if e!=nil{return nil,nil,e};if p==nil{return loadManagerRaw(dir)}
+ l,e:=p.ReadCommitted(dir);if e!=nil{return nil,nil,e}
+ if e=validateManagerStandbyLedger(dir,l);e!=nil{return nil,nil,e};return l,key,nil
+}
+// The existing coordinator write.lock must cover every mutation and remote
+// side effect. With standby intent present, no direct ledger write is allowed.
 func saveManager(dir string,l *sharedquota.Ledger)error{
- if e:=l.Validate();e!=nil{return e};return atomicJSON(filepath.Join(dir,"ledger.json"),l)
+ return saveManagerContext(context.Background(),dir,l)
+}
+func saveManagerContext(ctx context.Context,dir string,l *sharedquota.Ledger)error{
+ if l==nil{return errors.New("missing coordinator ledger")}
+ if e:=l.Validate();e!=nil{return e}
+ on,e:=managerStandbyPresence(dir);if e!=nil{return e}
+ if !on{return atomicJSON(filepath.Join(dir,"ledger.json"),l)}
+ key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return e}
+ p,e:=loadManagerReplica(dir,key);if e!=nil{return e};if p==nil{return errors.New("standby primary profile disappeared")}
+ before,e:=p.ReadCommitted(dir);if e!=nil{return e}
+ if e=validateManagerStandbyLedger(dir,before);e!=nil{return e}
+ if e=validateManagerStandbyLedger(dir,l);e!=nil{return e}
+ return p.Commit(ctx,dir,before,l)
 }
 func managerEdit(dir string,fn func(*sharedquota.Ledger)error)error{
  release,e:=lockDirectory(dir);if e!=nil{return e};defer release()
- l,_,e:=loadManager(dir);if e!=nil{return e};if e=fn(l);e!=nil{return e};return saveManager(dir,l)
+ l,_,e:=loadManagerForMutation(context.Background(),dir);if e!=nil{return e};if e=fn(l);e!=nil{return e};return saveManager(dir,l)
 }
 var hostSyntax=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,253}$`)
 func validSSH(n sharedquota.Node)error{
@@ -133,15 +153,15 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
 }
 func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport nodeTransport)error{
  release,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer release()
- l,key,e:=loadManager(dir);if e!=nil{return e}
+ l,key,e:=loadManagerForMutation(ctx,dir);if e!=nil{return e}
  var problems []error
  blocked,localErr:=observeLegacyAccounts(ctx,l,legacyPath)
  if localErr!=nil{problems=append(problems,localErr)}
  // Commit verified local observations before any network effect.
- if e=saveManager(dir,l);e!=nil{return e}
+ if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
  record:=func(id string,ready bool)error{
   if e:=l.RecordHealth(id,ready,time.Now());e!=nil{return e}
-  return saveManager(dir,l)
+  return saveManagerContext(ctx,dir,l)
  }
  // Check the actual pinned node before assigning or refreshing a grant.
  for i:=range l.Nodes{
@@ -151,14 +171,14 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
   if e!=nil{problems=append(problems,fmt.Errorf("node %s readiness unavailable",n.ID))}
   if e=record(n.ID,e==nil);e!=nil{return e}
  }
- if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
  for i:=range l.Accounts{
   for j:=range l.Accounts[i].Grants{
    if ctx.Err()!=nil{return ctx.Err()}
    a:=&l.Accounts[i];g:=&a.Grants[j]
    if g.State=="closed"{continue}
    q,e:=l.Request(a.ID,g.Grant.ID,time.Now());if e!=nil{return e}
-   if e=saveManager(dir,l);e!=nil{return e}
+   if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
    n:=l.Node(q.Grant.Node)
    // An unverifiable local partition must not open even an already
    // reserved pending grant; inspect and signed closure are still allowed.
@@ -173,10 +193,10 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
    if e=sharedquota.Verify(reply,ed25519.PublicKey(n.PublicKey),&r);e!=nil{problems=append(problems,errors.New("node signature rejected"));if e=record(n.ID,false);e!=nil{return e};continue}
    previous:=*g;revision:=a.Revision
    if e=l.Apply(q,r,time.Now());e!=nil{*g=previous;a.Revision=revision;problems=append(problems,e);if e=record(n.ID,false);e!=nil{return e};continue}
-   if e=saveManager(dir,l);e!=nil{return e}
+   if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
   }
  }
- if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManager(dir,l);e!=nil{return e}
+ if e=l.RebalanceReadyExcept(time.Now(),blocked);e!=nil{return e};if e=saveManagerContext(ctx,dir,l);e!=nil{return e}
  return errors.Join(problems...)
 }
 func subscriptionHandler(dir string)http.Handler{
@@ -242,7 +262,10 @@ func serveShared(ctx context.Context,dir,listen string)error{
 }
 func serveSharedUsing(ctx context.Context,dir,listen string,interval time.Duration,sync func(context.Context)error,report func(string))error{
  addr,e:=net.ResolveTCPAddr("tcp",listen);if e!=nil||addr.IP==nil||!addr.IP.IsLoopback()||addr.Port==0{return errors.New("only an explicit loopback address and port are allowed")}
- if _,_,e=loadManager(dir);e!=nil{return e}
+ // A configured primary with a pending transaction can start a private
+ // listener so the sync worker can recover; HTTP remains fail-closed.
+ _,key,e:=loadManagerRaw(dir);if e!=nil{return e}
+ if _,e=loadManagerReplica(dir,key);e!=nil{return e}
  if e=ctx.Err();e!=nil{return e}
  // Bind before starting reconciliation. A failed startup must not reserve
  // quota, open remote grants, or attempt any remote operation.
@@ -262,6 +285,7 @@ func sharedNodesCommand()*cobra.Command{
  group.PersistentFlags().StringVar(&dir,"dir",managerRoot,"Private coordinator directory")
  initManager:=&cobra.Command{Use:"init",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   unlock,e:=lockDirectory(dir);if e!=nil{return e};defer unlock()
+  if e=requireNoManagerStandby(dir);e!=nil{return e}
   if _,e=os.Lstat(filepath.Join(dir,"ledger.json"));!os.IsNotExist(e){return errors.New("coordinator already initialized or state inaccessible")}
   key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{return e}
   pub:=key.Public().(ed25519.PublicKey);l:=sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(pub)}
@@ -400,7 +424,7 @@ func verifyNodeReadiness(ctx context.Context,n sharedquota.Node,key ed25519.Priv
 func enrollVerifiedNode(ctx context.Context,dir string,n sharedquota.Node,transport nodeTransport)error{
  if e:=validSSH(n);e!=nil{return e}
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
- l,key,e:=loadManager(dir);if e!=nil{return e}
+ l,key,e:=loadManagerForMutation(ctx,dir);if e!=nil{return e}
  if existing:=l.Node(n.ID);existing!=nil{
   if existing.Retired{return errors.New("node identity was retired")}
   if existing.Host!=n.Host||existing.Port!=n.Port||existing.SSHKey!=n.SSHKey||existing.KnownHosts!=n.KnownHosts||!bytes.Equal(existing.PublicKey,n.PublicKey){return errors.New("enrolled node identity differs")}
@@ -409,5 +433,5 @@ func enrollVerifiedNode(ctx context.Context,dir string,n sharedquota.Node,transp
  if e=l.AddNode(n);e!=nil{return e} // validate in memory only
  if e=verifyNodeReadiness(ctx,n,key,transport);e!=nil{return e}
  if e=ctx.Err();e!=nil{return e}
- return saveManager(dir,l)
+ return saveManagerContext(ctx,dir,l)
 }

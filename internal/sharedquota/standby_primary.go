@@ -79,6 +79,7 @@ type primaryAccess struct {
 	pins standbyPins
 	pub ed25519.PublicKey
 	localSHA string
+	localLedger *Ledger
 }
 
 func (a *primaryAccess) close(){a.journal.Close();a.manager.Close()}
@@ -106,6 +107,7 @@ func (p PrimaryReplica) open(dir string)(*primaryAccess,error){
 		a.close();return nil,errors.New("invalid primary ledger")
 	}
 	a.localSHA=standbyDigest(raw)
+	a.localLedger=&ledger
 	return a,nil
 }
 
@@ -312,4 +314,25 @@ func (p PrimaryReplica) Commit(ctx context.Context,dir string,before,next *Ledge
 	r,b,err:=p.stage(a,h,next)
 	if err!=nil{return err}
 	return p.resume(ctx,a,h,headACK,r,b)
+}
+
+// ReadCommitted is a read-only publication gate. Until the first verified
+// checkpoint, and during any pending transaction, fail closed. Inspection
+// reads the exact local ledger and head under the same descriptor locks.
+func (p PrimaryReplica) ReadCommitted(dir string)(*Ledger,error){
+	a,err:=p.open(dir)
+	if err!=nil{return nil,err}
+	defer a.close()
+	h,_,err:=p.readHead(a)
+	if err!=nil{return nil,err}
+	if h.Sequence==0 || h.LedgerSHA!=a.localSHA{return nil,errors.New("primary standby has no matching committed checkpoint")}
+	// A pending name of any type prevents publication; do not read a large
+	// staged candidate or perform disk I/O beyond the authenticated head/ledger.
+	for _,name:=range []string{primaryPendingName,primaryACKName}{
+		var st unix.Stat_t
+		if err=unix.Fstatat(int(a.journal.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
+			return nil,errors.New("primary standby transaction recovery required")
+		}
+	}
+	return a.localLedger,nil
 }

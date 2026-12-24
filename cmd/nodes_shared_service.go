@@ -152,6 +152,7 @@ func installCoordinatorService(ctx context.Context,dir string)error{
  // Never create a manager ledger or replace a partial installation.
  if _,_,e:=loadManager(dir);e!=nil{return errors.New("initialize coordinator first")}
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
+ if e=requireNoManagerStandby(dir);e!=nil{return e}
  l,_,e:=loadManager(dir);if e!=nil{return e}
  body:=coordinatorUnitBody();r,exists,e:=coordinatorReceipt(dir,coordinatorUnitPath,l.Controller,body);if e!=nil{return e}
  path:=filepath.Join(dir,"coordinator-service.json")

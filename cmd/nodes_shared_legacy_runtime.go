@@ -79,6 +79,7 @@ func proveOriginalLegacyStatic(ctx context.Context,cfg *config.Config,j *legacyC
 // with the same account, operation and local split. No signing or deployment.
 func runInstalledLegacyMigration(ctx context.Context,dir,id,operation string,localGB int64)error{
  if dir!=managerRoot||os.Geteuid()!=0||!federation.ID(id)||!federation.ID(operation)||localGB<1{return errors.New("installed coordinator, exact account/operation and local GiB required")}
+ if e:=requireNoManagerStandby(dir);e!=nil{return e}
  path:=config.DefaultConfigFile
  j,e:=readLegacyCutover(dir);if e!=nil{return e}
  if j!=nil&&(j.Stage.Account!=id||j.Stage.Operation!=operation||j.Stage.LocalGB!=localGB||j.ConfigPath!=path){return errors.New("different legacy operation pending; retained")}

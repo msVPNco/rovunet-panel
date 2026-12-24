@@ -68,6 +68,7 @@ func newOnboardCommand(dir *string,native bool)*cobra.Command{
  use,short:="onboard-ready","Enroll an already prepared dedicated candidate (preview; no service installation)"
  if native{use,short="onboard-native","Configure and enroll a fresh dedicated VPS using an independently trusted candidate (preview)"}
  command:=&cobra.Command{Use:use,Short:short,Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if e:=requireNoManagerStandby(*dir);e!=nil{return e}
   tty,e:=os.OpenFile("/dev/tty",os.O_RDWR,0);if e!=nil{return errors.New("onboarding requires an interactive terminal")}
   isTTY:=term.IsTerminal(int(tty.Fd()));tty.Close();if !isTTY{return errors.New("onboarding requires an interactive terminal")}
   _,key,e:=loadManager(*dir);if e!=nil{return errors.New("initialize the coordinator before onboarding")}

@@ -1,0 +1,154 @@
+//go:build linux
+
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/msVPNco/rovunet-panel/internal/quota"
+	"github.com/msVPNco/rovunet-panel/internal/sharedquota"
+	"golang.org/x/crypto/ssh"
+)
+
+func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
+	dir:=filepath.Join(t.TempDir(),"manager")
+	if e:=secureDirectory(dir);e!=nil{t.Fatal(e)}
+	key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{t.Fatal(e)}
+	l:=&sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(key.Public().(ed25519.PublicKey))}
+	if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
+	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
+	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
+	// Each marker independently prevents fallback, even if malformed.
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey}{
+		path:=filepath.Join(dir,name)
+		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
+		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
+		if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran without standby");return nil});e==nil{t.Fatal("partial HA state mutated")}
+		if e=saveManager(dir,l);e==nil{t.Fatal("direct save bypassed partial HA marker")}
+		if e=reconcile(context.Background(),dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("partial HA sent remote request");return nil,nil});e==nil{t.Fatal("partial HA reconciled")}
+		if e=requireNoManagerStandby(dir);e==nil{t.Fatal("unsupported side effect accepted while standby staged")}
+		got,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil||!bytes.Equal(got,raw){t.Fatal("marker failure changed ledger",e)}
+		if e=os.Remove(path);e!=nil{t.Fatal(e)}
+	}
+}
+
+func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
+	if os.Getenv("ROVUNET_ISOLATED_STANDBY_SSH")!="1"{t.Skip("requires isolated OpenSSH fixture")}
+	if os.Geteuid()!=0{t.Fatal("requires isolated root fixture")}
+	for _,ns:=range []string{"mnt","net"}{
+		own,e:=os.Readlink("/proc/self/ns/"+ns);init,e2:=os.Readlink("/proc/1/ns/"+ns)
+		if e!=nil||e2!=nil||own==init{t.Fatal("fixture is not isolated")}
+	}
+	t.Setenv("TMPDIR","/root")
+	root:=t.TempDir();dir:=filepath.Join(root,"manager")
+	if e:=secureDirectory(dir);e!=nil{t.Fatal(e)}
+	key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{t.Fatal(e)}
+	pub:=key.Public().(ed25519.PublicKey)
+	l:=&sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(pub)}
+	np,nk,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	node:=sharedquota.Node{ID:sharedquota.ID(),Host:"node.invalid",Port:22,SSHKey:"/fixture/node",KnownHosts:"/fixture/hosts",PublicKey:np}
+	if e=l.AddNode(node);e!=nil{t.Fatal(e)}
+	id,e:=l.Create("fixture-account",10,time.Now().Add(time.Hour));if e!=nil{t.Fatal(e)}
+	token,period:=l.Account(id).Token,l.Account(id).Period
+	if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
+	replica:=sharedquota.StandbyReceiverDirectory
+	if e=os.MkdirAll(filepath.Join(replica,"store"),0700);e!=nil{t.Fatal(e)}
+	identity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)}
+	ackPub,ackKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	for name,raw:=range map[string][]byte{"controller.pub":pub,"age.key":[]byte(identity.String()+"\n"),"ack.key":ackKey.Seed()}{
+		if e=privateCreate(filepath.Join(replica,name),raw);e!=nil{t.Fatal(e)}
+	}
+	if e=sharedquota.InitStandbyStore(filepath.Join(replica,"store"),pub,identity,ackPub);e!=nil{t.Fatal(e)}
+	transportRaw,e:=os.ReadFile("/root/standby-transport");if e!=nil{t.Fatal(e)}
+	signer,e:=ssh.ParsePrivateKey(transportRaw);if e!=nil{t.Fatal(e)}
+	hostRaw,e:=os.ReadFile("/root/standby-host.pub");if e!=nil{t.Fatal(e)}
+	hostKey,_,_,_,e:=ssh.ParseAuthorizedKey(hostRaw);if e!=nil{t.Fatal(e)}
+	line,e:=sharedquota.StandbyAuthorizedKeyLine(signer.PublicKey());if e!=nil{t.Fatal(e)}
+	auth:=func(on bool){t.Helper();var raw []byte;if on{raw=[]byte(line)};if e:=os.WriteFile("/root/.ssh/authorized_keys",raw,0600);e!=nil{t.Fatal(e)}}
+	auth(true)
+	journal:=filepath.Join(dir,sharedquota.PrimaryStandbyDirectoryName)
+	if e=os.Mkdir(journal,0700);e!=nil{t.Fatal(e)}
+	if e=privateCreate(filepath.Join(dir,managerStandbyTransportKey),transportRaw);e!=nil{t.Fatal(e)}
+	profile:=managerStandbyProfile{Version:1,Purpose:managerStandbyPurpose,Controller:l.Controller,Recipient:identity.Recipient().String(),Standby:ackPub,
+		Address:"127.0.0.1:22222",User:"root",HostKey:hostKey.Marshal(),TransportKey:signer.PublicKey().Marshal()}
+	raw,e:=sharedquota.Sign(profile,key);if e!=nil{t.Fatal(e)}
+	if e=privateCreate(filepath.Join(dir,managerStandbyProfileName),raw);e!=nil{t.Fatal(e)}
+	ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
+	// Explicit fixture bootstrap only; no production enable CLI.
+	p,e:=loadManagerReplica(dir,key);if e!=nil||p==nil{t.Fatal("profile rejected",e)}
+	unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{t.Fatal(e)}
+	if e=p.Init(dir);e!=nil{unlock();t.Fatal(e)}
+	if _,_,e=loadManager(dir);e==nil{unlock();t.Fatal("sequence zero exposed subscription")}
+	if e=p.Commit(ctx,dir,l,l);e!=nil{unlock();t.Fatal(e)}
+	unlock()
+	remote:=func()*sharedquota.Ledger{
+		t.Helper();cp,_,err:=sharedquota.ReadStandbyStore(filepath.Join(replica,"store"),pub,identity,ackPub)
+		if err!=nil{t.Fatal(err)};return cp.Ledger
+	}
+	// Node effects here use real signed requests, journal and SQLite; only
+	// the node transport is in-process. The standby link is actual OpenSSH.
+	nd:=filepath.Join(root,"node");if e=os.Mkdir(nd,0700);e!=nil{t.Fatal(e)}
+	db:=filepath.Join(nd,"db")
+	meter,e:=quota.Create(ctx,db,node.ID,"store");if e!=nil{t.Fatal(e)}
+	defer meter.Close()
+	if e=meter.FinishBootstrap(db);e!=nil{t.Fatal(e)}
+	j:=fileJournal{nd};m:=testMeter{meter,"DE"}
+	var gid string
+	var calls,opens,closes int
+	var dropAfter string
+	transport:=func(_ context.Context,n sharedquota.Node,raw []byte)([]byte,error){
+		calls++
+		if q,e:=sharedquota.VerifyReadyRequest(raw,pub,n.ID,time.Now());e==nil{return sharedquota.ReadyReply(q,nk,func()error{return nil})}
+		q,e:=sharedquota.VerifyRequest(raw,pub,n.ID,time.Now());if e!=nil{return nil,e}
+		a:=remote().Account(id);g:=a.Allocation(q.Grant.ID)
+		if g==nil||g.Grant!=q.Grant||a.AvailableGB()!=3{t.Fatal("node effect preceded durable matching escrow")}
+		if q.Action=="open"{opens++;if g.State!="pending"{t.Fatal("open not durably reserved")}}
+		if q.Action=="close"{closes++;if g.State!="closing"{t.Fatal("close intent not replicated")}}
+		r,e:=sharedquota.Execute(j,m,q,time.Now());if e!=nil{return nil,e}
+		if q.Action==dropAfter{auth(false);dropAfter=""}
+		return sharedquota.Sign(r,nk)
+	}
+	httpStatus:=func()int{w:=httptest.NewRecorder();subscriptionHandler(dir).ServeHTTP(w,httptest.NewRequest("GET","/sub/"+token+".json",nil));return w.Code}
+	auth(false)
+	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{var err error;gid,err=l.Allocate(id,node.ID,7,time.Now());return err});e==nil{t.Fatal("allocation returned success with disconnected standby")}
+	if got,_,e:=loadManagerRaw(dir);e!=nil||got.Account(id).AvailableGB()!=10{t.Fatal("unacknowledged reservation published",e)}
+	if httpStatus()!=503{t.Fatal("pending HA state served stale feed")}
+	if e=reconcile(ctx,dir,transport);e==nil||calls!=0{t.Fatal("disconnected standby allowed node effects")}
+	auth(true);dropAfter="open"
+	if e=reconcile(ctx,dir,transport);e==nil||opens!=1{t.Fatal("expected one open and lost standby receipt replication",e)}
+	if got,_,e:=loadManagerRaw(dir);e!=nil||got.Account(id).Allocation(gid).State!="pending"||got.Account(id).AvailableGB()!=3{t.Fatal("open receipt changed unacknowledged local state",e)}
+	if httpStatus()!=503{t.Fatal("pending open receipt exposed feed")}
+	auth(true)
+	if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
+	got,_,e:=loadManager(dir);if e!=nil{t.Fatal(e)}
+	a:=got.Account(id)
+	if a.Token!=token||a.Period!=period||a.Allocation(gid).State!="active"||a.AvailableGB()!=3||opens!=1||httpStatus()!=200{t.Fatal("exact recovery lost account or duplicated open")}
+	r,e:=j.Load(gid);if e!=nil||r==nil{t.Fatal("node grant missing",e)}
+	k:=quota.Key{Account:r.LocalAccount(),Period:r.LocalPeriod()}
+	if e=meter.ReserveNative(ctx,k,"fixture-used","up",2*sharedquota.GiB);e!=nil{t.Fatal(e)}
+	if e=meter.Settle(ctx,k,"fixture-used",2*sharedquota.GiB);e!=nil{t.Fatal(e)}
+	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{return l.Release(id,gid)});e!=nil{t.Fatal(e)}
+	dropAfter="close"
+	if e=reconcile(ctx,dir,transport);e==nil||closes!=1{t.Fatal("expected close receipt replication failure",e)}
+	if got,_,e:=loadManagerRaw(dir);e!=nil||got.Account(id).AvailableGB()!=3||got.Account(id).Allocation(gid).State!="closing"{t.Fatal("released escrow without committed final receipt",e)}
+	if remote().Account(id).AvailableGB()!=3||httpStatus()!=503{t.Fatal("unreplicated closure became visible")}
+	auth(true)
+	if e=reconcile(ctx,dir,transport);e!=nil{t.Fatal(e)}
+	got,_,e=loadManager(dir);if e!=nil{t.Fatal(e)}
+	a=got.Account(id);ra:=remote().Account(id)
+	if a.Token!=token||a.Period!=period||a.AvailableGB()!=8||a.Confirmed()!=2*sharedquota.GiB||a.Allocation(gid).State!="closed"||closes!=1||
+		ra.AvailableGB()!=a.AvailableGB()||ra.Confirmed()!=a.Confirmed(){t.Fatal("signed final receipt recovery or escrow incorrect")}
+	// A mismatched signed host/key profile or missing marker cannot disable HA.
+	if e=os.Rename(filepath.Join(dir,managerStandbyProfileName),filepath.Join(dir,"fixture-profile.old"));e!=nil{t.Fatal(e)}
+	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran with missing profile");return nil});e==nil{t.Fatal("missing profile silently disabled standby")}
+	if httpStatus()!=503{t.Fatal("missing profile served stale state")}
+}
