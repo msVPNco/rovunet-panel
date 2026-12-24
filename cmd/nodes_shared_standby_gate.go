@@ -38,12 +38,17 @@ type managerStandbyProfile struct{
 // missing counterpart or unsafe file is never interpreted as legacy mode.
 // Removing all markers/rolling back the entire filesystem as root is
 // outside this local guard; activation/fencing still require separate proof.
-func managerStandbyPresence(dir string)(bool,error){
+func managerPrimaryStandbyPresence(dir string)(bool,error){
 	present:=false
 	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName}{
 		if _,err:=os.Lstat(filepath.Join(dir,name));err==nil{present=true}else if !os.IsNotExist(err){return false,err}
 	}
 	return present,nil
+}
+
+func managerStandbyPresence(dir string)(bool,error){
+ on,e:=managerSuccessorPresence(dir);if e!=nil||on{return on,e}
+ return managerPrimaryStandbyPresence(dir)
 }
 
 func requireNoManagerStandby(dir string)error{
@@ -59,7 +64,8 @@ var managerStandbyUser=regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 // authentication key. No runtime fallback to unreplicated writes is allowed.
 // There is intentionally no public provisioning/enable command in this roll.
 func loadManagerReplica(dir string,key ed25519.PrivateKey)(*sharedquota.PrimaryReplica,error){
-	on,err:=managerStandbyPresence(dir)
+	successor,err:=managerSuccessorPresence(dir);if err!=nil{return nil,err};if successor{return nil,errors.New("successor cannot use primary replica")}
+	on,err:=managerPrimaryStandbyPresence(dir)
 	if err!=nil||!on{return nil,err}
 	journal:=filepath.Join(dir,sharedquota.PrimaryStandbyDirectoryName)
 	st,err:=os.Lstat(journal)
@@ -120,6 +126,8 @@ func validateManagerStandbyLedger(dir string,l *sharedquota.Ledger)error{
 // and every subsequent save/remote side effect. Never plan from an
 // unresolved transaction. Read-only callers only use the committed gate.
 func loadManagerForMutation(ctx context.Context,dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
+ successor,err:=loadManagerSuccessor(dir);if err!=nil{return nil,nil,err}
+ if successor!=nil{return successor.start(ctx,dir)}
 	key,err:=readSeed(filepath.Join(dir,"manager.key"))
 	if err!=nil{return nil,nil,err}
 	p,err:=loadManagerReplica(dir,key)

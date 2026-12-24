@@ -20,6 +20,16 @@ func newStandbyStatusCommand(dir *string)*cobra.Command{
  return &cobra.Command{Use:"standby-status",Short:"Inspect authenticated standby checkpoint metadata",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   on,e:=managerStandbyPresence(*dir);if e!=nil{return e}
   if !on{fmt.Fprintln(c.OutOrStdout(),"Standby is not configured.");return nil}
+  successor,e:=loadManagerSuccessor(*dir);if e!=nil{return e}
+  if successor!=nil{
+   cp,x:=successor.journal.ReadOperational(successor.dir);if x!=nil{return errors.New("successor publication unavailable or recovery required")}
+   if x=successor.validate(*dir,cp.Ledger);x!=nil{return x}
+   fmt.Fprintln(c.OutOrStdout(),"Role: successor (epoch 1)")
+   fmt.Fprintln(c.OutOrStdout(),"Last verified ACK sequence:",cp.Sequence)
+   fmt.Fprintln(c.OutOrStdout(),"Checkpoint digest:",cp.Digest)
+   fmt.Fprintln(c.OutOrStdout(),"Certified planned handover only; remote liveness is not established by this read.")
+   return nil
+  }
   key,e:=readSeed(filepath.Join(*dir,"manager.key"));if e!=nil{return e}
   p,e:=loadManagerReplica(*dir,key);if e!=nil{return e};if p==nil{return errors.New("standby profile unavailable")}
   pos,e:=p.Position(*dir);if e!=nil{return errors.New("standby checkpoint unavailable or recovery required")}

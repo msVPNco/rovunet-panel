@@ -4,6 +4,7 @@ package sharedquota
 
 import (
  "bytes"
+ "context"
  "encoding/json"
  "errors"
  "os"
@@ -53,4 +54,82 @@ func (j SuccessorEpochJournal) ActivateNodeAuthority(dir string,evidence map[str
  r:=successorAuthorityRecord{Purpose:successorAuthorityPurpose,Binding:j.Epoch.binding,Activated:now.Unix(),Evidence:evidence}
  raw,err:=Sign(r,j.Signer);if err!=nil{return err}
  return publishStandbyRaw(f,successorAuthorityName,raw,false)
+}
+
+const successorOperationalName = "epoch-operational.v1"
+const successorOperationalPurpose = "rovunet/standby-successor-operational/v1"
+
+type successorOperationalRecord struct {
+ Purpose string `json:"purpose"`
+ Binding successorEpochBinding `json:"binding"`
+ Sequence uint64 `json:"sequence"`
+ Started int64 `json:"started"`
+ LedgerSHA string `json:"ledger_sha256"`
+}
+
+func (j SuccessorEpochJournal) readOperational(f *os.File)(successorOperationalRecord,error){
+ var r successorOperationalRecord
+ raw,err:=readStandbyFileLimit(f,successorOperationalName,8192);if err!=nil{return r,err}
+ if !verifySuccessorCanonicalSigned(raw,j.Epoch.certificate.Successor,8192,&r)||r.Purpose!=successorOperationalPurpose||r.Binding!=j.Epoch.binding||
+  r.Sequence!=j.Epoch.binding.GenesisSequence+1||r.Started<=0||!standbyPosition(2,r.LedgerSHA){return r,errors.New("invalid successor operational intent")}
+ return r,nil
+}
+
+// A private listener can start for recovery, but cannot publish until
+// StartOperational has independently committed the health reset.
+func (j SuccessorEpochJournal) CheckOperationalAuthority(dir string)error{
+ if !j.valid(){return errors.New("invalid successor journal identity")}
+ f,err:=lockStandbyStore(dir);if err!=nil{return err};defer f.Close()
+ if err=j.requireActivated(f);err!=nil{return err}
+ if _,_,_,err=j.readHead(f);err!=nil{return err}
+ _,_,err=j.readPending(f)
+ return err
+}
+func successorInitialHealth(l *Ledger,at time.Time)(*Ledger,string,error){
+ raw,err:=json.Marshal(l);if err!=nil{return nil,"",err}
+ var next Ledger
+ if err=json.Unmarshal(raw,&next);err!=nil{return nil,"",err}
+ for _,n:=range next.Nodes{if err=next.RecordHealth(n.ID,false,at);err!=nil{return nil,"",err}}
+ raw,err=json.Marshal(&next);if err!=nil{return nil,"",err}
+ return &next,standbyDigest(raw),nil
+}
+
+// Called under the coordinator write.lock. Only the exact genesis can
+// begin operation. Persist the initial health reset intent before delivery,
+// then recover the same candidate after a lost ACK. Prior-epoch routing
+// receipts cannot become visible just by installing the successor profile.
+func (j SuccessorEpochJournal) StartOperational(ctx context.Context,dir string,now time.Time)error{
+ if err:=j.CheckOperationalAuthority(dir);err!=nil{return err}
+ f,err:=lockStandbyStore(dir);if err!=nil{return err}
+ h,l,_,err:=j.readHead(f);if err!=nil{f.Close();return err}
+ r,err:=j.readOperational(f)
+ if errors.Is(err,unix.ENOENT){
+  if p,_,e:=j.readPending(f);e!=nil||p!=nil||h.Sequence!=j.Epoch.binding.GenesisSequence||now.Unix()<=0{f.Close();return errors.New("operational start requires untouched genesis")}
+  _,digest,e:=successorInitialHealth(l,now);if e!=nil{f.Close();return e}
+  r=successorOperationalRecord{Purpose:successorOperationalPurpose,Binding:j.Epoch.binding,Sequence:h.Sequence+1,Started:now.Unix(),LedgerSHA:digest}
+  raw,e:=Sign(r,j.Signer);if e!=nil{f.Close();return e}
+  err=publishStandbyRaw(f,successorOperationalName,raw,false)
+ }
+ f.Close()
+ if err!=nil{return err}
+ if err=j.Recover(ctx,dir);err!=nil{return err}
+ cp,err:=j.ReadCommitted(dir);if err!=nil{return err}
+ if cp.Sequence==j.Epoch.binding.GenesisSequence{
+  next,digest,e:=successorInitialHealth(cp.Ledger,time.Unix(r.Started,0));if e!=nil||digest!=r.LedgerSHA{return errors.New("successor startup candidate mismatch")}
+  if err=j.Commit(ctx,dir,cp.Ledger,next);err!=nil{return err}
+ }
+ _,err=j.ReadOperational(dir)
+ return err
+}
+
+func (j SuccessorEpochJournal) ReadOperational(dir string)(*StandbyCheckpoint,error){
+ if !j.valid(){return nil,errors.New("invalid successor journal identity")}
+ f,err:=lockStandbyStore(dir);if err!=nil{return nil,err};defer f.Close()
+ if err=j.requireActivated(f);err!=nil{return nil,err}
+ r,err:=j.readOperational(f);if err!=nil{return nil,err}
+ h,l,_,err:=j.readHead(f);if err!=nil{return nil,err}
+ if p,_,e:=j.readPending(f);e!=nil||p!=nil{return nil,errors.New("successor journal recovery required")}
+ if h.Sequence<r.Sequence||h.Sequence==r.Sequence&&h.LedgerSHA!=r.LedgerSHA{return nil,errors.New("successor startup not committed")}
+ if err=f.Sync();err!=nil{return nil,err}
+ return &StandbyCheckpoint{Sequence:h.Sequence,Digest:h.Digest,Ledger:l},nil
 }

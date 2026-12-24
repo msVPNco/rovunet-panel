@@ -93,6 +93,7 @@ func (j fileJournal) Save(r sharedquota.NodeRecord)error{
  if r.Grant.Validate()!=nil{return errors.New("invalid journal grant")};return atomicJSON(filepath.Join(j.dir,r.Grant.ID+".json"),r)
 }
 func loadManagerRaw(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
+ on,e:=managerSuccessorPresence(dir);if e!=nil{return nil,nil,e};if on{return nil,nil,errors.New("successor has no legacy manager state")}
  key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return nil,nil,e}
  raw,e:=privateRead(filepath.Join(dir,"ledger.json"),sharedquota.MaxState);if e!=nil{return nil,nil,e}
  var l sharedquota.Ledger
@@ -100,6 +101,8 @@ func loadManagerRaw(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
  return &l,key,nil
 }
 func loadManager(dir string)(*sharedquota.Ledger,ed25519.PrivateKey,error){
+ successor,e:=loadManagerSuccessor(dir);if e!=nil{return nil,nil,e}
+ if successor!=nil{return successor.read(dir)}
  key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return nil,nil,e}
  p,e:=loadManagerReplica(dir,key);if e!=nil{return nil,nil,e};if p==nil{return loadManagerRaw(dir)}
  l,e:=p.ReadCommitted(dir);if e!=nil{return nil,nil,e}
@@ -115,6 +118,12 @@ func saveManagerContext(ctx context.Context,dir string,l *sharedquota.Ledger)err
  if e:=l.Validate();e!=nil{return e}
  on,e:=managerStandbyPresence(dir);if e!=nil{return e}
  if !on{return atomicJSON(filepath.Join(dir,"ledger.json"),l)}
+ successor,e:=loadManagerSuccessor(dir);if e!=nil{return e}
+ if successor!=nil{
+  before,_,x:=successor.read(dir);if x!=nil{return x}
+  if x=successor.validate(dir,l);x!=nil{return x}
+  return successor.journal.Commit(ctx,successor.dir,before,l)
+ }
  key,e:=readSeed(filepath.Join(dir,"manager.key"));if e!=nil{return e}
  p,e:=loadManagerReplica(dir,key);if e!=nil{return e};if p==nil{return errors.New("standby primary profile disappeared")}
  before,e:=p.ReadCommitted(dir);if e!=nil{return e}
@@ -164,8 +173,12 @@ func reconcile(ctx context.Context,dir string,transport nodeTransport)error{
  return reconcileWithLegacyPath(ctx,dir,path,transport)
 }
 func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport nodeTransport)error{
+ return reconcileWithSuccessorTransport(ctx,dir,legacyPath,transport,sharedquota.SendSuccessorNode)
+}
+func reconcileWithSuccessorTransport(ctx context.Context,dir,legacyPath string,transport nodeTransport,epochTransport successorNodeTransport)error{
  release,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer release()
  l,key,e:=loadManagerForMutation(ctx,dir);if e!=nil{return e}
+ successor,e:=loadManagerSuccessor(dir);if e!=nil{return e}
  var problems []error
  blocked,localErr:=observeLegacyAccounts(ctx,l,legacyPath)
  if localErr!=nil{problems=append(problems,localErr)}
@@ -179,7 +192,13 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
  for i:=range l.Nodes{
   if ctx.Err()!=nil{return ctx.Err()}
   n:=l.Nodes[i];if n.Retired{continue}
-  e:=verifyNodeReadiness(ctx,n,key,transport)
+  var e error
+  if successor!=nil{
+   var raw,reply []byte
+   raw,e=successor.journal.Epoch.NewNodeReadinessRequest(n.ID,key,time.Now())
+   if e==nil{reply,e=successor.send(ctx,n,raw,epochTransport)}
+   if e==nil{e=successor.journal.Epoch.VerifyNodeReadiness(n.ID,raw,reply,time.Now())}
+  }else{e=verifyNodeReadiness(ctx,n,key,transport)}
   if e!=nil{problems=append(problems,fmt.Errorf("node %s readiness unavailable",n.ID))}
   if e=record(n.ID,e==nil);e!=nil{return e}
  }
@@ -200,8 +219,14 @@ func reconcileWithLegacyPath(ctx context.Context,dir,legacyPath string,transport
    // Even an unhealthy node may return a valid final closure. Never
    // reclaim its reservation simply because we cannot reach it.
    if q.Action!="close"&&!n.Ready(time.Now()){problems=append(problems,fmt.Errorf("node %s grant unavailable",n.ID));continue}
-   raw,e:=sharedquota.Sign(q,key);if e!=nil{return e}
-   reply,e:=transport(ctx,*n,raw)
+   var raw,reply []byte
+   if successor!=nil{
+    raw,e=successor.journal.AuthorizeNodeRequest(successor.dir,q,time.Now());if e!=nil{return e}
+    reply,e=successor.send(ctx,*n,raw,epochTransport)
+   }else{
+    raw,e=sharedquota.Sign(q,key);if e!=nil{return e}
+    reply,e=transport(ctx,*n,raw)
+   }
    if e!=nil{problems=append(problems,fmt.Errorf("node %s grant %s pending",n.ID,g.Grant.ID));if e=record(n.ID,false);e!=nil{return e};continue}
    var r sharedquota.Report
    if e=sharedquota.Verify(reply,ed25519.PublicKey(n.PublicKey),&r);e!=nil{problems=append(problems,errors.New("node signature rejected"));if e=record(n.ID,false);e!=nil{return e};continue}
@@ -283,8 +308,11 @@ func serveSharedUsing(ctx context.Context,dir,listen string,interval time.Durati
  addr,e:=net.ResolveTCPAddr("tcp",listen);if e!=nil||addr.IP==nil||!addr.IP.IsLoopback()||addr.Port==0{return errors.New("only an explicit loopback address and port are allowed")}
  // A configured primary with a pending transaction can start a private
  // listener so the sync worker can recover; HTTP remains fail-closed.
- _,key,e:=loadManagerRaw(dir);if e!=nil{return e}
- if _,e=loadManagerReplica(dir,key);e!=nil{return e}
+ successor,e:=loadManagerSuccessor(dir);if e!=nil{return e}
+ if successor==nil{
+  _,key,x:=loadManagerRaw(dir);if x!=nil{return x}
+  if _,x=loadManagerReplica(dir,key);x!=nil{return x}
+ }
  if e=ctx.Err();e!=nil{return e}
  // Bind before starting reconciliation. A failed startup must not reserve
  // quota, open remote grants, or attempt any remote operation.
@@ -357,7 +385,12 @@ func sharedNodesCommand()*cobra.Command{
  ready:=&cobra.Command{Use:"verify-ready",Short:"Check an enrolled node's signed strict-quota readiness",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
   l,key,e:=loadManager(dir);if e!=nil{return e}
   n:=l.Node(readyNode);if n==nil{return errors.New("node not enrolled")}
-  if e=verifyNodeReadiness(c.Context(),*n,key,sshNode);e!=nil{return e}
+  successor,e:=loadManagerSuccessor(dir);if e!=nil{return e}
+  if successor!=nil{
+   raw,x:=successor.journal.Epoch.NewNodeReadinessRequest(n.ID,key,time.Now());if x!=nil{return x}
+   reply,x:=successor.send(c.Context(),*n,raw,sharedquota.SendSuccessorNode);if x!=nil{return x}
+   if x=successor.journal.Epoch.VerifyNodeReadiness(n.ID,raw,reply,time.Now());x!=nil{return x}
+  }else if e=verifyNodeReadiness(c.Context(),*n,key,sshNode);e!=nil{return e}
   fmt.Fprintln(c.OutOrStdout(),"node strict quota readiness verified");return nil
  }}
  ready.Flags().StringVar(&readyNode,"node","","Enrolled node ID");_ = ready.MarkFlagRequired("node")
@@ -442,6 +475,7 @@ func verifyNodeReadiness(ctx context.Context,n sharedquota.Node,key ed25519.Priv
 // New automatic onboarding must use this gate; never publish an unproven
 // membership. Manual legacy enroll remains available for compatibility.
 func enrollVerifiedNode(ctx context.Context,dir string,n sharedquota.Node,transport nodeTransport)error{
+ if e:=requireNoManagerStandby(dir);e!=nil{return e}
  if e:=validSSH(n);e!=nil{return e}
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
  l,key,e:=loadManagerForMutation(ctx,dir);if e!=nil{return e}

@@ -137,3 +137,24 @@ func (e *SuccessorEpoch) SendCheckpoint(ctx context.Context,peer StandbySSHPeer,
  if x=e.VerifyACK(out.buf.Bytes(),sequence,previous,digest,ledgerSHA);x!=nil{return nil,x}
  return append([]byte(nil),out.buf.Bytes()...),nil
 }
+
+const SuccessorNodeCommand = "/usr/local/bin/rovunet nodes agent"
+
+// Only the new epoch capability is sent; never reuse an old controller
+// private key or fall back to password/ambient SSH configuration.
+func SendSuccessorNode(ctx context.Context,peer StandbySSHPeer,raw []byte)([]byte,error){
+ if len(raw)==0||len(raw)>maxNodeEpochGrant||(!IsNodeActivationRequest(raw)&&!IsNodeEpochReadyRequest(raw)&&!IsNodeEpochGrantRequest(raw)){return nil,errors.New("invalid successor node frame")}
+ ctx,cancel:=context.WithTimeout(ctx,60*time.Second);defer cancel()
+ client,err:=peer.connect(ctx);if err!=nil{return nil,err};defer client.Close()
+ session,err:=client.NewSession();if err!=nil{return nil,err};defer session.Close()
+ session.Stdin=bytes.NewReader(raw)
+ var out successorNodeBuffer
+ session.Stdout=&out;session.Stderr=io.Discard
+ if err=session.Run(SuccessorNodeCommand);err!=nil||ctx.Err()!=nil{return nil,errors.New("successor node operation ambiguous; allocation remains reserved")}
+ return append([]byte(nil),out.Bytes()...),nil
+}
+type successorNodeBuffer struct{bytes.Buffer}
+func (b *successorNodeBuffer) Write(p []byte)(int,error){
+ if len(p)>MaxWire-b.Len(){return 0,errors.New("oversized successor node response")}
+ return b.Buffer.Write(p)
+}
