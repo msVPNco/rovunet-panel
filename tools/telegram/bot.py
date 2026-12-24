@@ -11,6 +11,17 @@ import time
 UNAVAILABLE = "گزارش در دسترس نیست. کمی بعد دوباره امتحان کنید."
 HELP = ("روونت | /status وضعیت، مصرف و انقضا\n/id شناسه برای اتصال حساب\n"
         "شناسه را به پشتیبانی بدهید. هرگز لینک اشتراک یا رمز را اینجا نفرستید.")
+SUBSCRIPTION = re.compile(r'(?P<prefix>/(?:v2/)?sub/)(?P<token>[0-9a-f]{32})(?:\.windows)?\.json')
+
+
+def subscription(binding):
+    if re.fullmatch('[0-9a-f]{32}', binding):
+        return binding, '/sub/' + binding + '.status.json', 1
+    match = SUBSCRIPTION.fullmatch(binding)
+    if match is None:
+        raise ValueError
+    prefix, token = match.group('prefix', 'token')
+    return token, prefix + token + '.status.json', 2 if prefix == '/v2/sub/' else 1
 
 
 def config(path):
@@ -28,8 +39,8 @@ def config(path):
     for uid in [*c['users'], *c['admins']]:
         if not re.fullmatch('[1-9][0-9]{0,15}', uid):
             raise ValueError
-    tokens = list(c['users'].values())
-    if len(set(tokens)) != len(tokens) or any(not re.fullmatch('[0-9a-f]{32}', t) for t in tokens):
+    tokens = [subscription(binding)[0] for binding in c['users'].values()]
+    if len(set(tokens)) != len(tokens):
         raise ValueError
     return c
 
@@ -65,18 +76,34 @@ def amount(n):
     return f'{n / 2**30:.2f} GiB'
 
 
-def report(s):
-    if s['version'] != 1:
+def report(s, version=1):
+    if type(s['version']) is not int or s['version'] != version:
         raise ValueError
     state = {'active': 'فعال', 'expired': 'منقضی یا لغوشده',
-             'limit_reached': 'اتمام حجم'}[s['account_status']]
-    limit, used = s['limit_bytes'], s['used_bytes']
+             'limit_reached': 'اتمام حجم', 'hold': 'معلق',
+             'archived': 'بایگانی‌شده'}[s['account_status']]
+    limit = s['limit_bytes']
+    expiry = date(s['expires_at']) if s['expires_at'] is not None else 'ثبت نشده'
+    if version == 2:
+        limit_kind = s['limit_kind']
+        quota = amount(limit) if limit_kind == 'finite' else {'unknown': 'نامشخص',
+                                                               'unlimited': 'بدون سقف'}[limit_kind]
+        if s['expiry_kind'] == 'unknown':
+            expiry = 'نامشخص'
+        used = s['confirmed_bytes']
+        # Schema 2 publishes confirmed usage as a lower bound. Pending
+        # traffic and incomplete coverage preclude a balance.
+        metering = 'partial' if s['measurement'] == 'accounted_lower_bound' else 'unavailable'
+    else:
+        quota = amount(limit) if limit is not None else 'بدون سقف'
+        used = s['used_bytes']
+        metering = s['metering_status']
     lines = ['وضعیت در زمان گزارش: ' + state,
-             'انقضا: ' + (date(s['expires_at']) if s['expires_at'] is not None else 'ثبت نشده'),
-             'سقف: ' + (amount(limit) if limit is not None else 'بدون سقف')]
-    if used is not None and s['metering_status'] in ('partial', 'complete'):
+             'انقضا: ' + expiry,
+             'سقف: ' + quota]
+    if used is not None and metering in ('partial', 'complete'):
         lines.append('مصرف ثبت‌شده: ' + amount(used))
-        if s['metering_status'] == 'partial':
+        if metering == 'partial':
             lines.append('مصرف ناقص است. مانده قطعی نیست.')
         elif limit is not None:
             lines.append('مانده در گزارش: ' + amount(max(0, limit - used)))
@@ -104,11 +131,12 @@ def reply(c, msg):
         uid = cmd.split()[1]
     elif cmd != '/status':
         return HELP + ('\n/admin مدیریت' if admin else '')
-    token = c['users'].get(uid)
-    if not token:
+    binding = c['users'].get(uid)
+    if not binding:
         return 'حساب متصل نیست. برای اتصال /id را بزنید و با پشتیبانی تماس بگیرید.'
     try:
-        return report(request(c['host'], '/sub/' + token + '.status.json'))
+        _, path, version = subscription(binding)
+        return report(request(c['host'], path), version)
     except Exception:
         return UNAVAILABLE
 
