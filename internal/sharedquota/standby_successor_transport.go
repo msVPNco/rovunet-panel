@@ -3,6 +3,7 @@
 package sharedquota
 
 import (
+ "bufio"
  "bytes"
  "context"
  "crypto/ed25519"
@@ -21,6 +22,7 @@ import (
 const SuccessorGenesisReceiveCommand = "/usr/local/bin/rovunet standby-genesis-receive"
 const SuccessorGenesisReceiverDirectory = "/var/lib/rovunet/standby-genesis-receiver"
 const successorGenesisFrameMagic = "RVGENE01"
+const successorEpochFrameMagic = "RVEPOC01"
 const successorGenesisForcedCommand = "/usr/bin/timeout --signal=KILL 300s " + SuccessorGenesisReceiveCommand
 
 // The new recipient has its own SSH capability. The old checkpoint/key
@@ -75,11 +77,24 @@ func ReceiveSuccessorGenesisFromDirectory(dir string,r io.Reader,w io.Writer)err
  if e!=nil||len(seed)!=ed25519.SeedSize{return errors.New("successor receiver ACK key unavailable")}
  key:=ed25519.NewKeyFromSeed(seed)
  if _,_,e=successorGenesisPins(proof,ed25519.PublicKey(old),cert,identity.Recipient(),key.Public().(ed25519.PublicKey));e!=nil{return errors.New("successor receiver trust mismatch")}
- wire,e:=readSuccessorGenesisFrame(r);if e!=nil{return e}
- receipt,e:=AcceptSuccessorGenesis(filepath.Join(dir,"store"),wire,proof,ed25519.PublicKey(old),cert,identity,key,time.Now())
- if e!=nil{return errors.New("successor genesis not acknowledged")}
+ in:=bufio.NewReader(r)
+ magic,e:=in.Peek(8);if e!=nil{return errors.New("invalid successor frame")}
+ var receipt []byte
+ switch string(magic){
+ case successorGenesisFrameMagic:
+  wire,x:=readSuccessorGenesisFrame(in);if x!=nil{return x}
+  receipt,e=AcceptSuccessorGenesis(filepath.Join(dir,"store"),wire,proof,ed25519.PublicKey(old),cert,identity,key,time.Now())
+ case successorEpochFrameMagic:
+  if _,x:=in.Discard(8);x!=nil{return x}
+  // The bounded position/length parser is identical; only the capability
+  // magic differs. The checkpoint signature binds the actual epoch.
+  seq,prev,wire,x:=readStandbyFrame(io.MultiReader(strings.NewReader(standbyFrameMagic),in));if x!=nil{return x}
+  receipt,e=AcceptSuccessorEpochCheckpoint(filepath.Join(dir,"store"),wire,proof,ed25519.PublicKey(old),cert,identity,key,seq,prev)
+ default:return errors.New("invalid successor frame capability")
+ }
+ if e!=nil{return errors.New("successor checkpoint not acknowledged")}
  n,e:=w.Write(receipt)
- if e!=nil||n!=len(receipt){return errors.New("successor genesis response lost; retry exact outbox")}
+ if e!=nil||n!=len(receipt){return errors.New("successor checkpoint response lost; retry exact outbox")}
  return nil
 }
 
@@ -104,4 +119,21 @@ func SendSuccessorGenesis(ctx context.Context,peer StandbySSHPeer,proof Handover
 func SuccessorGenesisHandoverJSON(proof HandoverProof,old ed25519.PublicKey)([]byte,error){
  if _,e:=verifyHandoverProof(proof,old);e!=nil{return nil,e}
  return json.Marshal(proof)
+}
+
+// SendCheckpoint transmits one mutation in the independently pinned epoch
+// capability. It verifies both the exact checkpoint digest and ledger hash.
+// Ambiguity must retain the caller's staged wire; it is never a commit.
+func (e *SuccessorEpoch) SendCheckpoint(ctx context.Context,peer StandbySSHPeer,sequence uint64,previous,digest,ledgerSHA string,wire []byte)([]byte,error){
+ if !e.position(sequence,previous)||!standbyPosition(2,digest)||!standbyPosition(2,ledgerSHA){return nil,errors.New("invalid expected successor epoch checkpoint")}
+ h,x:=standbyHeader(sequence,previous,len(wire));if x!=nil{return nil,x}
+ copy(h,successorEpochFrameMagic)
+ ctx,cancel:=context.WithTimeout(ctx,standbySSHTimeout);defer cancel()
+ client,x:=peer.connect(ctx);if x!=nil{return nil,x};defer client.Close()
+ session,x:=client.NewSession();if x!=nil{return nil,x};defer session.Close()
+ session.Stdin=io.MultiReader(bytes.NewReader(h),bytes.NewReader(wire))
+ var out standbyACKBuffer;session.Stdout=&out;session.Stderr=io.Discard
+ if x=session.Run(SuccessorGenesisReceiveCommand);x!=nil||ctx.Err()!=nil{return nil,errors.New("successor epoch delivery ambiguous; retain exact checkpoint")}
+ if x=e.VerifyACK(out.buf.Bytes(),sequence,previous,digest,ledgerSHA);x!=nil{return nil,x}
+ return append([]byte(nil),out.buf.Bytes()...),nil
 }

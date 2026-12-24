@@ -62,6 +62,7 @@ func exerciseSuccessorGenesisTransport(t *testing.T,l *Ledger,proof HandoverProo
  if e=ReceiveSuccessorGenesisFromDirectory(dir,bytes.NewReader(frame),fixtureLostStandbyACK{});e==nil{t.Fatal("lost response reported success")}
  if e=ReceiveSuccessorGenesisFromDirectory(dir,bytes.NewReader(frame),&out);e!=nil{t.Fatal(e)}
  if e=VerifySuccessorGenesisACK(out.Bytes(),proof,old,cert,identity.Recipient(),ack,digest);e!=nil{t.Fatal(e)}
+ exerciseSuccessorEpochJournal(t,l,proof,old,cert,successor,identity,ackKey,wire,digest,out.Bytes(),filepath.Join(dir,"store"),nil,now,makeDir)
  if e=os.Remove(certPath);e!=nil{t.Fatal(e)}
  if e=ReceiveSuccessorGenesisFromDirectory(dir,bytes.NewReader(frame),&bytes.Buffer{});e==nil{t.Fatal("missing local pin regenerated")}
 
@@ -107,6 +108,7 @@ func exerciseSuccessorGenesisTransport(t *testing.T,l *Ledger,proof HandoverProo
   cp,remoteACK,e:=ReadSuccessorGenesis(filepath.Join(SuccessorGenesisReceiverDirectory,"store"),proof,old,cert,identity,ack)
   if e!=nil||cp.Digest!=digest||!bytes.Equal(receipt,remoteACK)||cp.Ledger.Controller!=l.Controller{t.Fatal("actual SSH replica mismatch",e)}
   if d,e:=ReplicateSuccessorGenesis(ctx,StandbySSHPeer{},outbox,bootstrap,l,proof,old,cert,nil,successor,identity.Recipient(),ack,now.Add(10*time.Minute));e!=nil||d!=digest{t.Fatal("verified completed bootstrap required network",e)}
+  exerciseSuccessorEpochJournal(t,l,proof,old,cert,successor,identity,ackKey,wire,digest,receipt,filepath.Join(SuccessorGenesisReceiverDirectory,"store"),&peer,now,makeDir)
  }
  path:=filepath.Join(outbox,successorOutboxName)
  if e=os.WriteFile(path,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
