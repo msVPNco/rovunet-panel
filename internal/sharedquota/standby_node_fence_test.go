@@ -7,10 +7,13 @@ import (
  "context"
  "crypto/ed25519"
  "crypto/rand"
+ "encoding/json"
  "os"
  "path/filepath"
  "testing"
  "time"
+
+ "filippo.io/age"
 )
 
 func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
@@ -125,6 +128,65 @@ func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
  if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now.Add(4*time.Minute));e==nil{t.Fatal("stale prepared receipts accepted")}
  if got,e:=os.ReadFile(nmarker);e!=nil||!bytes.Equal(got,retained){t.Fatal("node retry replaced record",e)}
  if e=RequireNodeUnfenced(nd);e==nil{t.Fatal("preparation enabled regular agent")}
+ // Bootstrap a separate independent replica, without making either host a
+ // writer. The first epoch-one checkpoint extends the terminal highwater
+ // while preserving the original controller and every account/escrow byte.
+ newIdentity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)}
+ newACK,newACKKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ genesisTime:=now.Add(time.Second)
+ if _,_,e=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,f.key,newIdentity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("old signer bootstrapped successor epoch")}
+ if _,_,e=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,f.identity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("old encryption identity reused")}
+ for _,badACK:=range []ed25519.PublicKey{f.controller,f.standby,successor,np,rp}{
+  if _,_,e=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),badACK,genesisTime);e==nil{t.Fatal("non-independent successor ACK pin accepted")}
+ }
+ if _,_,e=SealSuccessorGenesis(&another,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("non-terminal ledger bootstrapped")}
+ if _,_,e=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,map[string]NodePreparedEvidence{f.node:prepared[f.node]},sk,newIdentity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("missing retired preparation bootstrapped")}
+ wire,digest,e:=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime);if e!=nil{t.Fatal(e)}
+ replicaDir:=makeDir()
+ if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime.Add(4*time.Minute));e==nil{t.Fatal("stale genesis accepted on fresh receiver")}
+ if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,f.identity,newACKKey,genesisTime);e==nil{t.Fatal("wrong recipient accepted")}
+ if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,newIdentity,rk,genesisTime);e==nil{t.Fatal("wrong ACK key accepted")}
+ altered:=append([]byte(nil),wire...);altered[len(altered)-1]^=1
+ if _,e=AcceptSuccessorGenesis(replicaDir,altered,proof,f.controller,cert,newIdentity,newACKKey,genesisTime);e==nil{t.Fatal("tampered ciphertext accepted")}
+ if _,e=AcceptSuccessorGenesis(storeDir,wire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime);e==nil{t.Fatal("old terminal store overwritten")}
+ if _,e=os.Stat(filepath.Join(replicaDir,successorGenesisName));!os.IsNotExist(e){t.Fatal("rejected genesis wrote state",e)}
+ if _,_,e=ReadSuccessorGenesis(replicaDir,proof,f.controller,cert,newIdentity,newACK);e==nil{t.Fatal("uninitialized receiver yielded genesis")}
+ genesisACK,e:=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime);if e!=nil{t.Fatal(e)}
+ if e=VerifySuccessorGenesisACK(genesisACK,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e!=nil{t.Fatal(e)}
+ if e=VerifySuccessorGenesisACK(genesisACK,proof,f.controller,cert,newIdentity.Recipient(),newACK,cp.Digest);e==nil{t.Fatal("ACK accepted for old digest")}
+ recoveredGenesis,recoveredACK,e:=ReadSuccessorGenesis(replicaDir,proof,f.controller,cert,newIdentity,newACK)
+ if e!=nil||recoveredGenesis.Sequence!=cp.Sequence+1||recoveredGenesis.Digest!=digest||!bytes.Equal(genesisACK,recoveredACK){t.Fatal("genesis restart did not recover exact ACK",e)}
+ before, e:=json.Marshal(cp.Ledger);if e!=nil{t.Fatal(e)}
+ after,e:=json.Marshal(recoveredGenesis.Ledger)
+ if e!=nil||!bytes.Equal(before,after)||recoveredGenesis.Ledger.Controller!=BindingID(f.controller)||recoveredGenesis.Ledger.Controller==BindingID(successor){t.Fatal("ledger identity or escrow changed",e)}
+ wire2,digest2,e:=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime)
+ if e!=nil||digest2!=digest||bytes.Equal(wire,wire2){t.Fatal("randomized exact retry mismatch",e)}
+ if ack2,e:=AcceptSuccessorGenesis(replicaDir,wire2,proof,f.controller,cert,newIdentity,newACKKey,genesisTime.Add(4*time.Minute));e!=nil||!bytes.Equal(ack2,genesisACK){t.Fatal("lost response not recoverable",e)}
+ conflictingWire,conflictingDigest,e:=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime.Add(time.Second))
+ if e!=nil||conflictingDigest==digest{t.Fatal("fixture conflicting signed genesis",e)}
+ if _,e=AcceptSuccessorGenesis(replicaDir,conflictingWire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime.Add(time.Second));e==nil{t.Fatal("conflicting genesis overwritten")}
+ if e=InitStandbyStore(replicaDir,successor,newIdentity,newACK);e==nil{t.Fatal("ordinary epoch-zero receiver adopted genesis")}
+ candidateDir:=makeDir()
+ if e=VerifySuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e==nil{t.Fatal("missing candidate receipt marker verified")}
+ if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,f.key,newIdentity.Recipient(),newACK,digest,genesisACK);e==nil{t.Fatal("old signer bootstrapped candidate")}
+ if e=RecordSuccessorBootstrapACK(candidateDir,&another,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e==nil{t.Fatal("non-terminal ledger bootstrapped candidate")}
+ if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,cp.Digest,genesisACK);e==nil{t.Fatal("wrong genesis digest bootstrapped candidate")}
+ if e=RecordSuccessorBootstrapACK(replicaDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e==nil{t.Fatal("candidate adopted replica directory")}
+ if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e!=nil{t.Fatal(e)}
+ if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e!=nil{t.Fatal("exact bootstrap retry failed",e)}
+ if e=VerifySuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e!=nil{t.Fatal("bootstrap restart verification failed",e)}
+ if e=VerifySuccessorBootstrapACK(candidateDir,&another,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e==nil{t.Fatal("changed ledger passed bootstrap gate")}
+ bootstrapPath:=filepath.Join(candidateDir,successorBootstrapName)
+ if e=os.WriteFile(bootstrapPath,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
+ if e=VerifySuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e==nil{t.Fatal("corrupt candidate marker verified")}
+ if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e==nil{t.Fatal("corrupt candidate marker overwritten")}
+ genesisPath:=filepath.Join(replicaDir,successorGenesisName)
+ st,e:=os.Stat(genesisPath);if e!=nil||st.Mode().Perm()!=0600{t.Fatal("genesis record not private",e)}
+ if e=os.WriteFile(genesisPath,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
+ if _,_,e=ReadSuccessorGenesis(replicaDir,proof,f.controller,cert,newIdentity,newACK);e==nil{t.Fatal("corrupt genesis recovered")}
+ if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime);e==nil{t.Fatal("corrupt genesis overwritten")}
+ if got,e:=os.ReadFile(genesisPath);e!=nil||string(got)!="corrupt"{t.Fatal("corrupt state changed",e)}
+ if e=RequireNodeUnfenced(nd);e==nil{t.Fatal("genesis enabled regular agent")}
  // Losing one marker must never enable old authority or reinitialize intake.
  if e=os.Remove(filepath.Join(rd,NodeFenceName));e!=nil{t.Fatal(e)}
  if e=RequireNodeUnfenced(rd);e==nil{t.Fatal("missing fence reopened old node")}
