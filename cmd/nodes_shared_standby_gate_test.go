@@ -32,7 +32,7 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
 	// Each marker independently prevents fallback, even if malformed.
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
+	for _,name:=range []string{managerStandbySetupName,managerStandbySetupReadyName,managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
@@ -79,21 +79,41 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	line,e:=sharedquota.StandbyAuthorizedKeyLine(signer.PublicKey());if e!=nil{t.Fatal(e)}
 	auth:=func(on bool){t.Helper();var raw []byte;if on{raw=[]byte(line)};if e:=os.WriteFile("/root/.ssh/authorized_keys",raw,0600);e!=nil{t.Fatal(e)}}
 	auth(true)
-	journal:=filepath.Join(dir,sharedquota.PrimaryStandbyDirectoryName)
-	if e=os.Mkdir(journal,0700);e!=nil{t.Fatal(e)}
-	if e=privateCreate(filepath.Join(dir,managerStandbyTransportKey),transportRaw);e!=nil{t.Fatal(e)}
 	profile:=managerStandbyProfile{Version:1,Purpose:managerStandbyPurpose,Controller:l.Controller,Recipient:identity.Recipient().String(),Standby:ackPub,
 		Address:"127.0.0.1:22222",User:"root",HostKey:hostKey.Marshal(),TransportKey:signer.PublicKey().Marshal()}
-	raw,e:=sharedquota.Sign(profile,key);if e!=nil{t.Fatal(e)}
-	if e=privateCreate(filepath.Join(dir,managerStandbyProfileName),raw);e!=nil{t.Fatal(e)}
 	ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
-	// Explicit fixture bootstrap only; no production enable CLI.
+	badSetup:=profile;badSetup.TransportKey=hostKey.Marshal()
+	if e=activatePrimaryStandby(ctx,dir,badSetup,transportRaw);e==nil{t.Fatal("wrong transport pin accepted")}
+	if on,x:=managerStandbyPresence(dir);x!=nil||on{t.Fatal("invalid input staged authority",x)}
+	auth(false)
+	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e==nil{t.Fatal("setup returned success without receiver ACK")}
+	if _,_,e=loadManager(dir);e==nil{t.Fatal("sequence zero exposed subscription")}
+	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran before first ACK");return nil});e==nil{t.Fatal("unacknowledged setup allowed mutation")}
+	badSetup=profile;badSetup.Address="127.0.0.1:22223"
+	if e=activatePrimaryStandby(ctx,dir,badSetup,transportRaw);e==nil{t.Fatal("staged profile changed")}
+	auth(true)
+	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e!=nil{t.Fatal("initial ACK recovery",e)}
 	p,e:=loadManagerReplica(dir,key);if e!=nil||p==nil{t.Fatal("profile rejected",e)}
-	unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{t.Fatal(e)}
-	if e=p.Init(dir);e!=nil{unlock();t.Fatal(e)}
-	if _,_,e=loadManager(dir);e==nil{unlock();t.Fatal("sequence zero exposed subscription")}
-	if e=p.Commit(ctx,dir,l,l);e!=nil{unlock();t.Fatal(e)}
-	unlock()
+	initial,e:=p.Position(dir);if e!=nil||initial.Sequence!=1{t.Fatal("first checkpoint not committed",e)}
+	inputPath:=filepath.Join(root,"primary-profile.json")
+	keyPath:=filepath.Join(root,"primary-transport.key")
+	input,e:=json.Marshal(profile);if e!=nil{t.Fatal(e)}
+	if e=privateCreate(inputPath,input);e!=nil{t.Fatal(e)}
+	if e=privateCreate(keyPath,transportRaw);e!=nil{t.Fatal(e)}
+	command:=newPrimaryStandbySetupCommand(&dir)
+	command.SetArgs([]string{"--profile-file",inputPath,"--ssh-key-file",keyPath})
+	if e=command.ExecuteContext(ctx);e==nil{t.Fatal("setup CLI accepted missing confirmation")}
+	command=newPrimaryStandbySetupCommand(&dir)
+	command.SetArgs([]string{"--profile-file",inputPath,"--ssh-key-file",keyPath,"--confirm","enable-ack-required-primary"})
+	if e=command.ExecuteContext(ctx);e!=nil{t.Fatal("setup CLI retry",e)}
+	if retry,x:=p.Position(dir);x!=nil||retry.Sequence!=initial.Sequence||retry.Digest!=initial.Digest{t.Fatal("setup retry changed checkpoint",x)}
+	// Loss after possible network send cannot create a fresh sequence-zero head.
+	headPath:=filepath.Join(dir,sharedquota.PrimaryStandbyDirectoryName,"head.json")
+	heldPath:=headPath+".fixture-held"
+	if e=os.Rename(headPath,heldPath);e!=nil{t.Fatal(e)}
+	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e==nil{t.Fatal("missing committed head recreated")}
+	if _,e=os.Lstat(headPath);!os.IsNotExist(e){t.Fatal("missing head was replaced")}
+	if e=os.Rename(heldPath,headPath);e!=nil{t.Fatal(e)}
 	remote:=func()*sharedquota.Ledger{
 		t.Helper();cp,_,err:=sharedquota.ReadStandbyStore(filepath.Join(replica,"store"),pub,identity,ackPub)
 		if err!=nil{t.Fatal(err)};return cp.Ledger

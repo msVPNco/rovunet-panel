@@ -21,6 +21,8 @@ import (
 const managerStandbyProfileName="standby-primary.required"
 const managerStandbyPurpose="rovunet/coordinator-standby-primary-profile/v1"
 const managerStandbyTransportKey="standby-transport.key"
+const managerStandbySetupName="standby-primary.setup"
+const managerStandbySetupReadyName="standby-primary.setup-ready"
 
 type managerStandbyProfile struct{
 	Version int `json:"version"`
@@ -40,7 +42,7 @@ type managerStandbyProfile struct{
 // outside this local guard; activation/fencing still require separate proof.
 func managerPrimaryStandbyPresence(dir string)(bool,error){
 	present:=false
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName}{
+	for _,name:=range []string{managerStandbySetupName,managerStandbySetupReadyName,managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName}{
 		if _,err:=os.Lstat(filepath.Join(dir,name));err==nil{present=true}else if !os.IsNotExist(err){return false,err}
 	}
 	return present,nil
@@ -62,7 +64,7 @@ var managerStandbyUser=regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // A signed private profile binds the exact pinned endpoint and separate SSH
 // authentication key. No runtime fallback to unreplicated writes is allowed.
-// There is intentionally no public provisioning/enable command in this roll.
+// A staged owner-local setup must not be used until its initial head is durable.
 func loadManagerReplica(dir string,key ed25519.PrivateKey)(*sharedquota.PrimaryReplica,error){
 	successor,err:=managerSuccessorPresence(dir);if err!=nil{return nil,err};if successor{return nil,errors.New("successor cannot use primary replica")}
 	on,err:=managerPrimaryStandbyPresence(dir)
@@ -80,6 +82,15 @@ func loadManagerReplica(dir string,key ed25519.PrivateKey)(*sharedquota.PrimaryR
 	}
 	canonical,err:=sharedquota.Sign(profile,key)
 	if err!=nil||!bytes.Equal(canonical,raw){return nil,errors.New("noncanonical standby primary profile")}
+	private,err:=identityPrivateRead(filepath.Join(dir,managerStandbyTransportKey))
+	if err!=nil{return nil,errors.New("dedicated standby SSH identity unavailable")}
+	if err=checkPrimarySetupSeal(dir,raw);err!=nil{return nil,err}
+	return primaryReplicaFromProfile(profile,key,private)
+}
+func primaryReplicaFromProfile(profile managerStandbyProfile,key ed25519.PrivateKey,private []byte)(*sharedquota.PrimaryReplica,error){
+	if len(key)!=ed25519.PrivateKeySize{return nil,errors.New("invalid coordinator identity")}
+	pub:=key.Public().(ed25519.PublicKey)
+	if profile.Version!=1||profile.Purpose!=managerStandbyPurpose||profile.Controller!=sharedquota.BindingID(pub){return nil,errors.New("invalid standby profile")}
 	recipient,err:=age.ParseX25519Recipient(profile.Recipient)
 	if err!=nil||recipient.String()!=profile.Recipient||len(profile.Standby)!=ed25519.PublicKeySize||bytes.Equal(pub,profile.Standby){
 		return nil,errors.New("invalid standby application identity pins")
@@ -91,8 +102,6 @@ func loadManagerReplica(dir string,key ed25519.PrivateKey)(*sharedquota.PrimaryR
 	}
 	hostKey,err:=ssh.ParsePublicKey(profile.HostKey)
 	if err!=nil||hostKey.Type()!=ssh.KeyAlgoED25519||!bytes.Equal(hostKey.Marshal(),profile.HostKey){return nil,errors.New("invalid standby SSH host pin")}
-	private,err:=identityPrivateRead(filepath.Join(dir,managerStandbyTransportKey))
-	if err!=nil{return nil,errors.New("dedicated standby SSH identity unavailable")}
 	signer,err:=ssh.ParsePrivateKey(private)
 	if err!=nil||signer.PublicKey().Type()!=ssh.KeyAlgoED25519||!bytes.Equal(signer.PublicKey().Marshal(),profile.TransportKey){
 		return nil,errors.New("dedicated standby SSH key pin mismatch")
