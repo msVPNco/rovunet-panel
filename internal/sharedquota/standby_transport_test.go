@@ -118,6 +118,7 @@ func TestStandbyRestrictedOpenSSHFixture(t *testing.T) {
 		init,e2:=os.Readlink("/proc/1/ns/"+ns)
 		if e!=nil || e2!=nil || own==init {t.Fatal("fixture is not isolated")}
 	}
+	t.Setenv("TMPDIR","/root") // All primary fixture state is on the isolated tmpfs.
 	f:=makeStandbyTransportFixture(t,StandbyReceiverDirectory)
 	signer:=standbyFixtureSSHKey(t,"/root/standby-transport")
 	host:=standbyFixtureSSHKey(t,"/root/standby-host").PublicKey()
@@ -137,6 +138,11 @@ func TestStandbyRestrictedOpenSSHFixture(t *testing.T) {
 	if _,err=send(bad,f.standby,1,"",d1,wire);err==nil {t.Fatal("wrong SSH host pin accepted")}
 	bad=peer;bad.Signer=wrongSigner
 	if _,err=send(bad,f.standby,1,"",d1,wire);err==nil {t.Fatal("wrong SSH transport key accepted")}
+	primary:=primaryFixtureDir(t,f.ledger)
+	p:=PrimaryReplica{Controller:f.key,Recipient:f.identity.Recipient(),Standby:f.standby,
+		Deliver:func(c context.Context,seq uint64,prev,digest string,w []byte)([]byte,error){return SendStandbyCheckpoint(c,peer,f.controller,f.identity.Recipient(),f.standby,seq,prev,digest,w)}}
+	if err=p.Init(primary);err!=nil {t.Fatal(err)}
+	if err=p.Commit(ctx,primary,f.ledger,f.ledger);err!=nil {t.Fatal(err)}
 	ack,err:=send(peer,f.standby,1,"",d1,wire)
 	if err!=nil {t.Fatal(err)}
 	if err=VerifyStandbyACK(ack,f.controller,f.identity.Recipient(),f.standby,1,"",d1);err!=nil {t.Fatal(err)}
@@ -146,6 +152,17 @@ func TestStandbyRestrictedOpenSSHFixture(t *testing.T) {
 	if a,e:=send(peer,f.standby,1,"",d1,retry);e!=nil || !bytes.Equal(ack,a) {t.Fatal("exact SSH retry failed",e)}
 	if err=f.ledger.RecordHealth(f.node,true,time.Now());err!=nil {t.Fatal(err)}
 	wire2,d2,_:=standbyFixtureWire(t,f,2,d1)
+	before:=primaryFixtureLedger(t,primary)
+	deliver:=p.Deliver
+	p.Deliver=func(c context.Context,seq uint64,prev,digest string,w []byte)([]byte,error){
+		if _,e:=deliver(c,seq,prev,digest,w);e!=nil {return nil,e}
+		return nil,errors.New("fixture SSH ACK lost before primary commit")
+	}
+	if err=p.Commit(ctx,primary,before,f.ledger);err==nil {t.Fatal("lost SSH ACK reported primary success")}
+	if l:=primaryFixtureLedger(t,primary);l.Node(f.node).Health!="" {t.Fatal("primary changed before ACK")}
+	p.Deliver=deliver
+	if err=p.Recover(ctx,primary);err!=nil {t.Fatal(err)}
+	if l:=primaryFixtureLedger(t,primary);l.Node(f.node).Health!="ready" || l.Account(f.account).AvailableGB()!=3 {t.Fatal("real SSH primary recovery lost ledger state")}
 	if _,err=send(peer,f.standby,2,d1,d2,wire2);err!=nil {t.Fatal(err)}
 	if _,err=send(peer,f.standby,1,"",d1,wire);err==nil {t.Fatal("old checkpoint replay accepted")}
 	fork,dFork,_:=standbyFixtureWire(t,f,2,strings.Repeat("a",64))

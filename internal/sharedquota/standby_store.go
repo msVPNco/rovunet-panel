@@ -150,9 +150,16 @@ func loadStandbyRecord(dir *os.File,name string,pins standbyPins,controller ed25
 // can leave only an unreferenced private temporary file, never an ACK.
 func publishStandbyRecord(dir *os.File,name string,r *standbyRecord) error {
 	raw,err:=json.Marshal(r)
-	if err!=nil || len(raw)>maxStandbyRecord {return errors.New("invalid standby record encoding")}
+	if err!=nil {return errors.New("invalid standby record encoding")}
+	return publishStandbyRaw(dir,name,raw,false)
+}
+
+// replace is allowed only after the caller verified the current record under
+// its exclusive state lock. All initial publication uses no-replace.
+func publishStandbyRaw(dir *os.File,name string,raw []byte,replace bool) error {
+	if len(raw)==0 || len(raw)>maxStandbyRecord {return errors.New("invalid standby record encoding")}
 	var id [16]byte
-	if _,err=rand.Read(id[:]);err!=nil {return err}
+	if _,err:=rand.Read(id[:]);err!=nil {return err}
 	tmp:=standbyTempPrefix+hex.EncodeToString(id[:])
 	d:=int(dir.Fd())
 	fd,err:=unix.Openat(d,tmp,unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC,0600)
@@ -168,7 +175,9 @@ func publishStandbyRecord(dir *os.File,name string,r *standbyRecord) error {
 	closeErr:=f.Close()
 	if err!=nil {return err}
 	if closeErr!=nil {return closeErr}
-	if err=unix.Renameat2(d,tmp,d,name,unix.RENAME_NOREPLACE);err!=nil {return err}
+	flags:=uint(unix.RENAME_NOREPLACE)
+	if replace {flags=0}
+	if err=unix.Renameat2(d,tmp,d,name,flags);err!=nil {return err}
 	return dir.Sync()
 }
 
