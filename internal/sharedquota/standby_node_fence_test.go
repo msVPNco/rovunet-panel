@@ -185,6 +185,78 @@ func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
  if e=RecordSuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,sk,newIdentity.Recipient(),newACK,digest,genesisACK);e!=nil{t.Fatal("exact bootstrap retry failed",e)}
  if e=VerifySuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e!=nil{t.Fatal("bootstrap restart verification failed",e)}
  if e=VerifySuccessorBootstrapACK(candidateDir,&another,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e==nil{t.Fatal("changed ledger passed bootstrap gate")}
+ // The node must separately pin the NEW independent ACK identity locally.
+ // Activation alone does not permit any ordinary grant management, and
+ // readiness must actually invoke the strict runtime check.
+ {
+  epoch,err:=NewSuccessorEpoch(proof,f.controller,cert,newIdentity.Recipient(),newACK,digest,genesisACK);if err!=nil{t.Fatal(err)}
+  req,err:=epoch.NewNodeActivationRequest(f.node,sk,genesisTime);if err!=nil{t.Fatal(err)}
+  if _,err=ActivateNodeSuccessor(nd,req,f.controller,f.node,nk,genesisTime);err==nil{t.Fatal("wire supplied replica trust")}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,np,f.identity.Recipient(),newACK,genesisTime);err==nil{t.Fatal("accepted old replica recipient")}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,rp,newIdentity.Recipient(),newACK,genesisTime);err==nil{t.Fatal("accepted wrong node identity")}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,np,newIdentity.Recipient(),newACK,genesisTime);err!=nil{t.Fatal(err)}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,np,newIdentity.Recipient(),f.standby,genesisTime);err==nil{t.Fatal("accepted non-independent pin")}
+  anotherIdentity,err:=age.GenerateX25519Identity();if err!=nil{t.Fatal(err)}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,np,anotherIdentity.Recipient(),newACK,genesisTime);err==nil{t.Fatal("replaced independently pinned recipient")}
+  ready,err:=epoch.NewNodeReadinessRequest(f.node,sk,genesisTime);if err!=nil{t.Fatal(err)}
+  checks:=0
+  check:=func()error{checks++;return nil}
+  if _,err=NodeSuccessorReadiness(nd,ready,f.controller,f.node,nk,check,genesisTime);err==nil||checks!=0{t.Fatal("readiness before durable activation")}
+  if _,err=ActivateNodeSuccessor(nd,req,f.controller,f.node,nk,genesisTime.Add(4*time.Minute));err==nil{t.Fatal("stale activation accepted")}
+  if _,err=epoch.NewNodeActivationRequest(f.node,f.key,genesisTime);err==nil{t.Fatal("old signer activated node")}
+  // A second independent replica could produce an otherwise valid ACK,
+  // but it has not been independently pinned on this node.
+  foreignPub,foreignKey,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+  c,pins,err:=successorGenesisPins(proof,f.controller,cert,anotherIdentity.Recipient(),foreignPub);if err!=nil{t.Fatal(err)}
+  foreignACK,err:=Sign(successorGenesisACKFor(c,pins,cert,digest),foreignKey);if err!=nil{t.Fatal(err)}
+  foreignEpoch,err:=NewSuccessorEpoch(proof,f.controller,cert,anotherIdentity.Recipient(),foreignPub,digest,foreignACK);if err!=nil{t.Fatal(err)}
+  foreignReq,err:=foreignEpoch.NewNodeActivationRequest(f.node,sk,genesisTime);if err!=nil{t.Fatal(err)}
+  if _,err=ActivateNodeSuccessor(nd,foreignReq,f.controller,f.node,nk,genesisTime);err==nil{t.Fatal("foreign replica ACK activated node")}
+  receipt,err:=ActivateNodeSuccessor(nd,req,f.controller,f.node,nk,genesisTime);if err!=nil{t.Fatal(err)}
+  ev:=map[string]NodeActivatedEvidence{f.node:{Request:req,Receipt:receipt}}
+  if err=epoch.VerifyAllNodeActivations(cp.Ledger,ev,genesisTime);err==nil{t.Fatal("missing retired activation accepted")}
+  if err=PinNodeSuccessorReplica(rd,f.controller,retired.ID,rp,newIdentity.Recipient(),newACK,genesisTime);err!=nil{t.Fatal(err)}
+  retiredReq,err:=epoch.NewNodeActivationRequest(retired.ID,sk,genesisTime);if err!=nil{t.Fatal(err)}
+  retiredReceipt,err:=ActivateNodeSuccessor(rd,retiredReq,f.controller,retired.ID,rk,genesisTime);if err!=nil{t.Fatal(err)}
+  ev[retired.ID]=NodeActivatedEvidence{Request:retiredReq,Receipt:retiredReceipt}
+  if err=epoch.VerifyAllNodeActivations(cp.Ledger,ev,genesisTime);err!=nil{t.Fatal(err)}
+  if err=epoch.VerifyAllNodeActivations(&another,ev,genesisTime);err==nil{t.Fatal("changed genesis ledger accepted")}
+  if err=epoch.VerifyAllNodeActivations(cp.Ledger,ev,genesisTime.Add(4*time.Minute));err==nil{t.Fatal("stale activation receipts accepted")}
+  if _,err=epoch.NewNodeReadinessRequest(retired.ID,sk,genesisTime);err==nil{t.Fatal("retired node requested readiness")}
+  marker:=filepath.Join(nd,NodeSuccessorActivationName)
+  prior,err:=os.ReadFile(marker);if err!=nil||!bytes.Equal(prior,req){t.Fatal("activation marker not retained",err)}
+  fresh,err:=epoch.NewNodeActivationRequest(f.node,sk,genesisTime.Add(time.Second));if err!=nil{t.Fatal(err)}
+  ev[f.node]=NodeActivatedEvidence{Request:fresh,Receipt:receipt}
+  if err=epoch.VerifyAllNodeActivations(cp.Ledger,ev,genesisTime);err==nil{t.Fatal("receipt replay accepted")}
+  receipt,err=ActivateNodeSuccessor(nd,fresh,f.controller,f.node,nk,genesisTime.Add(time.Second));if err!=nil{t.Fatal(err)}
+  ev[f.node]=NodeActivatedEvidence{Request:fresh,Receipt:receipt}
+  if err=epoch.VerifyAllNodeActivations(cp.Ledger,ev,genesisTime.Add(time.Second));err!=nil{t.Fatal(err)}
+  if got,err:=os.ReadFile(marker);err!=nil||!bytes.Equal(prior,got){t.Fatal("retry replaced activation",err)}
+  if _,err=NodeSuccessorReadiness(nd,ready,f.controller,f.node,nk,func()error{return os.ErrInvalid},genesisTime);err==nil{t.Fatal("failed actual readiness produced receipt")}
+  report,err:=NodeSuccessorReadiness(nd,ready,f.controller,f.node,nk,check,genesisTime);if err!=nil||checks!=1||epoch.VerifyNodeReadiness(f.node,ready,report,genesisTime)!=nil{t.Fatal("actual successor readiness not proven",err)}
+  if epoch.VerifyNodeReadiness(f.node,ready,receipt,genesisTime)==nil{t.Fatal("activation mistaken for readiness")}
+  pinPath:=filepath.Join(nd,NodeSuccessorPinName)
+  if err=os.Rename(pinPath,pinPath+".lost");err!=nil{t.Fatal(err)}
+  if _,err=NodeSuccessorReadiness(nd,ready,f.controller,f.node,nk,check,genesisTime);err==nil||checks!=1{t.Fatal("lost pin opened readiness")}
+  if err=PinNodeSuccessorReplica(nd,f.controller,f.node,np,newIdentity.Recipient(),newACK,genesisTime);err==nil{t.Fatal("lost pin silently recreated")}
+  if err=os.Rename(pinPath+".lost",pinPath);err!=nil{t.Fatal(err)}
+  if err=os.WriteFile(marker,[]byte("corrupt"),0600);err!=nil{t.Fatal(err)}
+  if _,err=NodeSuccessorReadiness(nd,ready,f.controller,f.node,nk,check,genesisTime);err==nil||checks!=1{t.Fatal("corrupt activation opened readiness")}
+  if _,err=ActivateNodeSuccessor(nd,fresh,f.controller,f.node,nk,genesisTime);err==nil{t.Fatal("corrupt activation overwritten")}
+  if err=os.WriteFile(marker,prior,0600);err!=nil{t.Fatal(err)}
+  // Losing the two older files must not re-open the old authority, nor
+  // permit a stale rewrite of the trust ceremony while newer markers exist.
+  fencePath:=filepath.Join(nd,NodeFenceName)
+  prepareFile:=filepath.Join(nd,NodeSuccessorPrepareName)
+  if err=os.Rename(fencePath,fencePath+".lost");err!=nil{t.Fatal(err)}
+  if err=os.Rename(prepareFile,prepareFile+".lost");err!=nil{t.Fatal(err)}
+  if RequireNodeUnfenced(nd)==nil{t.Fatal("loss of earlier markers reopened old authority")}
+  if _,err=FenceNode(nd,request,f.controller,f.node,nk,genesisTime);err==nil{t.Fatal("missing old fence recreated")}
+  if err=os.Rename(fencePath+".lost",fencePath);err!=nil{t.Fatal(err)}
+  if _,err=PrepareNodeSuccessor(nd,p1,f.controller,f.node,nk,genesisTime);err==nil{t.Fatal("missing preparation recreated")}
+  if err=os.Rename(prepareFile+".lost",prepareFile);err!=nil{t.Fatal(err)}
+  if RequireNodeUnfenced(nd)==nil{t.Fatal("activation enabled regular commands")}
+ }
  bootstrapPath:=filepath.Join(candidateDir,successorBootstrapName)
  if e=os.WriteFile(bootstrapPath,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
  if e=VerifySuccessorBootstrapACK(candidateDir,cp.Ledger,proof,f.controller,cert,newIdentity.Recipient(),newACK,digest);e==nil{t.Fatal("corrupt candidate marker verified")}

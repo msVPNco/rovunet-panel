@@ -193,6 +193,27 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	request,e:=sharedquota.NewNodePrepareRequest(proof,pub,cert,node.ID,successorKey,now);if e!=nil{t.Fatal(e)}
 	prepared,e:=dispatch(request);if e!=nil{t.Fatal(e)}
 	if e=sharedquota.VerifyAllNodePreparations(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},now);e!=nil{t.Fatal(e)}
+	// Real agent dispatch for epoch-one activation after the independent
+	// genesis ACK. The original signer and all ordinary grant requests
+	// stay fenced; only the distinct epoch readiness path may run.
+	{
+		nextIdentity,err:=age.GenerateX25519Identity();if err!=nil{t.Fatal(err)}
+		nextACK,nextKey,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+		wire,digest,err:=sharedquota.SealSuccessorGenesis(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},successorKey,nextIdentity.Recipient(),nextACK,now);if err!=nil{t.Fatal(err)}
+		nextDir:=filepath.Join(t.TempDir(),"next")
+		if err=os.Mkdir(nextDir,0700);err!=nil{t.Fatal(err)}
+		ack,err:=sharedquota.AcceptSuccessorGenesis(nextDir,wire,proof,pub,cert,nextIdentity,nextKey,now);if err!=nil{t.Fatal(err)}
+		epoch,err:=sharedquota.NewSuccessorEpoch(proof,pub,cert,nextIdentity.Recipient(),nextACK,digest,ack);if err!=nil{t.Fatal(err)}
+		activate,err:=epoch.NewNodeActivationRequest(node.ID,successorKey,now);if err!=nil{t.Fatal(err)}
+		ready,err:=epoch.NewNodeReadinessRequest(node.ID,successorKey,now);if err!=nil{t.Fatal(err)}
+		if _,err=dispatch(activate);err==nil{t.Fatal("unpinned epoch activated through agent")}
+		u,err:=lockDirectory(nd);if err!=nil{t.Fatal(err)}
+		err=sharedquota.PinNodeSuccessorReplica(nd,pub,node.ID,np,nextIdentity.Recipient(),nextACK,now);u();if err!=nil{t.Fatal(err)}
+		if _,err=dispatch(ready);err==nil||readyCalls!=1{t.Fatal("readiness before activation")}
+		a,err:=dispatch(activate);if err!=nil{t.Fatal(err)}
+		if err=epoch.VerifyAllNodeActivations(cp.Ledger,map[string]sharedquota.NodeActivatedEvidence{node.ID:{Request:activate,Receipt:a}},now);err!=nil{t.Fatal(err)}
+		r,err:=dispatch(ready);if err!=nil||epoch.VerifyNodeReadiness(node.ID,ready,r,now)!=nil||readyCalls!=2{t.Fatal("epoch readiness failed through agent",err)}
+	}
 	if httpStatus()!=503{t.Fatal("preparation reopened old coordinator publication")}
 	// Old and successor credentials must not issue regular agent commands.
 	var newGrant=sharedquota.Grant{ID:sharedquota.ID(),Controller:l.Controller,Node:node.ID,Account:id,Period:period,GB:1,Expires:now.Add(time.Hour).Unix()}
@@ -206,7 +227,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 			if _,e=dispatch(raw);e==nil{t.Fatal("regular command accepted after fence",action)}
 		}
 	}
-	if readyCalls!=1{t.Fatal("fenced readiness reached runtime")}
+	if readyCalls!=2{t.Fatal("ordinary fenced readiness reached runtime")}
 	if r,e:=j.Load(newGrant.ID);e!=nil||r!=nil{t.Fatal("fenced requests caused a journal effect",e)}
 	if r,e:=j.Load(gid);e!=nil||r==nil||r.Final==nil||r.Final.Confirmed!=2*sharedquota.GiB{t.Fatal("node fence changed final usage receipt",e)}
 	if remote().Account(id).AvailableGB()!=8{t.Fatal("fence changed escrow")}

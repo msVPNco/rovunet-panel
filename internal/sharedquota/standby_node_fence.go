@@ -138,7 +138,7 @@ func nodeFenceReceiptFor(raw []byte,q nodeFenceRequest,b handoverProposalBody,ol
 // The actual node agent must hold its existing write.lock throughout this
 // check and all grant/ready execution; a marker of any type fails closed.
 func RequireNodeUnfenced(dir string)error{
- for _,name:=range []string{NodeFenceName,NodeSuccessorPrepareName}{
+ for _,name:=range []string{NodeFenceName,NodeSuccessorPrepareName,NodeSuccessorPinName,NodeSuccessorActivationName}{
   if _,e:=os.Lstat(filepath.Join(dir,name));!os.IsNotExist(e){return errors.New("node authority fenced or marker unavailable")}
  }
  return nil
@@ -186,7 +186,9 @@ func FenceNode(dir string,raw []byte,old ed25519.PublicKey,node string,nodeKey e
   if e=f.Sync();e!=nil{return nil,e}
  }else if errors.Is(e,unix.ENOENT){
   var st unix.Stat_t
-  if e=unix.Fstatat(int(f.Fd()),NodeSuccessorPrepareName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return nil,errors.New("successor preparation exists without node fence")}
+  for _,name:=range []string{NodeSuccessorPrepareName,NodeSuccessorPinName,NodeSuccessorActivationName}{
+   if e=unix.Fstatat(int(f.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return nil,errors.New("successor state exists without node fence")}
+  }
   if e=publishStandbyRaw(f,NodeFenceName,raw,false);e!=nil{return nil,e}
  }else{return nil,e}
  return Sign(nodeFenceReceiptFor(raw,q,b,old),nodeKey)
