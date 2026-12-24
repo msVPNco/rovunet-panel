@@ -148,6 +148,30 @@ const (
 	VPSLegacyCancelConfirm = "vps.legacy_cancel_confirm"
 	VPSLegacyOpFailed = "vps.legacy_op_failed"
 	VPSStateError = "vps.state_error"
+	VPSStandbyMenu = "vps.standby.menu"
+	VPSStandbyNone = "vps.standby.none"
+	VPSStandbyStandalone = "vps.standby.standalone"
+	VPSStandbyPrimary = "vps.standby.primary"
+	VPSStandbyFrozen = "vps.standby.frozen"
+	VPSStandbySealed = "vps.standby.sealed"
+	VPSStandbyPending = "vps.standby.pending"
+	VPSStandbyCandidate = "vps.standby.candidate"
+	VPSStandbySuccessor = "vps.standby.successor"
+	VPSStandbyReceiver = "vps.standby.receiver"
+	VPSStandbyGenesis = "vps.standby.genesis"
+	VPSStandbyUnknown = "vps.standby.unknown"
+	VPSStandbyVerified = "vps.standby.verified"
+	VPSStandbyAwaiting = "vps.standby.awaiting"
+	VPSStandbySequence = "vps.standby.sequence"
+	VPSStandbyTime = "vps.standby.time"
+	VPSStandbyLimit = "vps.standby.limit"
+	VPSStandbyRefresh = "vps.standby.refresh"
+	VPSStandbySetup = "vps.standby.setup"
+	VPSStandbySetupHelp = "vps.standby.setuphelp"
+	VPSStandbyProfile = "vps.standby.profile"
+	VPSStandbyKeyPath = "vps.standby.keypath"
+	VPSStandbySetupConfirm = "vps.standby.setupconfirm"
+	VPSStandbySetupDone = "vps.standby.setupdone"
 	VPSInit = "vps.init"
 	VPSInitConfirm = "vps.init_confirm"
 	VPSInitialized = "vps.initialized"
@@ -269,6 +293,30 @@ var catalog = map[Key]map[Lang]string{
 	VPSLegacyCancelConfirm: {EN: "Cancel only an unpartitioned stage? (yes/no)", FA: "مرحله انتقال فقط اگر هنوز تقسیم نشده لغو شود؟ (بله/خیر)"},
 	VPSLegacyOpFailed: {EN: "Migration not committed. Pending stages are retained; use recovery or inspect eligibility.", FA: "انتقال تأیید نشد. مرحلهٔ نیمه‌تمام حفظ می‌شود؛ بازیابی یا شرایط حساب را بررسی کنید."},
 	VPSStateError: {EN: "Coordinator state unavailable; no changes allowed.", FA: "وضعیت پنل مادر قابل خواندن نیست؛ تغییر مجاز نیست."},
+	VPSStandbyMenu: {EN: "Standby coordinator (preview)", FA: "پنل مادر پشتیبان (آزمایشی)"},
+	VPSStandbyNone: {EN: "No coordinator initialized.", FA: "پنل مادر راه‌اندازی نشده است."},
+	VPSStandbyStandalone: {EN: "Standalone coordinator; standby not enabled.", FA: "پنل مادر مستقل؛ پشتیبان فعال نیست."},
+	VPSStandbyPrimary: {EN: "Primary: durable standby ACK required.", FA: "مادر اصلی: تأیید پایدار پشتیبان الزامی است."},
+	VPSStandbyFrozen: {EN: "Frozen primary: writing blocked.", FA: "مادر اصلی متوقف: نوشتن مسدود است."},
+	VPSStandbySealed: {EN: "Sealed primary: no writer authority.", FA: "مادر اصلی مهروموم‌شده: بدون اختیار نوشتن."},
+	VPSStandbyPending: {EN: "Primary setup or recovery pending; no verified publication.", FA: "راه‌اندازی یا بازیابی مادر در انتظار؛ انتشار تأیید نشده است."},
+	VPSStandbyCandidate: {EN: "Candidate staged; no writer authority.", FA: "نامزد مادر پشتیبان آماده‌سازی شده؛ بدون اختیار نوشتن."},
+	VPSStandbySuccessor: {EN: "Certified successor (epoch 1).", FA: "مادر جانشین گواهی‌شده (دوره ۱)."},
+	VPSStandbyReceiver: {EN: "Standby receiver (read-only)", FA: "گیرنده پشتیبان (فقط خواندنی)"},
+	VPSStandbyGenesis: {EN: "Successor replica (read-only)", FA: "گیرنده پشتیبان جانشین (فقط خواندنی)"},
+	VPSStandbyUnknown: {EN: "Unavailable or unverified; inspect/recover locally.", FA: "غیرقابل دسترس یا تأییدنشده؛ بررسی و بازیابی محلی لازم است."},
+	VPSStandbyVerified: {EN: "Local checkpoint and ACK verified", FA: "checkpoint و رسید محلی معتبر"},
+	VPSStandbyAwaiting: {EN: "Waiting for first checkpoint", FA: "در انتظار اولین checkpoint"},
+	VPSStandbySequence: {EN: "Verified local ACK sequence: %d", FA: "شماره رسید محلی معتبر: %d"},
+	VPSStandbyTime: {EN: "Local commit time (advisory UTC): %s", FA: "زمان ثبت محلی (تقریبی UTC): %s"},
+	VPSStandbyLimit: {EN: "Local records do not prove peer availability. No automatic promotion on outage; planned certified handover only. DNS/TLS changes are separate.", FA: "رکورد محلی، دسترسی فعلی سرور دیگر را اثبات نمی‌کند. مادرشدن خودکار در قطعی ممنوع است؛ فقط انتقال برنامه‌ریزی‌شده و گواهی‌شده. تغییر DNS/TLS جداگانه است."},
+	VPSStandbyRefresh: {EN: "Refresh local status", FA: "به‌روزرسانی وضعیت محلی"},
+	VPSStandbySetup: {EN: "Enable / retry standby replication", FA: "فعال‌سازی / تکرار همگام‌سازی پشتیبان"},
+	VPSStandbySetupHelp: {EN: "Prepare a dedicated receiver and independent host/ACK/public-key pins first. Enter local private file paths only, never key contents. Existing legacy shared accounts are not supported.", FA: "ابتدا گیرنده اختصاصی و پین‌های مستقل میزبان، رسید و کلید عمومی را آماده کنید. فقط مسیر فایل خصوصی محلی را وارد کنید، نه محتوای کلید. حساب‌های مشترک قدیمی پشتیبانی نمی‌شوند."},
+	VPSStandbyProfile: {EN: "Absolute private profile JSON path (0 to cancel)", FA: "مسیر کامل فایل خصوصی JSON (۰ برای لغو)"},
+	VPSStandbyKeyPath: {EN: "Absolute dedicated private SSH key path (0 to cancel)", FA: "مسیر کامل فایل خصوصی کلید اختصاصی SSH (۰ برای لغو)"},
+	VPSStandbySetupConfirm: {EN: "Require durable standby ACK for all future mutations? On replica outage, new changes will stop (yes/no)", FA: "برای همه تغییرات آینده تأیید پایدار پشتیبان الزامی شود؟ در قطعی پشتیبان تغییرات تازه متوقف می‌شوند (بله/خیر)"},
+	VPSStandbySetupDone: {EN: "Initial durable standby ACK verified. Future changes require replication.", FA: "رسید اولیه پایدار پشتیبان تأیید شد. تغییرات آینده نیازمند همگام‌سازی هستند."},
 	VPSInit: {EN: "Initialize coordinator", FA: "راه‌اندازی پنل مادر"},
 	VPSInitConfirm: {EN: "Create a separate coordinator ledger (yes/no)?", FA: "دفتر سهمیه جداگانه پنل مادر ساخته شود؟ (yes/بله)"},
 	VPSInitialized: {EN: "Coordinator initialized; existing accounts not migrated.", FA: "پنل مادر راه‌اندازی شد؛ حساب‌های قبلی هنوز منتقل نشده‌اند."},

@@ -81,8 +81,11 @@ func sharedVPSMenuOperations(dir string)menu.VPSOperations{
  }
  return menu.VPSOperations{
   List:func()(menu.VPSState,error){if e:=root();e!=nil{return menu.VPSState{},e};return vpsMenuSnapshot(dir,time.Now())},
+  StandbyStatus:func()menu.VPSStandbyStatus{if root()!=nil{return menu.VPSStandbyStatus{Role:"unavailable"}};return menuStandbyStatus(dir)},
+  StandbySetup:func(profile,key string)error{return setupMenuStandby(dir,profile,key)},
   Init:func()error{
    if e:=root();e!=nil{return e}
+   if menuStandbyStatus(dir).Role!="none"{return errors.New("standby or existing coordinator state prevents initialization")}
    state,e:=vpsMenuSnapshot(dir,time.Now());if e!=nil||state.Initialized{return errors.New("coordinator already present or inaccessible")}
    return runVPSMenuCommand(context.Background(),dir,"init")
   },

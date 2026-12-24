@@ -45,6 +45,8 @@ type VPSOperations struct {
  LegacyPlan func(string,int64)(VPSLegacyPlan,error)
  LegacyMigrate func(VPSLegacyPlan)error
  LegacyCancel func(VPSLegacyPlan)error
+ StandbyStatus func()VPSStandbyStatus
+ StandbySetup func(string,string)error
 }
 var VPSManager VPSOperations // wired in cmd, like Dispatcher
 
@@ -100,11 +102,14 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
   state,e:=ops.List()
   if e!=nil{vpsText(w,i18n.VPSStateError)}else if !state.Initialized{vpsText(w,i18n.VPSNotInitialized)}
   var active []VPSRow
+  initAllowed:=e==nil&&!state.Initialized
+  if initAllowed&&ops.StandbyStatus!=nil{initAllowed=ops.StandbyStatus().Role=="none"}
   if e==nil&&state.Initialized{
    active=vpsRows(w,state)
    fmt.Fprintln(w,"1) "+i18n.T(i18n.VPSAddNode))
    fmt.Fprintln(w,"2) "+i18n.T(i18n.VPSRemoveNode))
    fmt.Fprintln(w,"3) "+i18n.T(i18n.VPSSync))
+   fmt.Fprintln(w,"5) "+i18n.T(i18n.MenuVPSPreview))
    if ops.InstallService!=nil{fmt.Fprintln(w,"6) "+i18n.T(i18n.VPSInstallService))}
    if ops.ActivateFront!=nil&&state.FrontTag!=""{
     fmt.Fprintf(w,"%s: %s (%s)\n",i18n.T(i18n.VPSFrontStatus),state.FrontTag,i18n.T(vpsFrontState(state.FrontState)))
@@ -113,17 +118,19 @@ func runVPSMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
    if ops.CreateAccount!=nil&&ops.AccountLinks!=nil&&ops.RevokeAccount!=nil&&ops.RenewAccount!=nil{fmt.Fprintln(w,"8) "+i18n.T(i18n.VPSAccounts))}
    if ops.LegacyAudit!=nil{fmt.Fprintln(w,"9) "+i18n.T(i18n.VPSLegacyAudit))}
    if state.FrontState=="enabled"&&ops.LegacyInventory!=nil&&ops.LegacyPlan!=nil&&ops.LegacyMigrate!=nil&&ops.LegacyCancel!=nil{fmt.Fprintln(w,"10) "+i18n.T(i18n.VPSLegacyMigrate))}
-  }else if e==nil{
-   fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))
+  }else{
+   if initAllowed{fmt.Fprintln(w,"4) "+i18n.T(i18n.VPSInit))}
+   fmt.Fprintln(w,"5) "+i18n.T(i18n.MenuVPSPreview))
   }
-  fmt.Fprintln(w,"5) "+i18n.T(i18n.MenuVPSPreview))
+  if ops.StandbyStatus!=nil{fmt.Fprintln(w,"11) "+i18n.T(i18n.VPSStandbyMenu))}
   fmt.Fprintln(w,"0) "+i18n.T(i18n.MenuBack))
   choice,readErr:=vpsInput(r,w,i18n.MenuChoice);if readErr!=nil{return readErr}
   if choice=="0"||choice=="back"{return nil}
   if choice=="5"{if ops.Check()!=nil{vpsText(w,i18n.VPSActionFailed)};continue}
+  if choice=="11"&&ops.StandbyStatus!=nil{if e=runVPSStandbyMenu(r,w,ops);e!=nil{return e};continue}
   if e!=nil{continue}
   if !state.Initialized{
-   if choice=="4"{yes,e:=vpsYes(r,w,i18n.VPSInitConfirm);if e!=nil{return e};if yes{if ops.Init()!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSInitialized)}}}
+   if choice=="4"&&initAllowed{yes,e:=vpsYes(r,w,i18n.VPSInitConfirm);if e!=nil{return e};if yes{if ops.Init()!=nil{vpsText(w,i18n.VPSActionFailed)}else{vpsText(w,i18n.VPSInitialized)}}}
    continue
   }
   switch choice{

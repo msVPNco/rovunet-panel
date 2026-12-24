@@ -85,9 +85,11 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	badSetup:=profile;badSetup.TransportKey=hostKey.Marshal()
 	if e=activatePrimaryStandby(ctx,dir,badSetup,transportRaw);e==nil{t.Fatal("wrong transport pin accepted")}
 	if on,x:=managerStandbyPresence(dir);x!=nil||on{t.Fatal("invalid input staged authority",x)}
+	if v:=menuManagerStandbyStatus(dir);v.Role!="standalone"||!v.SetupAllowed{t.Fatal("standalone menu status",v)}
 	auth(false)
 	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e==nil{t.Fatal("setup returned success without receiver ACK")}
 	if _,_,e=loadManager(dir);e==nil{t.Fatal("sequence zero exposed subscription")}
+	if v:=menuManagerStandbyStatus(dir);v.Role!="primary-pending"||!v.SetupAllowed||v.Sequence!=0{t.Fatal("pending menu status",v)}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran before first ACK");return nil});e==nil{t.Fatal("unacknowledged setup allowed mutation")}
 	badSetup=profile;badSetup.Address="127.0.0.1:22223"
 	if e=activatePrimaryStandby(ctx,dir,badSetup,transportRaw);e==nil{t.Fatal("staged profile changed")}
@@ -95,6 +97,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e!=nil{t.Fatal("initial ACK recovery",e)}
 	p,e:=loadManagerReplica(dir,key);if e!=nil||p==nil{t.Fatal("profile rejected",e)}
 	initial,e:=p.Position(dir);if e!=nil||initial.Sequence!=1{t.Fatal("first checkpoint not committed",e)}
+	if v:=menuManagerStandbyStatus(dir);v.Role!="primary"||v.SetupAllowed||v.Sequence!=initial.Sequence||v.CommitTime==""{t.Fatal("verified primary menu status",v)}
 	inputPath:=filepath.Join(root,"primary-profile.json")
 	keyPath:=filepath.Join(root,"primary-transport.key")
 	input,e:=json.Marshal(profile);if e!=nil{t.Fatal(e)}

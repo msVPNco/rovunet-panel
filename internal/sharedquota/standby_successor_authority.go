@@ -137,13 +137,21 @@ func (j SuccessorEpochJournal) StartOperational(ctx context.Context,dir string,n
 }
 
 func (j SuccessorEpochJournal) ReadOperational(dir string)(*StandbyCheckpoint,error){
- if !j.valid(){return nil,errors.New("invalid successor journal identity")}
- f,err:=lockStandbyStore(dir);if err!=nil{return nil,err};defer f.Close()
- if err=j.requireActivated(f);err!=nil{return nil,err}
- r,err:=j.readOperational(f);if err!=nil{return nil,err}
- h,l,_,err:=j.readHead(f);if err!=nil{return nil,err}
- if p,_,e:=j.readPending(f);e!=nil||p!=nil{return nil,errors.New("successor journal recovery required")}
- if h.Sequence<r.Sequence||h.Sequence==r.Sequence&&h.LedgerSHA!=r.LedgerSHA{return nil,errors.New("successor startup not committed")}
- if err=f.Sync();err!=nil{return nil,err}
- return &StandbyCheckpoint{Sequence:h.Sequence,Digest:h.Digest,Ledger:l},nil
+ cp,_,err:=j.OperationalPosition(dir);return cp,err
+}
+
+// OperationalPosition returns the verified local commit time under the same lock.
+// This timestamp is advisory; it proves neither remote liveness nor fencing.
+func (j SuccessorEpochJournal) OperationalPosition(dir string)(*StandbyCheckpoint,time.Time,error){
+ if !j.valid(){return nil,time.Time{},errors.New("invalid successor journal identity")}
+ f,err:=lockStandbyStore(dir);if err!=nil{return nil,time.Time{},err};defer f.Close()
+ if err=j.requireActivated(f);err!=nil{return nil,time.Time{},err}
+ r,err:=j.readOperational(f);if err!=nil{return nil,time.Time{},err}
+ h,l,_,err:=j.readHead(f);if err!=nil{return nil,time.Time{},err}
+ if p,_,e:=j.readPending(f);e!=nil||p!=nil{return nil,time.Time{},errors.New("successor journal recovery required")}
+ if h.Sequence<r.Sequence||h.Sequence==r.Sequence&&h.LedgerSHA!=r.LedgerSHA{return nil,time.Time{},errors.New("successor startup not committed")}
+ if err=f.Sync();err!=nil{return nil,time.Time{},err}
+ var st unix.Stat_t
+ if err=unix.Fstatat(int(f.Fd()),successorJournalHeadName,&st,unix.AT_SYMLINK_NOFOLLOW);err!=nil{return nil,time.Time{},err}
+ return &StandbyCheckpoint{Sequence:h.Sequence,Digest:h.Digest,Ledger:l},time.Unix(st.Mtim.Sec,st.Mtim.Nsec).UTC(),nil
 }

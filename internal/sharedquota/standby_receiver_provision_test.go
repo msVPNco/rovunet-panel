@@ -9,6 +9,7 @@ import (
  "crypto/rand"
  "encoding/base64"
  "encoding/json"
+ "errors"
  "os"
  "os/exec"
  "path/filepath"
@@ -76,6 +77,16 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  if !bytes.Equal(p.Controller,controller)||!bytes.Equal(p.TransportKey,signer.PublicKey().Marshal()){t.Fatal("wrong public pins")}
  if again,x:=setup(controller64,transport64);x!=nil||again.Recipient!=p.Recipient||!bytes.Equal(again.ACKPublicKey,p.ACKPublicKey){t.Fatal("setup retry changed identity",x)}
  if _,e=setup(controller64,wrong64);e==nil{t.Fatal("receiver transport re-pinned")}
+ status:=func(uid,command string)(ReplicaLocalStatus,error){
+  var st ReplicaLocalStatus
+  c:=exec.CommandContext(ctx,"runuser","-u",uid,"--",bin,command)
+  raw,e:=c.Output();if e!=nil{return st,e}
+  if len(raw)>256{return st,errors.New("oversize replica metadata")}
+  e=Strict(raw,&st);return st,e
+ }
+ if st,x:=status(account,"standby-receiver-status-local");x!=nil||st.Sequence!=0||st.CommitUnix!=0{t.Fatal("initial receiver metadata",st,x)}
+ if _,x:=exec.CommandContext(ctx,bin,"standby-receiver-status-local").Output();x==nil{t.Fatal("root receiver status helper accepted")}
+ if _,x:=status(account,"standby-genesis-status-local");x==nil{t.Fatal("foreign UID status accepted")}
  authorize:=func(pin string)error{return exec.CommandContext(ctx,bin,"standby-receiver-authorize-preview","--transport-key",pin,"--confirm","install-dedicated-ssh-key").Run()}
  if e=authorize(transport64);e!=nil{t.Fatal("restricted key installation",e)}
  if e=authorize(transport64);e!=nil{t.Fatal("exact authorization retry",e)}
@@ -94,6 +105,7 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  ack,e:=send(peer);if e!=nil{t.Fatal("dedicated OpenSSH checkpoint",e)}
  if e=VerifyStandbyACK(ack,controller,recipient,ed25519.PublicKey(p.ACKPublicKey),1,"",digest);e!=nil{t.Fatal(e)}
  if retry,x:=send(peer);x!=nil||!bytes.Equal(retry,ack){t.Fatal("exact ACK retry",x)}
+ if st,x:=status(account,"standby-receiver-status-local");x!=nil||st.Sequence!=1||st.CommitUnix<=0{t.Fatal("verified receiver metadata",st,x)}
  // Confirm durable escrow/account identity from the isolated receiver only.
  raw,e:=os.ReadFile(filepath.Join(StandbyReceiverDirectory,"store",standbyStateName));if e!=nil{t.Fatal(e)}
  var record standbyRecord
@@ -214,9 +226,11 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  raw,e=os.ReadFile(storePath);if e!=nil{t.Fatal(e)}
  var epochRecord successorEpochRecord
  if !standbyCanonical(raw,&epochRecord)||epochRecord.Version!=2||epochRecord.GenesisDigest!=genesisACK.Digest||!bytes.Equal(epochRecord.GenesisACK,marker){t.Fatal("first successor mutation not durably replicated")}
+ if st,x:=status(genesisAccount,"standby-genesis-status-local");x!=nil||st.Sequence!=epochRecord.Sequence||st.CommitUnix<=0{t.Fatal("verified successor replica metadata",st,x)}
  if _,e=genesisSetup(old64,newTransport64);e!=nil{t.Fatal("used receiver setup retry",e)}
  if e=os.Rename(storePath,storePath+".held");e!=nil{t.Fatal(e)}
  if _,e=genesisSetup(old64,newTransport64);e==nil{t.Fatal("missing accepted highwater recreated")}
+ if _,x:=status(genesisAccount,"standby-genesis-status-local");x==nil{t.Fatal("missing accepted highwater shown as verified")}
  if e=bind(binding);e==nil{t.Fatal("missing accepted highwater rebound")}
  if _,e=os.Lstat(storePath);!os.IsNotExist(e){t.Fatal("missing highwater unexpectedly restored")}
  if e=os.Rename(storePath+".held",storePath);e!=nil{t.Fatal(e)}
