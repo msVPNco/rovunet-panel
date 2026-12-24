@@ -98,8 +98,8 @@ func verifyHandoverSeal(proposal,ack,seal []byte,b handoverProposalBody,standby 
 // and initialization. Read-only inspection is never a source of authority.
 func requireUnsealedStandby(f *os.File)error{
  var st unix.Stat_t
- if e:=unix.Fstatat(int(f.Fd()),standbyHandoverSealName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){
-  return errors.New("standby checkpoint intake is terminally sealed")
+ for _,name:=range []string{standbyHandoverSealName,standbySuccessorPrepareName}{
+  if e:=unix.Fstatat(int(f.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return errors.New("standby checkpoint intake is terminally sealed")}
  }
  return nil
 }
@@ -126,6 +126,7 @@ func SealStandbyHandover(dir string,old ed25519.PublicKey,identity *age.X25519Id
   if e=f.Sync();e!=nil{return nil,e}
   return seal,nil
  }else if !errors.Is(e,unix.ENOENT){return nil,e}
+ if e=requireUnsealedStandby(f);e!=nil{return nil,e}
  if e=publishStandbyRaw(f,standbyHandoverSealName,record,false);e!=nil{return nil,e}
  return seal,nil
 }

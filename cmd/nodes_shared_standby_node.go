@@ -20,6 +20,7 @@ import (
 // the durable fence publication and every old readiness/grant side effect.
 func executeSharedNodeAgent(dir,node string,old ed25519.PublicKey,key ed25519.PrivateKey,raw []byte,adapter sharedquota.Adapter,ready func()error,now time.Time)([]byte,error){
  if sharedquota.IsNodeFenceRequest(raw){return sharedquota.FenceNode(dir,raw,old,node,key,now)}
+ if sharedquota.IsNodePrepareRequest(raw){return sharedquota.PrepareNodeSuccessor(dir,raw,old,node,key,now)}
  if e:=sharedquota.RequireNodeUnfenced(dir);e!=nil{return nil,e}
  if q,e:=sharedquota.VerifyReadyRequest(raw,old,node,now);e==nil{return sharedquota.ReadyReply(q,key,ready)}
  q,e:=sharedquota.VerifyRequest(raw,old,node,now);if e!=nil{return nil,e}

@@ -185,6 +185,15 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	e=sharedquota.PinNodeStandby(nd,pub,node.ID,identity.Recipient(),ackPub);u();if e!=nil{t.Fatal(e)}
 	receipt,e:=dispatch(fence);if e!=nil{t.Fatal(e)}
 	if e=sharedquota.VerifyAllNodeFences(cp.Ledger,proof,pub,map[string]sharedquota.NodeFenceEvidence{node.ID:{Request:fence,Receipt:receipt}},now);e!=nil{t.Fatal(e)}
+	// Independently attest the exact terminal checkpoint and all node fences.
+	// Transport of the terminal seal was real SSH; the local preparation
+	// uses that same durable store, and the actual agent dispatch is tested.
+	intent,e:=sharedquota.NewSuccessorPrepareIntent(proof,pub,successorKey,now);if e!=nil{t.Fatal(e)}
+	cert,e:=sharedquota.PrepareStandbySuccessor(filepath.Join(replica,"store"),pub,identity,ackKey,intent,map[string]sharedquota.NodeFenceEvidence{node.ID:{Request:fence,Receipt:receipt}},now);if e!=nil{t.Fatal(e)}
+	request,e:=sharedquota.NewNodePrepareRequest(proof,pub,cert,node.ID,successorKey,now);if e!=nil{t.Fatal(e)}
+	prepared,e:=dispatch(request);if e!=nil{t.Fatal(e)}
+	if e=sharedquota.VerifyAllNodePreparations(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},now);e!=nil{t.Fatal(e)}
+	if httpStatus()!=503{t.Fatal("preparation reopened old coordinator publication")}
 	// Old and successor credentials must not issue regular agent commands.
 	var newGrant=sharedquota.Grant{ID:sharedquota.ID(),Controller:l.Controller,Node:node.ID,Account:id,Period:period,GB:1,Expires:now.Add(time.Hour).Unix()}
 	for _,signer:=range []ed25519.PrivateKey{key,successorKey}{

@@ -78,6 +78,69 @@ func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
  if got,e:=os.ReadFile(marker);e!=nil||!bytes.Equal(got,saved){t.Fatal("retry replaced first fence",e)}
  a:=cp.Ledger.Account(f.account)
  if a.AvailableGB()!=3||a.Token!=f.ledger.Account(f.account).Token||a.Period!=f.ledger.Account(f.account).Period{t.Fatal("fence released escrow or changed account")}
+ // Prepare successor identity only after the terminal standby has collected
+ // precisely the complete set of fresh fences. Keys are synthetic fixture
+ // keys; this ceremony cannot enable an operational writer.
+ seed,e:=os.ReadFile(filepath.Join(f.dir,"ack.key"));if e!=nil{t.Fatal(e)}
+ ack:=ed25519.NewKeyFromSeed(seed)
+ if _,e=NewSuccessorPrepareIntent(proof,f.controller,f.key,now);e==nil{t.Fatal("old signer prepared successor")}
+ intent,e:=NewSuccessorPrepareIntent(proof,f.controller,sk,now);if e!=nil{t.Fatal(e)}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,map[string]NodeFenceEvidence{f.node:ev[f.node]},now);e==nil{t.Fatal("missing retired fence authorized preparation")}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,ev,now.Add(4*time.Minute));e==nil{t.Fatal("stale fence set authorized preparation")}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,f.key,intent,ev,now);e==nil{t.Fatal("old identity issued standby certificate")}
+ preparePath:=filepath.Join(storeDir,standbySuccessorPrepareName)
+ if _,e=os.Lstat(preparePath);!os.IsNotExist(e){t.Fatal("rejected requests wrote preparation")}
+ if _,_,_,e=ReadPreparedStandbySuccessor(storeDir,f.controller,f.identity,f.standby);e==nil{t.Fatal("unprepared checkpoint read as prepared")}
+ cert,e:=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,ev,now.Add(time.Second));if e!=nil{t.Fatal(e)}
+ if recovered,recoveredProof,exact,e:=ReadPreparedStandbySuccessor(storeDir,f.controller,f.identity,f.standby);e!=nil||recovered.Digest!=cp.Digest||proofDigest(recoveredProof)!=proofDigest(proof)||!bytes.Equal(exact,cert){t.Fatal("restart did not recover exact certificate and checkpoint",e)}
+
+ c,e:=verifySuccessorCertificate(cert,proof,f.controller)
+ if e!=nil||c.Controller!=cp.Ledger.Controller||len(c.Roster)!=2||!bytes.Equal(c.Successor,successor){t.Fatal("certificate changed logical identity or roster",e)}
+ if again,e:=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,ev,now.Add(4*time.Minute));e!=nil||!bytes.Equal(again,cert){t.Fatal("lost response not recoverable by exact retry",e)}
+ otherIntent,e:=NewSuccessorPrepareIntent(proof,f.controller,sk,now.Add(time.Second));if e!=nil{t.Fatal(e)}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,otherIntent,ev,now);e==nil{t.Fatal("retained preparation overwritten")}
+ corruptCert:=append([]byte(nil),cert...);corruptCert[len(corruptCert)-1]^=1
+ if _,e=NewNodePrepareRequest(proof,f.controller,corruptCert,f.node,sk,now);e==nil{t.Fatal("tampered cert accepted")}
+ p1,e:=NewNodePrepareRequest(proof,f.controller,cert,f.node,sk,now);if e!=nil{t.Fatal(e)}
+ if _,e=PrepareNodeSuccessor(wrong,p1,f.controller,f.node,nk,now);e==nil{t.Fatal("node without prior fence prepared")}
+ if _,e=PrepareNodeSuccessor(nd,p1,f.controller,f.node,rk,now);e==nil{t.Fatal("wrong node signing pin accepted")}
+ if _,e=PrepareNodeSuccessor(nd,p1,f.controller,f.node,nk,now.Add(4*time.Minute));e==nil{t.Fatal("stale node prepare challenge accepted")}
+ pa,e:=PrepareNodeSuccessor(nd,p1,f.controller,f.node,nk,now);if e!=nil{t.Fatal(e)}
+ prepared:=map[string]NodePreparedEvidence{f.node:{Request:p1,Receipt:pa}}
+ if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now);e==nil{t.Fatal("retired node preparation omitted")}
+ p2,e:=NewNodePrepareRequest(proof,f.controller,cert,retired.ID,sk,now);if e!=nil{t.Fatal(e)}
+ pb,e:=PrepareNodeSuccessor(rd,p2,f.controller,retired.ID,rk,now);if e!=nil{t.Fatal(e)}
+ prepared[retired.ID]=NodePreparedEvidence{Request:p2,Receipt:pb}
+ if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now);e!=nil{t.Fatal(e)}
+ if e=VerifyAllNodePreparations(&another,proof,f.controller,cert,prepared,now);e==nil{t.Fatal("mutated ledger accepted")}
+ // A new nonce can recover a lost node response, never replace the first record.
+ nmarker:=filepath.Join(nd,NodeSuccessorPrepareName)
+ retained,e:=os.ReadFile(nmarker);if e!=nil||!bytes.Equal(retained,p1){t.Fatal("node preparation not retained",e)}
+ p3,e:=NewNodePrepareRequest(proof,f.controller,cert,f.node,sk,now.Add(time.Second));if e!=nil{t.Fatal(e)}
+ prepared[f.node]=NodePreparedEvidence{Request:p3,Receipt:pa}
+ if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now);e==nil{t.Fatal("replayed preparation receipt accepted")}
+ pc,e:=PrepareNodeSuccessor(nd,p3,f.controller,f.node,nk,now.Add(time.Second));if e!=nil{t.Fatal(e)}
+ prepared[f.node]=NodePreparedEvidence{Request:p3,Receipt:pc}
+ if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now.Add(time.Second));e!=nil{t.Fatal(e)}
+ if e=VerifyAllNodePreparations(cp.Ledger,proof,f.controller,cert,prepared,now.Add(4*time.Minute));e==nil{t.Fatal("stale prepared receipts accepted")}
+ if got,e:=os.ReadFile(nmarker);e!=nil||!bytes.Equal(got,retained){t.Fatal("node retry replaced record",e)}
+ if e=RequireNodeUnfenced(nd);e==nil{t.Fatal("preparation enabled regular agent")}
+ // Losing one marker must never enable old authority or reinitialize intake.
+ if e=os.Remove(filepath.Join(rd,NodeFenceName));e!=nil{t.Fatal(e)}
+ if e=RequireNodeUnfenced(rd);e==nil{t.Fatal("missing fence reopened old node")}
+ if _,e=FenceNode(rd,rr,f.controller,retired.ID,rk,now);e==nil{t.Fatal("lost prior fence silently recreated")}
+ if _,e=PrepareNodeSuccessor(rd,p2,f.controller,retired.ID,rk,now);e==nil{t.Fatal("preparation trusted missing fence")}
+ durablePrepare,e:=os.ReadFile(preparePath);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(preparePath,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
+ if _,_,_,e=ReadPreparedStandbySuccessor(storeDir,f.controller,f.identity,f.standby);e==nil{t.Fatal("corrupt standby preparation restored")}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,ev,now);e==nil{t.Fatal("corrupt standby preparation overwritten")}
+ if e=os.WriteFile(preparePath,durablePrepare,0600);e!=nil{t.Fatal(e)}
+ if e=os.Remove(filepath.Join(storeDir,standbyHandoverSealName));e!=nil{t.Fatal(e)}
+ if e=InitStandbyStore(storeDir,f.controller,f.identity,f.standby);e==nil{t.Fatal("lost seal reopened standby intake")}
+ if _,e=SealStandbyHandover(storeDir,f.controller,f.identity,ack,proof.Proposal);e==nil{t.Fatal("lost terminal seal recreated after preparation")}
+ if _,e=PrepareStandbySuccessor(storeDir,f.controller,f.identity,ack,intent,ev,now);e==nil{t.Fatal("certificate returned from incomplete terminal store")}
+ // The retained account evidence is unchanged by either preparation.
+ if a.AvailableGB()!=3||a.Token!=f.ledger.Account(f.account).Token||a.Period!=f.ledger.Account(f.account).Period{t.Fatal("preparation mutated escrow or identity")}
  if e=os.WriteFile(marker,[]byte("corrupt"),0600);e!=nil{t.Fatal(e)}
  if e=RequireNodeUnfenced(nd);e==nil{t.Fatal("corrupt marker disabled fence")}
  if _,e=FenceNode(nd,fresh,f.controller,f.node,nk,now.Add(time.Second));e==nil{t.Fatal("corrupt marker overwritten")}

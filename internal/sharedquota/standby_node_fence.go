@@ -46,6 +46,12 @@ func ReadSealedStandbyHandover(dir string,old ed25519.PublicKey,identity *age.X2
  if identity==nil{return nil,proof,errors.New("missing standby identity")}
  pins,e:=makeStandbyPins(old,identity.Recipient(),standby);if e!=nil{return nil,proof,e}
  f,e:=lockStandbyStore(dir);if e!=nil{return nil,proof,e};defer f.Close()
+ return readSealedHandoverLocked(f,pins,old,identity,standby)
+}
+
+func readSealedHandoverLocked(f *os.File,pins standbyPins,old ed25519.PublicKey,identity *age.X25519Identity,standby ed25519.PublicKey)(*StandbyCheckpoint,HandoverProof,error){
+ var proof HandoverProof
+ var e error
  if _,e=readStandbyFile(f,standbyPendingName);!errors.Is(e,unix.ENOENT){return nil,proof,errors.New("pending checkpoint recovery required")}
  r,cp,e:=loadStandbyRecord(f,standbyStateName,pins,old,identity,standby);if e!=nil||cp==nil{return nil,proof,errors.New("no committed handover checkpoint")}
  raw,e:=readStandbyFileLimit(f,standbyHandoverSealName,4*maxHandoverProof);if e!=nil{return nil,proof,e}
@@ -132,7 +138,9 @@ func nodeFenceReceiptFor(raw []byte,q nodeFenceRequest,b handoverProposalBody,ol
 // The actual node agent must hold its existing write.lock throughout this
 // check and all grant/ready execution; a marker of any type fails closed.
 func RequireNodeUnfenced(dir string)error{
- if _,e:=os.Lstat(filepath.Join(dir,NodeFenceName));!os.IsNotExist(e){return errors.New("node authority fenced or marker unavailable")}
+ for _,name:=range []string{NodeFenceName,NodeSuccessorPrepareName}{
+  if _,e:=os.Lstat(filepath.Join(dir,name));!os.IsNotExist(e){return errors.New("node authority fenced or marker unavailable")}
+ }
  return nil
 }
 
@@ -177,6 +185,8 @@ func FenceNode(dir string,raw []byte,old ed25519.PublicKey,node string,nodeKey e
   if e!=nil||proofDigest(prev.Proof)!=proofDigest(q.Proof){return nil,errors.New("conflicting or corrupt node fence")}
   if e=f.Sync();e!=nil{return nil,e}
  }else if errors.Is(e,unix.ENOENT){
+  var st unix.Stat_t
+  if e=unix.Fstatat(int(f.Fd()),NodeSuccessorPrepareName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return nil,errors.New("successor preparation exists without node fence")}
   if e=publishStandbyRaw(f,NodeFenceName,raw,false);e!=nil{return nil,e}
  }else{return nil,e}
  return Sign(nodeFenceReceiptFor(raw,q,b,old),nodeKey)
