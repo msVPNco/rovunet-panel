@@ -168,7 +168,7 @@ func readNodeStandbyPin(f *os.File,node string,expected standbyPins)error{
 // node write.lock, serializing against all regular commands before effects.
 func FenceNode(dir string,raw []byte,old ed25519.PublicKey,node string,nodeKey ed25519.PrivateKey,now time.Time)([]byte,error){
  q,b,e:=verifyNodeFenceRequest(raw,old,node,now,true);if e!=nil{return nil,e}
- if len(nodeKey)!=ed25519.PrivateKeySize||bytes.Equal(nodeKey.Public().(ed25519.PublicKey),b.Successor)||bytes.Equal(nodeKey.Public().(ed25519.PublicKey),old)||hex.EncodeToString(nodeKey.Public().(ed25519.PublicKey))==b.Pins.Standby){return nil,errors.New("node signing identity not independent")}
+ if len(nodeKey)!=ed25519.PrivateKeySize||bytes.Equal(nodeKey.Public().(ed25519.PublicKey),b.Successor)||bytes.Equal(nodeKey.Public().(ed25519.PublicKey),old)||hex.EncodeToString(nodeKey.Public().(ed25519.PublicKey))==b.Pins.Standby{return nil,errors.New("node signing identity not independent")}
  f,e:=lockStandbyStore(dir);if e!=nil{return nil,e};defer f.Close()
  if e=readNodeStandbyPin(f,node,b.Pins);e!=nil{return nil,e}
  saved,e:=readStandbyFileLimit(f,NodeFenceName,maxNodeFenceWire)
