@@ -29,6 +29,7 @@ const testWSPath = "/t3st-path"
 
 type vlessTestEnv struct {
 	done      chan struct{}
+	stop      context.CancelFunc
 	srv       *VLESSServer
 	addr      string
 	secret    []byte
@@ -90,7 +91,7 @@ func startVLESS(t *testing.T, useTLS, allowPrivate bool, mutate func(*VLESSOptio
 	done := make(chan struct{})
 	go func() { defer close(done); _ = srv.Serve(ctx, ln) }()
 	t.Cleanup(cancel)
-	return &vlessTestEnv{done: done, srv: srv, addr: ln.Addr().String(), secret: secret, usersFile: usersFile, tls: useTLS}
+	return &vlessTestEnv{done: done, stop: cancel, srv: srv, addr: ln.Addr().String(), secret: secret, usersFile: usersFile, tls: useTLS}
 }
 
 func (e *vlessTestEnv) userID(user, pass string) [16]byte {
