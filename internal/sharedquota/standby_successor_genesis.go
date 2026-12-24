@@ -225,13 +225,20 @@ func RecordSuccessorBootstrapACK(dir string,l *Ledger,proof HandoverProof,old ed
 // verifies both independent signatures and the unchanged terminal ledger.
 // It is a read-only prerequisite for later replicated writer initialization.
 func VerifySuccessorBootstrapACK(dir string,l *Ledger,proof HandoverProof,old ed25519.PublicKey,cert []byte,recipient *age.X25519Recipient,ack ed25519.PublicKey,digest string)error{
- f,e:=lockStandbyStore(dir);if e!=nil{return e};defer f.Close()
- raw,e:=readStandbyFileLimit(f,successorBootstrapName,8192);if e!=nil{return e}
- c,e:=verifySuccessorCertificate(cert,proof,old);if e!=nil{return e}
+ _,e:=ReadSuccessorBootstrapACK(dir,l,proof,old,cert,recipient,ack,digest)
+ return e
+}
+
+// Return only the independently verified public receipt, never ledger bytes.
+func ReadSuccessorBootstrapACK(dir string,l *Ledger,proof HandoverProof,old ed25519.PublicKey,cert []byte,recipient *age.X25519Recipient,ack ed25519.PublicKey,digest string)([]byte,error){
+ f,e:=lockStandbyStore(dir);if e!=nil{return nil,e};defer f.Close()
+ raw,e:=readStandbyFileLimit(f,successorBootstrapName,8192);if e!=nil{return nil,e}
+ c,e:=verifySuccessorCertificate(cert,proof,old);if e!=nil{return nil,e}
  var b successorBootstrapBody
- if !verifySuccessorCanonicalSigned(raw,c.Successor,8192,&b){return errors.New("invalid candidate bootstrap signature")}
- expected,_,e:=successorBootstrapExpected(l,proof,old,cert,recipient,ack,digest,b.ACK);if e!=nil{return e}
- got,e:=json.Marshal(b);if e!=nil{return e}
- want,e:=json.Marshal(expected);if e!=nil||!bytes.Equal(got,want){return errors.New("candidate bootstrap binding mismatch")}
- return f.Sync()
+ if !verifySuccessorCanonicalSigned(raw,c.Successor,8192,&b){return nil,errors.New("invalid candidate bootstrap signature")}
+ expected,_,e:=successorBootstrapExpected(l,proof,old,cert,recipient,ack,digest,b.ACK);if e!=nil{return nil,e}
+ got,e:=json.Marshal(b);if e!=nil{return nil,e}
+ want,e:=json.Marshal(expected);if e!=nil||!bytes.Equal(got,want){return nil,errors.New("candidate bootstrap binding mismatch")}
+ if e=f.Sync();e!=nil{return nil,e}
+ return append([]byte(nil),b.ACK...),nil
 }

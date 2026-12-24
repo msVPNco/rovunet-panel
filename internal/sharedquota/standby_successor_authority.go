@@ -56,6 +56,20 @@ func (j SuccessorEpochJournal) ActivateNodeAuthority(dir string,evidence map[str
  return publishStandbyRaw(f,successorAuthorityName,raw,false)
 }
 
+// The ceremony may retry only a missing activation record, never a corrupt
+// record. It must already be at a verified committed genesis.
+func (j SuccessorEpochJournal) ActivationRecorded(dir string)(bool,error){
+ if !j.valid(){return false,errors.New("invalid successor journal identity")}
+ f,err:=lockStandbyStore(dir);if err!=nil{return false,err};defer f.Close()
+ h,_,_,err:=j.readHead(f);if err!=nil{return false,err}
+ if p,_,e:=j.readPending(f);e!=nil||p!=nil{return false,errors.New("successor journal recovery required")}
+ if h.Sequence!=j.Epoch.binding.GenesisSequence{return false,errors.New("candidate activation requires genesis")}
+ _,err=j.readAuthority(f)
+ if errors.Is(err,unix.ENOENT){return false,nil}
+ if err!=nil{return false,err}
+ return true,f.Sync()
+}
+
 const successorOperationalName = "epoch-operational.v1"
 const successorOperationalPurpose = "rovunet/standby-successor-operational/v1"
 

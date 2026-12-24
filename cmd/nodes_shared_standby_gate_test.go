@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"encoding/json"
 	"net"
 	"strconv"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
 	// Each marker independently prevents fallback, even if malformed.
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorJournalName,managerSuccessorNodePrefix+"partial.key"}{
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
@@ -157,7 +158,10 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("frozen mutation ran");return nil});e==nil{t.Fatal("frozen manager mutation accepted")}
 	if e=reconcile(ctx,dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("frozen reconcile reached node");return nil,nil});e==nil{t.Fatal("frozen reconcile accepted")}
 	// Actual restricted OpenSSH terminal seal after planned freeze.
-	successor,successorKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	candidate:=filepath.Join(root,"candidate")
+	successor,e:=initCandidate(ctx,candidate);if e!=nil{t.Fatal(e)}
+	if again,x:=initCandidate(ctx,candidate);x!=nil||!bytes.Equal(again,successor){t.Fatal("candidate key retry changed identity",x)}
+	successorKey,e:=readSeed(filepath.Join(candidate,managerSuccessorKey));if e!=nil{t.Fatal(e)}
 	auth(false)
 	if e=handoverManagerPreview(ctx,dir,successor);e==nil{t.Fatal("disconnected standby sealed handover")}
 	pos,e=p.Position(dir);if e!=nil||!pos.HandoverPrepared||pos.HandoverSealed{t.Fatal("queued handover proof was lost",e)}
@@ -191,8 +195,48 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	// Independently attest the exact terminal checkpoint and all node fences.
 	// Transport of the terminal seal was real SSH; the local preparation
 	// uses that same durable store, and the actual agent dispatch is tested.
-	intent,e:=sharedquota.NewSuccessorPrepareIntent(proof,pub,successorKey,now);if e!=nil{t.Fatal(e)}
-	cert,e:=sharedquota.PrepareStandbySuccessor(filepath.Join(replica,"store"),pub,identity,ackKey,intent,map[string]sharedquota.NodeFenceEvidence{node.ID:{Request:fence,Receipt:receipt}},now);if e!=nil{t.Fatal(e)}
+	// Stage owner-local custody before any ceremony effect.
+	nextIdentity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)}
+	nextACK,nextKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	nextRaw,e:=os.ReadFile("/root/standby-wrong-key");if e!=nil{t.Fatal(e)}
+	nextSigner,e:=ssh.ParsePrivateKey(nextRaw);if e!=nil{t.Fatal(e)}
+	_,nodeSSHKey,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	nodeSigner,e:=ssh.NewSignerFromKey(nodeSSHKey);if e!=nil{t.Fatal(e)}
+	nodePEM,e:=ssh.MarshalPrivateKey(nodeSSHKey,"fixture");if e!=nil{t.Fatal(e)}
+	nodePin:=successorPeerPin{Address:net.JoinHostPort(node.Host,strconv.Itoa(node.Port)),User:"root",HostKey:hostKey.Marshal(),TransportKey:nodeSigner.PublicKey().Marshal()}
+	replicaPin:=successorPeerPin{Address:"127.0.0.1:22222",User:"root",HostKey:hostKey.Marshal(),TransportKey:nextSigner.PublicKey().Marshal()}
+	custody:=candidateCustody{Version:1,Recipient:nextIdentity.Recipient().String(),ACK:nextACK,Replica:replicaPin,Nodes:map[string]successorPeerPin{node.ID:nodePin}}
+	custodyRaw,e:=json.Marshal(custody);if e!=nil{t.Fatal(e)}
+	for name,data:=range map[string][]byte{candidateCustodyName:custodyRaw,managerSuccessorTransportKey:nextRaw,managerSuccessorNodePrefix+node.ID+".key":pem.EncodeToMemory(nodePEM)}{
+		if e=privateCreate(filepath.Join(candidate,name),data);e!=nil{t.Fatal(e)}
+	}
+	ceremonyCalls:=0
+	ceremonyNode:=func(_ context.Context,p sharedquota.StandbySSHPeer,raw []byte)([]byte,error){
+		ceremonyCalls++
+		if p.Address!=nodePin.Address||!bytes.Equal(p.Signer.PublicKey().Marshal(),nodePin.TransportKey){t.Fatal("ceremony used wrong custody")}
+		return dispatch(raw)
+	}
+	// Fail before any network effects when custody is incomplete.
+	nodeKeyPath:=filepath.Join(candidate,managerSuccessorNodePrefix+node.ID+".key")
+	if e=os.Rename(nodeKeyPath,nodeKeyPath+".lost");e!=nil{t.Fatal(e)}
+	if e=prepareCandidate(ctx,candidate,replica,ceremonyNode);e==nil||ceremonyCalls!=0{t.Fatal("missing custody allowed ceremony")}
+	if e=os.Rename(nodeKeyPath+".lost",nodeKeyPath);e!=nil{t.Fatal(e)}
+	// A forged fence receipt cannot prepare the independent certificate.
+	if e=prepareCandidate(ctx,candidate,replica,func(context.Context,sharedquota.StandbySSHPeer,[]byte)([]byte,error){return []byte("fake"),nil});e==nil{t.Fatal("forged fence allowed candidate preparation")}
+	if _,e=os.Stat(filepath.Join(candidate,candidateCertName));!os.IsNotExist(e){t.Fatal("failed preparation published certificate",e)}
+	if e=prepareCandidate(ctx,candidate,replica,ceremonyNode);e!=nil{t.Fatal(e)}
+	cert,e:=os.ReadFile(filepath.Join(candidate,candidateCertName));if e!=nil{t.Fatal(e)}
+	if e=prepareCandidate(ctx,candidate,replica,ceremonyNode);e!=nil{t.Fatal("candidate exact preparation retry failed",e)}
+	if again,x:=os.ReadFile(filepath.Join(candidate,candidateCertName));x!=nil||!bytes.Equal(again,cert){t.Fatal("candidate replaced certificate",x)}
+	// Local plan changes cannot switch the trust chain after a fence.
+	changed:=custody;otherIdentity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)};changed.Recipient=otherIdentity.Recipient().String()
+	badPlan,e:=json.Marshal(changed);if e!=nil{t.Fatal(e)}
+	path:=filepath.Join(candidate,candidateCustodyName)
+	if e=os.WriteFile(path,badPlan,0600);e!=nil{t.Fatal(e)}
+	beforeCalls:=ceremonyCalls
+	if e=prepareCandidate(ctx,candidate,replica,ceremonyNode);e==nil||beforeCalls!=ceremonyCalls{t.Fatal("changed custody reached nodes")}
+	if e=os.WriteFile(path,custodyRaw,0600);e!=nil{t.Fatal(e)}
+	if _,_,e=loadManager(candidate);e==nil{t.Fatal("prepared candidate became writer")}
 	request,e:=sharedquota.NewNodePrepareRequest(proof,pub,cert,node.ID,successorKey,now);if e!=nil{t.Fatal(e)}
 	prepared,e:=dispatch(request);if e!=nil{t.Fatal(e)}
 	if e=sharedquota.VerifyAllNodePreparations(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},now);e!=nil{t.Fatal(e)}
@@ -200,9 +244,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	// genesis ACK. The original signer and all ordinary grant requests
 	// stay fenced; only the distinct epoch readiness path may run.
 	{
-		nextIdentity,err:=age.GenerateX25519Identity();if err!=nil{t.Fatal(err)}
-		nextACK,nextKey,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
-		wire,digest,err:=sharedquota.SealSuccessorGenesis(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},successorKey,nextIdentity.Recipient(),nextACK,now);if err!=nil{t.Fatal(err)}
+		var err error
 		receiver:=sharedquota.SuccessorGenesisReceiverDirectory
 		nextDir:=filepath.Join(receiver,"store")
 		if err=os.MkdirAll(nextDir,0700);err!=nil{t.Fatal(err)}
@@ -210,13 +252,19 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		for name,data:=range map[string][]byte{"old-controller.pub":pub,"handover.json":proofJSON,"successor.cert":cert,"age.key":[]byte(nextIdentity.String()+"\n"),"ack.key":nextKey.Seed()}{
 			if err=privateCreate(filepath.Join(receiver,name),data);err!=nil{t.Fatal(err)}
 		}
-		nextRaw,err:=os.ReadFile("/root/standby-wrong-key");if err!=nil{t.Fatal(err)}
-		nextSigner,err:=ssh.ParsePrivateKey(nextRaw);if err!=nil{t.Fatal(err)}
 		nextLine,err:=sharedquota.SuccessorGenesisAuthorizedKeyLine(nextSigner.PublicKey());if err!=nil{t.Fatal(err)}
 		authNext:=func(on bool){t.Helper();var data []byte;if on{data=[]byte(nextLine)};if err:=os.WriteFile("/root/.ssh/authorized_keys",data,0600);err!=nil{t.Fatal(err)}}
 		authNext(true)
 		peer:=sharedquota.StandbySSHPeer{Address:"127.0.0.1:22222",User:"root",HostKey:hostKey,Signer:nextSigner}
-		ack,err:=sharedquota.SendSuccessorGenesis(ctx,peer,proof,pub,cert,nextIdentity.Recipient(),nextACK,digest,wire);if err!=nil{t.Fatal(err)}
+		if _,err=sharedquota.SendSuccessorPreparation(ctx,peer,oldReady);err==nil{t.Fatal("preparation transport accepted legacy frame")}
+		if _,err=sharedquota.SendSuccessorPreparation(ctx,peer,fence);err==nil{t.Fatal("replica capability accepted node fence command")}
+
+		// First actual genesis send may complete but activation is not yet
+		// authorized on the node. The exact outbox and ACK remain durable.
+		if err=bootstrapCandidate(ctx,candidate,replica,ceremonyNode,ceremonyNode);err==nil{t.Fatal("unpinned node allowed candidate bootstrap")}
+		if _,err=os.Stat(filepath.Join(candidate,managerSuccessorProfileName));!os.IsNotExist(err){t.Fatal("failed activation published profile",err)}
+		genesis,ack,err:=sharedquota.ReadSuccessorGenesis(nextDir,proof,pub,cert,nextIdentity,nextACK);if err!=nil{t.Fatal(err)}
+		digest:=genesis.Digest
 		epoch,err:=sharedquota.NewSuccessorEpoch(proof,pub,cert,nextIdentity.Recipient(),nextACK,digest,ack);if err!=nil{t.Fatal(err)}
 		activate,err:=epoch.NewNodeActivationRequest(node.ID,successorKey,now);if err!=nil{t.Fatal(err)}
 		ready,err:=epoch.NewNodeReadinessRequest(node.ID,successorKey,now);if err!=nil{t.Fatal(err)}
@@ -228,32 +276,30 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		activations:=map[string]sharedquota.NodeActivatedEvidence{node.ID:{Request:activate,Receipt:a}}
 		if err=epoch.VerifyAllNodeActivations(cp.Ledger,activations,now);err!=nil{t.Fatal(err)}
 		r,err:=dispatch(ready);if err!=nil||epoch.VerifyNodeReadiness(node.ID,ready,r,now)!=nil||readyCalls!=2{t.Fatal("epoch readiness failed through agent",err)}
-		candidate:=filepath.Join(root,"candidate");if err=secureDirectory(candidate);err!=nil{t.Fatal(err)}
-		bootstrap:=filepath.Join(root,"epoch-bootstrap");journalDir:=filepath.Join(candidate,managerSuccessorJournalName)
-		for _,d:=range []string{bootstrap,journalDir}{if err=os.Mkdir(d,0700);err!=nil{t.Fatal(err)}}
-		if err=sharedquota.RecordSuccessorBootstrapACK(bootstrap,cp.Ledger,proof,pub,cert,successorKey,nextIdentity.Recipient(),nextACK,digest,ack);err!=nil{t.Fatal(err)}
+		bootstrap:=filepath.Join(candidate,candidateBootstrapName);journalDir:=filepath.Join(candidate,managerSuccessorJournalName)
+		// Preserve the independent missing/stale/exact receipt tests in a
+		// separate staging-only journal. This is not a second writer.
+		checkDir:=filepath.Join(root,"authority-check")
+		if err=os.Mkdir(checkDir,0700);err!=nil{t.Fatal(err)}
+		check:=sharedquota.SuccessorEpochJournal{Epoch:epoch,Signer:successorKey}
+		if err=check.Init(checkDir,bootstrap,cp.Ledger);err!=nil{t.Fatal(err)}
+		if err=check.ActivateNodeAuthority(checkDir,nil,now);err==nil{t.Fatal("missing node activation receipts accepted")}
+		if err=check.ActivateNodeAuthority(checkDir,activations,now.Add(4*time.Minute));err==nil{t.Fatal("stale activation evidence accepted")}
+		if err=check.ActivateNodeAuthority(checkDir,activations,now);err!=nil{t.Fatal(err)}
+		if err=check.ActivateNodeAuthority(checkDir,activations,now.Add(4*time.Minute));err!=nil{t.Fatal("durable activation recovery failed",err)}
+		// Lose a fresh activation response after the node durably accepts it.
+		// A repeat uses the same genesis ACK and does not publish early.
+		if err=bootstrapCandidate(ctx,candidate,replica,ceremonyNode,func(c context.Context,p sharedquota.StandbySSHPeer,raw []byte)([]byte,error){
+			if _,x:=ceremonyNode(c,p,raw);x!=nil{return nil,x};return nil,os.ErrDeadlineExceeded
+		});err==nil{t.Fatal("lost node activation response published candidate")}
+		if _,err=os.Stat(filepath.Join(candidate,managerSuccessorProfileName));!os.IsNotExist(err){t.Fatal("uncertain activation published profile",err)}
+		if err=bootstrapCandidate(ctx,candidate,replica,ceremonyNode,ceremonyNode);err!=nil{t.Fatal("candidate bootstrap retry failed",err)}
+		if err=bootstrapCandidate(ctx,candidate,replica,ceremonyNode,ceremonyNode);err!=nil{t.Fatal("candidate completed retry failed",err)}
 		drop:=true
 		sj:=sharedquota.SuccessorEpochJournal{Epoch:epoch,Signer:successorKey,Deliver:func(c context.Context,seq uint64,prev,digest,ledgerSHA string,wire []byte)([]byte,error){
 			v,x:=epoch.SendCheckpoint(c,peer,seq,prev,digest,ledgerSHA,wire)
 			if x==nil&&drop{return nil,os.ErrDeadlineExceeded};return v,x
 		}}
-		if err=sj.Init(journalDir,bootstrap,cp.Ledger);err!=nil{t.Fatal(err)}
-		if err=sj.ActivateNodeAuthority(journalDir,nil,now);err==nil{t.Fatal("missing node activation receipts accepted")}
-		if err=sj.ActivateNodeAuthority(journalDir,activations,now.Add(4*time.Minute));err==nil{t.Fatal("stale activation evidence accepted")}
-		if err=sj.ActivateNodeAuthority(journalDir,activations,now);err!=nil{t.Fatal(err)}
-		if err=sj.ActivateNodeAuthority(journalDir,activations,now.Add(4*time.Minute));err!=nil{t.Fatal("durable activation recovery failed",err)}
-		// Owner-local fixture custody: distinct application, replica and node
-		// transport keys, never use the restored old SSH paths.
-		_,nodeSSHKey,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
-		nodeSigner,err:=ssh.NewSignerFromKey(nodeSSHKey);if err!=nil{t.Fatal(err)}
-		nodePEM,err:=ssh.MarshalPrivateKey(nodeSSHKey,"fixture");if err!=nil{t.Fatal(err)}
-		nodePin:=successorPeerPin{Address:net.JoinHostPort(node.Host,strconv.Itoa(node.Port)),User:"root",HostKey:hostKey.Marshal(),TransportKey:nodeSigner.PublicKey().Marshal()}
-		newProfile:=managerSuccessorProfile{Version:1,Purpose:managerSuccessorPurpose,Old:pub,Proof:proof,Certificate:cert,GenesisDigest:digest,GenesisACK:ack,Recipient:nextIdentity.Recipient().String(),ACK:nextACK,
-			Replica:successorPeerPin{Address:peer.Address,User:"root",HostKey:hostKey.Marshal(),TransportKey:nextSigner.PublicKey().Marshal()},Nodes:map[string]successorPeerPin{node.ID:nodePin}}
-		signedProfile,err:=sharedquota.Sign(newProfile,successorKey);if err!=nil{t.Fatal(err)}
-		for name,data:=range map[string][]byte{managerSuccessorProfileName:signedProfile,managerSuccessorKey:successorKey.Seed(),managerSuccessorTransportKey:nextRaw,managerSuccessorNodePrefix+node.ID+".key":pem.EncodeToMemory(nodePEM)}{
-			if err=privateCreate(filepath.Join(candidate,name),data);err!=nil{t.Fatal(err)}
-		}
 		candidateHTTP:=func()*httptest.ResponseRecorder{w:=httptest.NewRecorder();subscriptionHandler(candidate).ServeHTTP(w,httptest.NewRequest("GET","/sub/"+token+".json",nil));return w}
 		if candidateHTTP().Code!=503{t.Fatal("genesis published before operational health reset")}
 		if err=privateCreate(filepath.Join(candidate,"manager.key"),key.Seed());err!=nil{t.Fatal(err)}

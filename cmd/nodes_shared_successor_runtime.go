@@ -56,7 +56,7 @@ func managerSuccessorPresence(dir string)(bool,error){
  entries,e:=os.ReadDir(dir);if os.IsNotExist(e){return false,nil};if e!=nil{return false,e}
  for _,entry:=range entries{
   name:=entry.Name()
-  if name==managerSuccessorProfileName||name==managerSuccessorKey||name==managerSuccessorTransportKey||name==managerSuccessorJournalName||strings.HasPrefix(name,managerSuccessorNodePrefix){return true,nil}
+  if name==managerSuccessorProfileName||name==managerSuccessorKey||name==managerSuccessorTransportKey||name==managerSuccessorJournalName||name==candidateCustodyName||name==candidateSealName||name==candidateCertName||name==candidateProofName||name==candidateOutboxName||name==candidateBootstrapName||strings.HasPrefix(name,managerSuccessorNodePrefix){return true,nil}
  }
  return false,nil
 }

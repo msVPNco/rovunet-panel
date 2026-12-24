@@ -144,6 +144,16 @@ const SuccessorNodeCommand = "/usr/local/bin/rovunet nodes agent"
 // private key or fall back to password/ambient SSH configuration.
 func SendSuccessorNode(ctx context.Context,peer StandbySSHPeer,raw []byte)([]byte,error){
  if len(raw)==0||len(raw)>maxNodeEpochGrant||(!IsNodeActivationRequest(raw)&&!IsNodeEpochReadyRequest(raw)&&!IsNodeEpochGrantRequest(raw)){return nil,errors.New("invalid successor node frame")}
+ return sendSuccessorNodeFrame(ctx,peer,raw)
+}
+
+// Separate capability for the planned handover ceremony. No generic
+// command, ordinary grant, password or ambient SSH configuration.
+func SendSuccessorPreparation(ctx context.Context,peer StandbySSHPeer,raw []byte)([]byte,error){
+ if !((IsNodeFenceRequest(raw)&&len(raw)<=maxNodeFenceWire)||(IsNodePrepareRequest(raw)&&len(raw)<=maxNodePrepareWire)){return nil,errors.New("invalid successor preparation frame")}
+ return sendSuccessorNodeFrame(ctx,peer,raw)
+}
+func sendSuccessorNodeFrame(ctx context.Context,peer StandbySSHPeer,raw []byte)([]byte,error){
  ctx,cancel:=context.WithTimeout(ctx,60*time.Second);defer cancel()
  client,err:=peer.connect(ctx);if err!=nil{return nil,err};defer client.Close()
  session,err:=client.NewSession();if err!=nil{return nil,err};defer session.Close()
