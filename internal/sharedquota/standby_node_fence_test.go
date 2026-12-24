@@ -17,6 +17,14 @@ import (
 )
 
 func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
+ if os.Getenv("ROVUNET_ISOLATED_STANDBY_SSH")=="1"{
+  if os.Geteuid()!=0{t.Fatal("requires isolated root fixture")}
+  for _,ns:=range []string{"mnt","net"}{
+   own,x:=os.Readlink("/proc/self/ns/"+ns);init,y:=os.Readlink("/proc/1/ns/"+ns)
+   if x!=nil||y!=nil||own==init{t.Fatal("fixture is not isolated")}
+  }
+  t.Setenv("TMPDIR","/root")
+ }
  f:=makeStandbyTransportFixture(t,filepath.Join(t.TempDir(),"receiver"))
  np,nk,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
  f.ledger.Node(f.node).PublicKey=np
@@ -142,6 +150,7 @@ func TestStandbyNodeFenceEveryNodeAndExactProof(t *testing.T){
  if _,_,e=SealSuccessorGenesis(&another,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("non-terminal ledger bootstrapped")}
  if _,_,e=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,map[string]NodePreparedEvidence{f.node:prepared[f.node]},sk,newIdentity.Recipient(),newACK,genesisTime);e==nil{t.Fatal("missing retired preparation bootstrapped")}
  wire,digest,e:=SealSuccessorGenesis(cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity.Recipient(),newACK,genesisTime);if e!=nil{t.Fatal(e)}
+ exerciseSuccessorGenesisTransport(t,cp.Ledger,proof,f.controller,cert,prepared,sk,newIdentity,newACKKey,genesisTime,makeDir)
  replicaDir:=makeDir()
  if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,newIdentity,newACKKey,genesisTime.Add(4*time.Minute));e==nil{t.Fatal("stale genesis accepted on fresh receiver")}
  if _,e=AcceptSuccessorGenesis(replicaDir,wire,proof,f.controller,cert,f.identity,newACKKey,genesisTime);e==nil{t.Fatal("wrong recipient accepted")}

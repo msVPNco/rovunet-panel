@@ -25,4 +25,20 @@ func newStandbyReceiverCommand() *cobra.Command {
 	}
 }
 
-func init(){rootCmd.AddCommand(newStandbyReceiverCommand())}
+func newSuccessorGenesisReceiverCommand() *cobra.Command {
+ return &cobra.Command{
+  Use:"standby-genesis-receive",Hidden:true,Args:cobra.NoArgs,
+  PersistentPreRunE:func(_ *cobra.Command,_ []string)error{return nil},
+  RunE:func(c *cobra.Command,_ []string)error{
+   if os.Getenv("SSH_ORIGINAL_COMMAND")!=sharedquota.SuccessorGenesisReceiveCommand{
+    return errors.New("successor genesis receiver requires its fixed SSH command")
+   }
+   return sharedquota.ReceiveSuccessorGenesisFromDirectory(sharedquota.SuccessorGenesisReceiverDirectory,c.InOrStdin(),c.OutOrStdout())
+  },
+ }
+}
+
+func init(){
+ rootCmd.AddCommand(newStandbyReceiverCommand())
+ rootCmd.AddCommand(newSuccessorGenesisReceiverCommand())
+}

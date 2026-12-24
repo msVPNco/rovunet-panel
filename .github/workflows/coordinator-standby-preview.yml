@@ -30,7 +30,7 @@ jobs:
           go build -o "${RUNNER_TEMP}/standby-fixture-rovunet" .
           go test -c ./internal/sharedquota -o "${RUNNER_TEMP}/standby-ssh-fixture.test"
           bash -n internal/vpsbootstrap/test-standby-openssh-fixture.sh
-          sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-standby-openssh-fixture.sh "${RUNNER_TEMP}/standby-fixture-rovunet" "${RUNNER_TEMP}/standby-ssh-fixture.test"
+          sudo unshare --mount --net --fork -- /bin/bash internal/vpsbootstrap/test-standby-openssh-fixture.sh "${RUNNER_TEMP}/standby-fixture-rovunet" "${RUNNER_TEMP}/standby-ssh-fixture.test" '^Test(StandbyRestrictedOpenSSHFixture|StandbyNodeFenceEveryNodeAndExactProof)$'
       - name: Exercise coordinator mutation gate with standby and SQLite node fixture
         run: |
           go test -c ./cmd -o "${RUNNER_TEMP}/standby-manager-fixture.test"
