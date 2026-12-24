@@ -1,0 +1,35 @@
+name: OpenVPN engine preview
+on:
+  push:
+    branches: ['feature/openvpn-integration']
+  pull_request:
+    paths:
+      - 'internal/openvpn/**'
+      - '.github/workflows/openvpn-preview.yml'
+permissions:
+  contents: read
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Install distribution OpenVPN for this disposable test runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openvpn
+          openvpn --version
+      - name: Exercise local TLS establishment and certificate rejection
+        run: |
+          export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
+          go test -race -v -count=1 -timeout 4m ./internal/openvpn ./internal/protocols
+      - run: go vet ./internal/openvpn ./internal/protocols
