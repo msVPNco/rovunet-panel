@@ -3,6 +3,7 @@
 package sharedquota
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -24,6 +25,7 @@ import (
 const StandbyReceiveCommand = "/usr/local/bin/rovunet standby-receive"
 const standbyForcedCommand = "/usr/bin/timeout --signal=KILL 300s " + StandbyReceiveCommand
 const standbyFrameMagic = "RVSTBY01"
+const standbyHandoverMagic = "RVHNDOV1"
 const standbyFrameSize = 8+8+64+4
 const standbySSHTimeout = 240*time.Second
 
@@ -81,17 +83,40 @@ func readStandbyFrame(r io.Reader) (sequence uint64,previous string,wire []byte,
 	return sequence,previous,wire,nil
 }
 
-// ReceiveStandbyCheckpoint receives only one exact frame and emits only the
-// durable ACK. No protocol request can initialize a store, change pins,
-// download plaintext, execute commands, or promote an authority.
+// The same strictly restricted SSH capability accepts either one bounded
+// checkpoint or one signed terminal handover proposal. It still cannot
+// initialize, transfer private keys, re-pin a node, execute shell or promote.
 func ReceiveStandbyCheckpoint(r io.Reader,w io.Writer,dir string,controller ed25519.PublicKey,identity *age.X25519Identity,ackKey ed25519.PrivateKey) error {
-	seq,prev,wire,err:=readStandbyFrame(r)
-	if err!=nil {return err}
-	ack,err:=AcceptStandbyCheckpoint(dir,wire,controller,identity,ackKey,seq,prev)
-	if err!=nil {return errors.New("standby checkpoint not acknowledged")}
-	n,err:=w.Write(ack)
-	if err!=nil || n!=len(ack) {return errors.New("standby ACK delivery failed; retry exact checkpoint")}
-	return nil
+ in:=bufio.NewReader(r)
+ magic,err:=in.Peek(8);if err!=nil{return errors.New("invalid standby request header")}
+ var reply []byte
+ if string(magic)==standbyHandoverMagic{
+  proposal,err:=readStandbyHandoverFrame(in);if err!=nil{return err}
+  reply,err=SealStandbyHandover(dir,controller,identity,ackKey,proposal)
+  if err!=nil{return errors.New("standby handover not sealed")}
+ }else{
+  seq,prev,wire,err:=readStandbyFrame(in);if err!=nil{return err}
+  reply,err=AcceptStandbyCheckpoint(dir,wire,controller,identity,ackKey,seq,prev)
+  if err!=nil{return errors.New("standby checkpoint not acknowledged")}
+ }
+ n,err:=w.Write(reply)
+ if err!=nil||n!=len(reply){return errors.New("standby response delivery failed; retry exact request")}
+ return nil
+}
+
+func standbyHandoverFrame(proposal []byte)([]byte,error){
+ if len(proposal)==0||len(proposal)>maxHandoverProof{return nil,errors.New("invalid handover frame length")}
+ header:=make([]byte,12);copy(header,standbyHandoverMagic);binary.BigEndian.PutUint32(header[8:12],uint32(len(proposal)))
+ return append(header,proposal...),nil
+}
+func readStandbyHandoverFrame(r io.Reader)([]byte,error){
+ header:=make([]byte,12)
+ if _,e:=io.ReadFull(r,header);e!=nil||string(header[:8])!=standbyHandoverMagic{return nil,errors.New("invalid handover frame")}
+ n:=binary.BigEndian.Uint32(header[8:12]);if n==0||n>maxHandoverProof{return nil,errors.New("handover frame exceeds limit")}
+ proposal:=make([]byte,int(n));if _,e:=io.ReadFull(r,proposal);e!=nil{return nil,errors.New("truncated handover frame")}
+ var extra [1]byte
+ if n,e:=io.ReadFull(r,extra[:]);n!=0||e!=io.EOF{return nil,errors.New("trailing or incomplete handover frame")}
+ return proposal,nil
 }
 
 type StandbySSHPeer struct {
@@ -165,4 +190,19 @@ func SendStandbyCheckpoint(ctx context.Context,peer StandbySSHPeer,controller ed
 		return nil,errors.New("standby SSH response was not the expected durable ACK")
 	}
 	return append([]byte(nil),raw...),nil
+}
+
+// SendStandbyHandover uses the same fixed command and separately pinned SSH
+// identity. PrimaryReplica.Handover authenticates the returned seal against
+// the exact retained proposal and the acknowledged checkpoint. No network
+// response alone authorizes promotion.
+func SendStandbyHandover(ctx context.Context,peer StandbySSHPeer,proposal []byte)([]byte,error){
+ frame,err:=standbyHandoverFrame(proposal);if err!=nil{return nil,err}
+ ctx,cancel:=context.WithTimeout(ctx,standbySSHTimeout);defer cancel()
+ client,err:=peer.connect(ctx);if err!=nil{return nil,err};defer client.Close()
+ session,err:=client.NewSession();if err!=nil{return nil,err};defer session.Close()
+ session.Stdin=bytes.NewReader(frame)
+ var out standbyACKBuffer;session.Stdout=&out;session.Stderr=io.Discard
+ if err=session.Run(StandbyReceiveCommand);err!=nil||ctx.Err()!=nil{return nil,errors.New("standby terminal seal unavailable; retry exact proposal")}
+ return append([]byte(nil),out.buf.Bytes()...),nil
 }

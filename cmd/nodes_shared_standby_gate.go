@@ -40,7 +40,7 @@ type managerStandbyProfile struct{
 // outside this local guard; activation/fencing still require separate proof.
 func managerStandbyPresence(dir string)(bool,error){
 	present:=false
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName}{
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName}{
 		if _,err:=os.Lstat(filepath.Join(dir,name));err==nil{present=true}else if !os.IsNotExist(err){return false,err}
 	}
 	return present,nil
@@ -102,7 +102,7 @@ func loadManagerReplica(dir string,key ed25519.PrivateKey)(*sharedquota.PrimaryR
 	return &sharedquota.PrimaryReplica{Controller:key,Recipient:recipient,Standby:ed25519.PublicKey(profile.Standby),
 		Deliver:func(ctx context.Context,seq uint64,prev,digest string,wire []byte)([]byte,error){
 			return sharedquota.SendStandbyCheckpoint(ctx,peer,pub,recipient,ed25519.PublicKey(profile.Standby),seq,prev,digest,wire)
-		}},nil
+		},DeliverHandover:func(ctx context.Context,proposal []byte)([]byte,error){return sharedquota.SendStandbyHandover(ctx,peer,proposal)}},nil
 }
 
 // Existing legacy partitions refer to machine-local SQLite and cannot be

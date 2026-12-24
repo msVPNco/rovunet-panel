@@ -28,7 +28,7 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
 	// Each marker independently prevents fallback, even if malformed.
-	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName}{
+	for _,name:=range []string{managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
@@ -153,6 +153,17 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if remote().Account(id).AvailableGB()!=8||httpStatus()!=503{t.Fatal("freeze lost escrow or exposed old publication")}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("frozen mutation ran");return nil});e==nil{t.Fatal("frozen manager mutation accepted")}
 	if e=reconcile(ctx,dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("frozen reconcile reached node");return nil,nil});e==nil{t.Fatal("frozen reconcile accepted")}
+	// Actual restricted OpenSSH terminal seal after planned freeze.
+	successor,_,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+	auth(false)
+	if e=handoverManagerPreview(ctx,dir,successor);e==nil{t.Fatal("disconnected standby sealed handover")}
+	pos,e=p.Position(dir);if e!=nil||!pos.HandoverPrepared||pos.HandoverSealed{t.Fatal("queued handover proof was lost",e)}
+	auth(true)
+	if e=handoverManagerPreview(ctx,dir,successor);e!=nil{t.Fatal(e)}
+	pos,e=p.Position(dir);if e!=nil||!pos.HandoverSealed{t.Fatal("actual SSH terminal seal not verified",e)}
+	if remote().Account(id).AvailableGB()!=8||httpStatus()!=503{t.Fatal("handover lost escrow or reactivated old feed")}
+	next,digest,e:=sharedquota.SealStandbyCheckpoint(remote(),key,identity.Recipient(),pos.Sequence+1,pos.Digest);if e!=nil{t.Fatal(e)}
+	if _,e=p.Deliver(ctx,pos.Sequence+1,pos.Digest,digest,next);e==nil{t.Fatal("sealed standby accepted further checkpoint")}
 	// A mismatched signed host/key profile or missing marker cannot disable HA.
 	if e=os.Rename(filepath.Join(dir,managerStandbyProfileName),filepath.Join(dir,"fixture-profile.old"));e!=nil{t.Fatal(e)}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran with missing profile");return nil});e==nil{t.Fatal("missing profile silently disabled standby")}

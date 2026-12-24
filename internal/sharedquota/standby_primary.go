@@ -37,6 +37,7 @@ type PrimaryReplica struct {
 	Recipient *age.X25519Recipient
 	Standby ed25519.PublicKey
 	Deliver StandbyDelivery
+	DeliverHandover func(context.Context,[]byte)([]byte,error)
 }
 
 type primaryHeadBody struct {
@@ -328,6 +329,8 @@ type PrimaryStandbyPosition struct {
  Digest string
  Frozen bool
  LocalCommitTime time.Time
+ HandoverPrepared bool
+ HandoverSealed bool
 }
 const primaryFreezePurpose = "rovunet/coordinator-standby-planned-freeze/v1"
 type primaryFreezeBody struct{
@@ -341,8 +344,10 @@ type primaryFreezeBody struct{
 
 func primaryRequireUnfrozen(a *primaryAccess)error{
  var st unix.Stat_t
- if err:=unix.Fstatat(int(a.manager.Fd()),PrimaryStandbyFreezeName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
-  return errors.New("primary is frozen or freeze marker unavailable")
+ for _,name:=range []string{PrimaryStandbyFreezeName,PrimaryStandbyHandoverProposalName,PrimaryStandbyHandoverReceiptName}{
+  if err:=unix.Fstatat(int(a.manager.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(err,unix.ENOENT){
+   return errors.New("primary is frozen or handover marker unavailable")
+  }
  }
  return nil
 }
@@ -384,9 +389,10 @@ func (p PrimaryReplica) Position(dir string)(PrimaryStandbyPosition,error){
  a,err:=p.open(dir);if err!=nil{return PrimaryStandbyPosition{},err};defer a.close()
  h,err:=p.committedHead(a);if err!=nil{return PrimaryStandbyPosition{},err}
  frozen,err:=primaryFrozen(a,h);if err!=nil{return PrimaryStandbyPosition{},err}
+ prepared,sealed,err:=p.handoverPosition(a,h);if err!=nil{return PrimaryStandbyPosition{},err}
  var st unix.Stat_t
  if err=unix.Fstatat(int(a.journal.Fd()),primaryHeadName,&st,unix.AT_SYMLINK_NOFOLLOW);err!=nil{return PrimaryStandbyPosition{},err}
- return PrimaryStandbyPosition{Sequence:h.Sequence,Digest:h.Digest,Frozen:frozen,LocalCommitTime:time.Unix(st.Mtim.Sec,st.Mtim.Nsec).UTC()},nil
+ return PrimaryStandbyPosition{Sequence:h.Sequence,Digest:h.Digest,Frozen:frozen,HandoverPrepared:prepared,HandoverSealed:sealed,LocalCommitTime:time.Unix(st.Mtim.Sec,st.Mtim.Nsec).UTC()},nil
 }
 
 // Freeze performs a final synchronous checkpoint and publishes an irreversible
@@ -397,6 +403,7 @@ func (p PrimaryReplica) Freeze(ctx context.Context,dir string)error{
  h,err:=p.committedHead(a);if err!=nil{return err}
  frozen,err:=primaryFrozen(a,h);if err!=nil{return err}
  if frozen{return a.manager.Sync()}
+ if err=primaryRequireUnfrozen(a);err!=nil{return err}
  if err=ctx.Err();err!=nil{return err}
  // Publish an exact new checkpoint before writing the stop marker. If
  // delivery fails, the pending transaction remains; no freeze success.

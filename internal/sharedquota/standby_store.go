@@ -199,6 +199,7 @@ func InitStandbyStore(dir string,controller ed25519.PublicKey,identity *age.X255
 	f,err:=lockStandbyStore(dir)
 	if err!=nil {return err}
 	defer f.Close()
+	if err=requireUnsealedStandby(f);err!=nil{return err}
 	if _,err=readStandbyFile(f,standbyPendingName);!errors.Is(err,unix.ENOENT) {
 		return errors.New("standby pending recovery required")
 	}
@@ -227,6 +228,7 @@ func AcceptStandbyCheckpoint(dir string,wire []byte,controller ed25519.PublicKey
 	f,err:=lockStandbyStore(dir)
 	if err!=nil {return nil,err}
 	defer f.Close()
+	if err=requireUnsealedStandby(f);err!=nil{return nil,err}
 	current,_,err:=loadStandbyRecord(f,standbyStateName,pins,controller,identity,standby)
 	if err!=nil {return nil,err}
 	pending,_,err:=loadStandbyRecord(f,standbyPendingName,pins,controller,identity,standby)
