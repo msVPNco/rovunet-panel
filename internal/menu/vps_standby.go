@@ -47,7 +47,7 @@ func runVPSStandbyMenu(r *bufio.Reader,w io.Writer,ops VPSOperations)error{
   vpsText(w,standbyRole(v.Role))
   standbyPosition(w,v.Sequence,v.CommitTime)
   for _,row:=range v.Replicas{
-   key:=i18n.VPSStandbyUnknown
+   var key i18n.Key=i18n.VPSStandbyUnknown
    switch row.State{case "verified":key=i18n.VPSStandbyVerified;case "awaiting":key=i18n.VPSStandbyAwaiting}
    fmt.Fprintf(w,"%s: %s\n",i18n.T(standbyRole(row.Role)),i18n.T(key))
    standbyPosition(w,row.Sequence,row.CommitTime)
