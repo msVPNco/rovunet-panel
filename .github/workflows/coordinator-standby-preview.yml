@@ -19,6 +19,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.27.5'
+      - run: python3 -B -m unittest discover -s tools/telegram
       - run: go test -race ./internal/sharedquota -count=1 -v
       - run: go vet ./internal/sharedquota
       - run: go test ./internal/menu ./internal/i18n -count=1
