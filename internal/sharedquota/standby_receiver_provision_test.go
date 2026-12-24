@@ -122,11 +122,29 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  runCandidate:=func(phase,confirm string)([]byte,error){return exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"standby-candidate-"+phase+"-preview","--confirm",confirm).Output()}
  candidateOutput,e:=runCandidate("init","create-candidate-key-only");if e!=nil{t.Fatal("candidate init",e)}
  successor,e:=base64.StdEncoding.DecodeString(strings.TrimSpace(string(candidateOutput)));if e!=nil||len(successor)!=ed25519.PublicKeySize{t.Fatal("candidate public key unavailable")}
- newIdentity,e:=age.GenerateX25519Identity();if e!=nil{t.Fatal(e)}
- newACK,_,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ const genesisAccount="rovunet-genesis"
+ oldJSON,e:=json.Marshal(p);if e!=nil{t.Fatal(e)}
+ old64:=base64.StdEncoding.EncodeToString(oldJSON)
+ successor64:=base64.StdEncoding.EncodeToString(successor)
+ genesisSetup:=func(old,transport string)(StandbyReceiverPins,error){
+  var out StandbyReceiverPins
+  c:=exec.CommandContext(ctx,"runuser","-u",genesisAccount,"--",bin,"standby-genesis-setup-preview","--old-pins",old,"--successor-key",successor64,"--transport-key",transport,"--confirm","create-dedicated-genesis-receiver")
+  c.Dir="/var/lib/rovunet/genesis-home"
+  b,e:=c.Output();if e!=nil{return out,e};e=json.Unmarshal(b,&out);return out,e
+ }
+ if _,e=genesisSetup(old64,transport64);e==nil{t.Fatal("old transport reused by genesis receiver")}
+ nextPins,e:=genesisSetup(old64,wrong64);if e!=nil{t.Fatal("independent genesis setup",e)}
+ newACK:=nextPins.ACKPublicKey
+ if nextPins.Recipient==p.Recipient||bytes.Equal(newACK,p.ACKPublicKey){t.Fatal("genesis identity not independent")}
+ if again,x:=genesisSetup(old64,wrong64);x!=nil||again.Recipient!=nextPins.Recipient||!bytes.Equal(again.ACKPublicKey,newACK){t.Fatal("genesis setup retry changed pins",x)}
+ authorizeGenesis:=func(pin string)error{return exec.CommandContext(ctx,bin,"standby-genesis-authorize-preview","--transport-key",pin,"--confirm","install-dedicated-genesis-ssh-key").Run()}
+ if e=authorizeGenesis(wrong64);e!=nil{t.Fatal("genesis key install",e)}
+ if e=authorizeGenesis(wrong64);e!=nil{t.Fatal("genesis key exact retry",e)}
+ if e=authorizeGenesis(transport64);e==nil{t.Fatal("genesis authorized key replaced")}
+ if e=exec.CommandContext(ctx,"runuser","-u",genesisAccount,"--","/usr/bin/touch","/etc/ssh/rovunet-genesis-authorized_keys").Run();e==nil{t.Fatal("genesis receiver could modify SSH authorization")}
  nextRaw,e:=os.ReadFile("/root/standby-wrong-key");if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(candidate,"successor-replica.key"),nextRaw,0600);e!=nil{t.Fatal(e)}
- plan:=map[string]any{"version":1,"recipient":newIdentity.Recipient().String(),"ack_public_key":newACK,"replica":map[string]any{"address":"127.0.0.1:22222","user":account,"host_key":host.Marshal(),"transport_key":wrongSigner.PublicKey().Marshal()},"nodes":map[string]any{},"old_receiver":p}
+ plan:=map[string]any{"version":1,"recipient":nextPins.Recipient,"ack_public_key":newACK,"replica":map[string]any{"address":"127.0.0.1:22222","user":genesisAccount,"host_key":host.Marshal(),"transport_key":wrongSigner.PublicKey().Marshal()},"nodes":map[string]any{},"old_receiver":p}
  writePlan:=func(){t.Helper();b,x:=json.Marshal(plan);if x!=nil{t.Fatal(x)};if x=os.WriteFile(filepath.Join(candidate,"successor-custody.json"),b,0600);x!=nil{t.Fatal(x)}}
  writePlan()
  if _,e=runCandidate("prepare","fence-certified-handover");e==nil{t.Fatal("candidate accepted unfrozen receiver")}
@@ -153,5 +171,49 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  if again,x:=os.ReadFile(certPath);x!=nil||!bytes.Equal(again,cert){t.Fatal("retry changed certificate",x)}
  for _,name:=range []string{"age.key","ack.key","controller.pub","standby-successor.required","ledger.json"}{if _,e=os.Lstat(filepath.Join(candidate,name));!os.IsNotExist(e){t.Fatal("candidate copied receiver secrets or activated prematurely",name)}}
  if _,e=send(peer);e==nil{t.Fatal("sealed receiver accepted old checkpoint")}
-
+ genesisPeer:=StandbySSHPeer{Address:peer.Address,User:genesisAccount,HostKey:host,Signer:wrongSigner}
+ wrongGenesisPeer:=genesisPeer;wrongGenesisPeer.Signer=signer
+ if connection,x:=wrongGenesisPeer.connect(ctx);x==nil{connection.Close();t.Fatal("old SSH key authenticated to genesis receiver")}
+ gc,e:=genesisPeer.connect(ctx);if e!=nil{t.Fatal(e)}
+ gs,e:=gc.NewSession();if e!=nil{gc.Close();t.Fatal(e)}
+ if output,x:=gs.CombinedOutput("printf FORBIDDEN_GENESIS_SHELL");x==nil||bytes.Contains(output,[]byte("FORBIDDEN_GENESIS_SHELL")){gs.Close();gc.Close();t.Fatal("genesis SSH capability allowed arbitrary command")}
+ gs.Close();gc.Close()
+ if _,e=runCandidate("bootstrap","activate-certified-successor");e==nil{t.Fatal("unbound genesis accepted")}
+ if _,e=os.Lstat(filepath.Join(candidate,"standby-successor.required"));!os.IsNotExist(e){t.Fatal("unbound receiver exposed successor authority")}
+ rawProof,e:=os.ReadFile(filepath.Join(candidate,"successor-handover.json"));if e!=nil{t.Fatal(e)}
+ var proof HandoverProof
+ if !standbyCanonical(rawProof,&proof){t.Fatal("invalid fixture handover proof")}
+ bind:=func(b GenesisReceiverBinding)error{
+  raw,e:=json.Marshal(b);if e!=nil{return e}
+  c:=exec.CommandContext(ctx,"runuser","-u",genesisAccount,"--",bin,"standby-genesis-bind-preview","--confirm","bind-certified-successor")
+  c.Dir="/var/lib/rovunet/genesis-home";c.Stdin=bytes.NewReader(raw);return c.Run()
+ }
+ tampered:=append([]byte(nil),cert...);tampered[len(tampered)-1]^=1
+ if e=bind(GenesisReceiverBinding{Proof:proof,Certificate:tampered});e==nil{t.Fatal("tampered genesis certificate accepted")}
+ binding:=GenesisReceiverBinding{Proof:proof,Certificate:cert}
+ if e=bind(binding);e!=nil{t.Fatal("bind actual terminal certificate",e)}
+ if e=bind(binding);e!=nil{t.Fatal("binding exact retry",e)}
+ if _,e=runCandidate("bootstrap","activate-certified-successor");e!=nil{t.Fatal("actual candidate bootstrap through dedicated SSH",e)}
+ if _,e=runCandidate("bootstrap","activate-certified-successor");e!=nil{t.Fatal("actual bootstrap retry",e)}
+ if _,e=os.Lstat(filepath.Join(candidate,"standby-successor.required"));e!=nil{t.Fatal("certified successor profile missing",e)}
+ for _,name:=range []string{"age.key","ack.key","controller.pub","manager.key","ledger.json"}{if _,e=os.Lstat(filepath.Join(candidate,name));!os.IsNotExist(e){t.Fatal("candidate copied old private identity or parallel state",name)}}
+ storePath:=filepath.Join(SuccessorGenesisReceiverDirectory,"store",successorGenesisName)
+ marker,e:=os.ReadFile(filepath.Join(SuccessorGenesisReceiverDirectory,genesisAcceptedName));if e!=nil{t.Fatal("ACK marker missing",e)}
+ var genesisACK successorGenesisACK
+ if !verifySuccessorCanonicalSigned(marker,ed25519.PublicKey(newACK),4096,&genesisACK){t.Fatal("invalid independent genesis ACK")}
+ newRecipient,e:=age.ParseX25519Recipient(nextPins.Recipient);if e!=nil{t.Fatal(e)}
+ if e=VerifySuccessorGenesisACK(marker,proof,controller,cert,newRecipient,ed25519.PublicKey(newACK),genesisACK.Digest);e!=nil{t.Fatal(e)}
+ if e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"sync").Run();e!=nil{t.Fatal("actual first successor sync",e)}
+ link,e:=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output()
+ if e!=nil||!bytes.Contains(link,[]byte("/sub/"+l.Account(id).Token+".json")){t.Fatal("successor lost original subscription token",e)}
+ raw,e=os.ReadFile(storePath);if e!=nil{t.Fatal(e)}
+ var epochRecord successorEpochRecord
+ if !standbyCanonical(raw,&epochRecord)||epochRecord.Version!=2||epochRecord.GenesisDigest!=genesisACK.Digest||!bytes.Equal(epochRecord.GenesisACK,marker){t.Fatal("first successor mutation not durably replicated")}
+ if _,e=genesisSetup(old64,wrong64);e!=nil{t.Fatal("used receiver setup retry",e)}
+ if e=os.Rename(storePath,storePath+".held");e!=nil{t.Fatal(e)}
+ if _,e=genesisSetup(old64,wrong64);e==nil{t.Fatal("missing accepted highwater recreated")}
+ if e=bind(binding);e==nil{t.Fatal("missing accepted highwater rebound")}
+ if _,e=os.Lstat(storePath);!os.IsNotExist(e){t.Fatal("missing highwater unexpectedly restored")}
+ if e=os.Rename(storePath+".held",storePath);e!=nil{t.Fatal(e)}
+ if e=bind(binding);e!=nil{t.Fatal("restored exact highwater rejected",e)}
 }

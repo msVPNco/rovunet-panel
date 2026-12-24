@@ -11,6 +11,7 @@ import (
  "encoding/json"
  "errors"
  "io"
+ "os"
  "path/filepath"
  "strings"
  "time"
@@ -62,29 +63,43 @@ func ReceiveSuccessorGenesisFromDirectory(dir string,r io.Reader,w io.Writer)err
  resolved,e:=filepath.EvalSymlinks(dir)
  if e!=nil||resolved!=dir{return errors.New("successor receiver directory unavailable or symlinked")}
  f,e:=lockStandbyStore(dir);if e!=nil{return errors.New("successor receiver identity unavailable")};defer f.Close()
- old,e:=readStandbyFileLimit(f,"old-controller.pub",ed25519.PublicKeySize)
+ var old []byte
+ var proof HandoverProof
+ var cert []byte
+ var identity *age.X25519Identity
+ var key ed25519.PrivateKey
+ dedicated:=os.Geteuid()!=0&&dir==SuccessorGenesisReceiverDirectory
+ if dedicated {
+  d,id,ack,x:=readGenesisIdentity(f);if x!=nil{return errors.New("dedicated genesis identity unavailable")}
+  b,x:=readGenesisBinding(f,d,id,ack);if x!=nil{return errors.New("dedicated genesis trust unavailable")}
+  if x=verifyGenesisHighwater(f,dir,d,b,id,ack,false);x!=nil{return x}
+  old,proof,cert,identity,key=d.Old.Controller,b.Proof,b.Certificate,id,ack
+ }else{
+ old,e=readStandbyFileLimit(f,"old-controller.pub",ed25519.PublicKeySize)
  if e!=nil||len(old)!=ed25519.PublicKeySize{return errors.New("old controller pin unavailable")}
  raw,e:=readStandbyFileLimit(f,"handover.json",maxNodeFenceWire)
- var proof HandoverProof
  if e!=nil||!standbyCanonical(raw,&proof){return errors.New("locally pinned handover proof unavailable")}
- cert,e:=readStandbyFileLimit(f,"successor.cert",maxSuccessorCertificate)
+ cert,e=readStandbyFileLimit(f,"successor.cert",maxSuccessorCertificate)
  if e!=nil{return errors.New("locally pinned successor certificate unavailable")}
  raw,e=readStandbyFileLimit(f,"age.key",256)
  if e!=nil{return errors.New("successor receiver identity unavailable")}
- identity,e:=age.ParseX25519Identity(strings.TrimSpace(string(raw)))
+ identity,e=age.ParseX25519Identity(strings.TrimSpace(string(raw)))
  if e!=nil{return errors.New("invalid successor receiver identity")}
  seed,e:=readStandbyFileLimit(f,"ack.key",ed25519.SeedSize)
  if e!=nil||len(seed)!=ed25519.SeedSize{return errors.New("successor receiver ACK key unavailable")}
- key:=ed25519.NewKeyFromSeed(seed)
+ key=ed25519.NewKeyFromSeed(seed)
  if _,_,e=successorGenesisPins(proof,ed25519.PublicKey(old),cert,identity.Recipient(),key.Public().(ed25519.PublicKey));e!=nil{return errors.New("successor receiver trust mismatch")}
+ }
  in:=bufio.NewReader(r)
  magic,e:=in.Peek(8);if e!=nil{return errors.New("invalid successor frame")}
+ frameMagic:=string(magic)
  var receipt []byte
- switch string(magic){
+ switch frameMagic{
  case successorGenesisFrameMagic:
   wire,x:=readSuccessorGenesisFrame(in);if x!=nil{return x}
   receipt,e=AcceptSuccessorGenesis(filepath.Join(dir,"store"),wire,proof,ed25519.PublicKey(old),cert,identity,key,time.Now())
  case successorEpochFrameMagic:
+  if dedicated {if _,x:=readStandbyFileLimit(f,genesisAcceptedName,4096);x!=nil{return errors.New("genesis acknowledgement not durable")}}
   if _,x:=in.Discard(8);x!=nil{return x}
   // The bounded position/length parser is identical; only the capability
   // magic differs. The checkpoint signature binds the actual epoch.
@@ -93,6 +108,9 @@ func ReceiveSuccessorGenesisFromDirectory(dir string,r io.Reader,w io.Writer)err
  default:return errors.New("invalid successor frame capability")
  }
  if e!=nil{return errors.New("successor checkpoint not acknowledged")}
+ if dedicated&&frameMagic==successorGenesisFrameMagic{
+  if e=receiverExactFile(f,genesisAcceptedName,receipt);e!=nil{return errors.New("genesis acceptance marker not durable")}
+ }
  n,e:=w.Write(receipt)
  if e!=nil||n!=len(receipt){return errors.New("successor checkpoint response lost; retry exact outbox")}
  return nil

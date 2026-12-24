@@ -56,14 +56,18 @@ func newStandbyReceiverSetupCommand()*cobra.Command{
 // other keys, create accounts, edit sshd_config or restart sshd.
 func installStandbyRestrictedKey(key ssh.PublicKey)error{
  if os.Geteuid()!=0{return errors.New("root required to install dedicated public SSH key")}
- name:=standbyAuthorizedKeysPath;dir:=filepath.Dir(name)
+ line,e:=sharedquota.StandbyAuthorizedKeyLine(key);if e!=nil{return e}
+ return installDedicatedReceiverKey(standbyAuthorizedKeysPath,line)
+}
+func installDedicatedReceiverKey(name,line string)error{
+ if os.Geteuid()!=0{return errors.New("root required to install dedicated public SSH key")}
+ dir:=filepath.Dir(name)
  resolved,e:=filepath.EvalSymlinks(dir);if e!=nil||resolved!=dir{return errors.New("unsafe SSH configuration directory")}
  for path:=dir;path!="/";path=filepath.Dir(path){
   st,x:=os.Lstat(path);if x!=nil{return x}
   owner,ok:=st.Sys().(*syscall.Stat_t)
   if !ok||owner.Uid!=0||!st.IsDir()||st.Mode().Perm()&0022!=0{return errors.New("SSH configuration directory must be administrator controlled")}
  }
- line,e:=sharedquota.StandbyAuthorizedKeyLine(key);if e!=nil{return e}
  f,e:=os.OpenFile(name,os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0)
  if e==nil{
   defer f.Close()

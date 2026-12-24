@@ -5,6 +5,8 @@ package cmd
 import (
 	"errors"
 	"os"
+ "os/user"
+ "strconv"
 
 	"github.com/msVPNco/rovunet-panel/internal/sharedquota"
 	"github.com/spf13/cobra"
@@ -32,6 +34,9 @@ func newSuccessorGenesisReceiverCommand() *cobra.Command {
   RunE:func(c *cobra.Command,_ []string)error{
    if os.Getenv("SSH_ORIGINAL_COMMAND")!=sharedquota.SuccessorGenesisReceiveCommand{
     return errors.New("successor genesis receiver requires its fixed SSH command")
+   }
+   if os.Geteuid()!=0{
+    u,e:=user.LookupId(strconv.Itoa(os.Geteuid()));if e!=nil||u.Username!=genesisReceiverUser{return errors.New("dedicated genesis account required")}
    }
    return sharedquota.ReceiveSuccessorGenesisFromDirectory(sharedquota.SuccessorGenesisReceiverDirectory,c.InOrStdin(),c.OutOrStdout())
   },
