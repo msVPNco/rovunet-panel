@@ -31,11 +31,13 @@ func TestSharedQuotaStandbyPartialMarkerFailsClosed(t *testing.T){
 	if e=saveManager(dir,l);e!=nil{t.Fatal(e)}
 	if e=managerEdit(dir,func(l *sharedquota.Ledger)error{_,e:=l.Create("fixture",10,time.Now().Add(time.Hour));return e});e!=nil{t.Fatal(e)}
 	raw,e:=os.ReadFile(filepath.Join(dir,"ledger.json"));if e!=nil{t.Fatal(e)}
+	if controller,x:=coordinatorServiceController(dir);x!=nil||controller!=l.Controller{t.Fatal("standalone service authority rejected",x)}
 	// Each marker independently prevents fallback, even if malformed.
 	for _,name:=range []string{managerStandbySetupName,managerStandbySetupReadyName,managerStandbyProfileName,sharedquota.PrimaryStandbyDirectoryName,managerStandbyTransportKey,sharedquota.PrimaryStandbyFreezeName,sharedquota.PrimaryStandbyHandoverProposalName,sharedquota.PrimaryStandbyHandoverReceiptName,managerSuccessorProfileName,managerSuccessorKey,managerSuccessorTransportKey,managerSuccessorTransportKey+candidatePeerSealSuffix,managerSuccessorJournalName,candidateCustodyName,candidateSealName,candidateCertName,candidateProofName,candidateOutboxName,candidateBootstrapName,managerSuccessorNodePrefix+"partial.key"}{
 		path:=filepath.Join(dir,name)
 		if e=os.WriteFile(path,[]byte("partial"),0600);e!=nil{t.Fatal(e)}
 		if _,_,e=loadManager(dir);e==nil{t.Fatal("partial HA state readable")}
+		if _,e=coordinatorServiceController(dir);e==nil{t.Fatal("partial HA accepted for service installation")}
 		if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran without standby");return nil});e==nil{t.Fatal("partial HA state mutated")}
 		if e=saveManager(dir,l);e==nil{t.Fatal("direct save bypassed partial HA marker")}
 		if e=reconcile(context.Background(),dir,func(context.Context,sharedquota.Node,[]byte)([]byte,error){t.Fatal("partial HA sent remote request");return nil,nil});e==nil{t.Fatal("partial HA reconciled")}
@@ -89,6 +91,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	auth(false)
 	if e=activatePrimaryStandby(ctx,dir,profile,transportRaw);e==nil{t.Fatal("setup returned success without receiver ACK")}
 	if _,_,e=loadManager(dir);e==nil{t.Fatal("sequence zero exposed subscription")}
+	if _,e=coordinatorServiceController(dir);e==nil{t.Fatal("unacknowledged primary may not install persistent service")}
 	if v:=menuManagerStandbyStatus(dir);v.Role!="primary-pending"||!v.SetupAllowed||v.Sequence!=0{t.Fatal("pending menu status",v)}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("mutation ran before first ACK");return nil});e==nil{t.Fatal("unacknowledged setup allowed mutation")}
 	badSetup=profile;badSetup.Address="127.0.0.1:22223"
@@ -98,6 +101,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	p,e:=loadManagerReplica(dir,key);if e!=nil||p==nil{t.Fatal("profile rejected",e)}
 	initial,e:=p.Position(dir);if e!=nil||initial.Sequence!=1{t.Fatal("first checkpoint not committed",e)}
 	if v:=menuManagerStandbyStatus(dir);v.Role!="primary"||v.SetupAllowed||v.Sequence!=initial.Sequence||v.CommitTime==""{t.Fatal("verified primary menu status",v)}
+	if controller,x:=coordinatorServiceController(dir);x!=nil||controller!=l.Controller{t.Fatal("acknowledged primary service authority rejected",x)}
 	inputPath:=filepath.Join(root,"primary-profile.json")
 	keyPath:=filepath.Join(root,"primary-transport.key")
 	input,e:=json.Marshal(profile);if e!=nil{t.Fatal(e)}
@@ -176,6 +180,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		ra.AvailableGB()!=a.AvailableGB()||ra.Confirmed()!=a.Confirmed(){t.Fatal("signed final receipt recovery or escrow incorrect")}
 	// Final acknowledged checkpoint and durable local planned freeze.
 	if e=freezeManagerPreview(ctx,dir);e!=nil{t.Fatal(e)}
+	if _,e=coordinatorServiceController(dir);e==nil{t.Fatal("frozen primary passed service gate")}
 	pos,e:=p.Position(dir);if e!=nil||!pos.Frozen{t.Fatal("freeze not committed",e)}
 	if remote().Account(id).AvailableGB()!=8||httpStatus()!=503{t.Fatal("freeze lost escrow or exposed old publication")}
 	if e=managerEdit(dir,func(*sharedquota.Ledger)error{t.Fatal("frozen mutation ran");return nil});e==nil{t.Fatal("frozen manager mutation accepted")}
@@ -260,6 +265,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 	if e=prepareCandidate(ctx,candidate,replica,ceremonyNode);e==nil||beforeCalls!=ceremonyCalls{t.Fatal("changed custody reached nodes")}
 	if e=os.WriteFile(path,custodyRaw,0600);e!=nil{t.Fatal(e)}
 	if _,_,e=loadManager(candidate);e==nil{t.Fatal("prepared candidate became writer")}
+	if _,e=coordinatorServiceController(candidate);e==nil{t.Fatal("prepared candidate passed persistent service gate")}
 	request,e:=sharedquota.NewNodePrepareRequest(proof,pub,cert,node.ID,successorKey,now);if e!=nil{t.Fatal(e)}
 	prepared,e:=dispatch(request);if e!=nil{t.Fatal(e)}
 	if e=sharedquota.VerifyAllNodePreparations(cp.Ledger,proof,pub,cert,map[string]sharedquota.NodePreparedEvidence{node.ID:{Request:request,Receipt:prepared}},now);e!=nil{t.Fatal(e)}
@@ -398,10 +404,12 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		}
 		syncCandidate:=func()error{return reconcileWithSuccessorTransport(ctx,candidate,"",legacyTransport,epochTransport)}
 		if err=syncCandidate();err!=nil{t.Fatal(err)}
+		if controller,x:=coordinatorServiceController(candidate);x!=nil||controller!=l.Controller{t.Fatal("certified successor service authority rejected",x)}
 		var runtimeGrant string
 		if err=managerEdit(candidate,func(l *sharedquota.Ledger)error{var e error;runtimeGrant,e=l.Allocate(id,node.ID,1,time.Now());return e});err!=nil{t.Fatal(err)}
 		authNext(false);beforeCalls:=nodeCalls
 		if err=syncCandidate();err==nil||nodeCalls!=beforeCalls||candidateHTTP().Code!=503{t.Fatal("replica outage allowed successor effects or publication")}
+		if _,err=coordinatorServiceController(candidate);err==nil{t.Fatal("pending replica outage passed service gate")}
 		authNext(true)
 		if err=syncCandidate();err!=nil{t.Fatal(err)}
 		active,_,err:=loadManager(candidate);if err!=nil{t.Fatal(err)}
@@ -416,6 +424,7 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		if err=os.Rename(nodeKeyPath,nodeKeyPath+".lost");err!=nil{t.Fatal(err)}
 		beforeCalls=nodeCalls
 		if err=syncCandidate();err==nil||nodeCalls!=beforeCalls||candidateHTTP().Code!=503{t.Fatal("missing node custody fell back")}
+		if _,err=coordinatorServiceController(candidate);err==nil{t.Fatal("missing node custody passed service gate")}
 		if err=os.Rename(nodeKeyPath+".lost",nodeKeyPath);err!=nil{t.Fatal(err)}
 		if _,err=sharedquota.SendSuccessorNode(ctx,peer,ready);err==nil{t.Fatal("replica SSH capability accepted node command")}
 		if _,err=sharedquota.SendSuccessorNode(ctx,peer,oldReady);err==nil{t.Fatal("legacy node wire accepted by successor transport")}

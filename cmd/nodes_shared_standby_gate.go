@@ -60,6 +60,20 @@ func requireNoManagerStandby(dir string)error{
 	return nil
 }
 
+// The canonical receiver-only host must enter the signed candidate ceremony,
+// not create a fresh unrelated manager through the ordinary init CLI. Test
+// or explicitly separate manager directories retain their existing policy.
+// A missing/corrupt receiver's contents are not grounds for assuming absence.
+func requireOrdinaryCoordinatorInit(dir string)error{
+ if e:=requireNoManagerStandby(dir);e!=nil{return e}
+ if dir==managerRoot{
+  for _,path:=range []string{sharedquota.StandbyReceiverDirectory,sharedquota.SuccessorGenesisReceiverDirectory}{
+   if _,e:=os.Lstat(path);!os.IsNotExist(e){return errors.New("local standby receiver exists; ordinary coordinator init unavailable")}
+  }
+ }
+ return nil
+}
+
 var managerStandbyUser=regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // A signed private profile binds the exact pinned endpoint and separate SSH

@@ -34,6 +34,13 @@ func IsTrustTunnel(protocol string) bool {
 }
 
 func Allowed(protocol string, trafficLimited, expires bool) bool {
+	// No reviewed panel OpenVPN server lifecycle or strict per-account
+	// metering adapter is implemented. Do not let a future raw protocol
+	// label enter provisioning/export before these capabilities are proved.
+	switch protocol {
+	case "openvpn", "openvpn-tcp", "openvpn-udp":
+		return false
+	}
  if IsTrustTunnel(protocol) && (trafficLimited || expires) {
   return false
  }

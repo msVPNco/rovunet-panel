@@ -146,15 +146,22 @@ func trustedCoordinatorExecutable()error{
  actual,e:=os.Stat("/proc/self/exe");if e!=nil||!os.SameFile(st,actual){return errors.New("invoke the exact installed coordinator binary")}
  return nil
 }
+// The service starts the existing authority; it never creates or changes
+// authority. Require the exact committed reader, including all HA guards,
+// before publishing a unit or receipt. A planned/pending/frozen primary or
+// unactivated/corrupt successor cannot pass this gate.
+func coordinatorServiceController(dir string)(string,error){
+ l,_,e:=loadManager(dir);if e!=nil||l==nil{return "",errors.New("committed operational coordinator required")}
+ return l.Controller,nil
+}
 func installCoordinatorService(ctx context.Context,dir string)error{
  if dir!=managerRoot{return errors.New("persistent service requires canonical coordinator directory")}
  if e:=trustedCoordinatorExecutable();e!=nil{return e}
  // Never create a manager ledger or replace a partial installation.
- if _,_,e:=loadManager(dir);e!=nil{return errors.New("initialize coordinator first")}
+ if _,e:=coordinatorServiceController(dir);e!=nil{return e}
  unlock,e:=lockDirectoryContext(ctx,dir);if e!=nil{return e};defer unlock()
- if e=requireNoManagerStandby(dir);e!=nil{return e}
- l,_,e:=loadManager(dir);if e!=nil{return e}
- body:=coordinatorUnitBody();r,exists,e:=coordinatorReceipt(dir,coordinatorUnitPath,l.Controller,body);if e!=nil{return e}
+ controller,e:=coordinatorServiceController(dir);if e!=nil{return e}
+ body:=coordinatorUnitBody();r,exists,e:=coordinatorReceipt(dir,coordinatorUnitPath,controller,body);if e!=nil{return e}
  path:=filepath.Join(dir,"coordinator-service.json")
  if r.Phase=="started"{
   if e=exactCoordinatorUnit(coordinatorUnitPath,body);e!=nil{return e}

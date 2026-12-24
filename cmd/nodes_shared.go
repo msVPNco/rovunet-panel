@@ -330,8 +330,9 @@ func sharedNodesCommand()*cobra.Command{
  group:=&cobra.Command{Use:"nodes",Short:"Manage shared finite subscription quota across enrolled nodes",PersistentPreRunE:func(*cobra.Command,[]string)error{if os.Geteuid()!=0{return errors.New("nodes requires root")};return nil}}
  group.PersistentFlags().StringVar(&dir,"dir",managerRoot,"Private coordinator directory")
  initManager:=&cobra.Command{Use:"init",Args:cobra.NoArgs,RunE:func(c *cobra.Command,_ []string)error{
+  if e:=requireOrdinaryCoordinatorInit(dir);e!=nil{return e}
   unlock,e:=lockDirectory(dir);if e!=nil{return e};defer unlock()
-  if e=requireNoManagerStandby(dir);e!=nil{return e}
+  if e=requireOrdinaryCoordinatorInit(dir);e!=nil{return e}
   if _,e=os.Lstat(filepath.Join(dir,"ledger.json"));!os.IsNotExist(e){return errors.New("coordinator already initialized or state inaccessible")}
   key,e:=newSeed(filepath.Join(dir,"manager.key"));if e!=nil{return e}
   pub:=key.Public().(ed25519.PublicKey);l:=sharedquota.Ledger{Version:1,Controller:sharedquota.BindingID(pub)}

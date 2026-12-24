@@ -11,10 +11,13 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "io"
+ "net/http"
  "os"
  "os/exec"
  "path/filepath"
  "strings"
+ "syscall"
  "testing"
  "time"
 
@@ -78,6 +81,12 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  }
  if e=exec.CommandContext(ctx,bin,"standby-receiver-setup-preview","--controller-key",controller64,"--transport-key",transport64,"--confirm","create-dedicated-receiver").Run();e==nil{t.Fatal("root receiver setup accepted")}
  p,e:=setup(controller64,transport64);if e!=nil{t.Fatal("dedicated local receiver setup",e)}
+ // A receiver-only host must not accidentally create a second canonical
+ // ordinary manager. Both /var/lib and the receiver are private fixtures.
+ if out,x:=exec.CommandContext(ctx,bin,"nodes","init").CombinedOutput();x==nil||!bytes.Contains(out,[]byte("local standby receiver exists")){t.Fatal("ordinary init was not blocked by receiver role",x)}
+ for _,name:=range []string{"manager.key","ledger.json"}{
+  if _,x:=os.Lstat(filepath.Join("/var/lib/rovunet-quota/federation-manager",name));!os.IsNotExist(x){t.Fatal("receiver-only init created manager authority",name,x)}
+ }
  if !bytes.Equal(p.Controller,controller)||!bytes.Equal(p.TransportKey,signer.PublicKey().Marshal()){t.Fatal("wrong public pins")}
  if again,x:=setup(controller64,transport64);x!=nil||again.Recipient!=p.Recipient||!bytes.Equal(again.ACKPublicKey,p.ACKPublicKey){t.Fatal("setup retry changed identity",x)}
  if _,e=setup(controller64,wrong64);e==nil{t.Fatal("receiver transport re-pinned")}
@@ -344,4 +353,58 @@ func TestStandbyDedicatedReceiverOpenSSH(t *testing.T){
  if e=os.Rename(sealPath+".held",sealPath);e!=nil{t.Fatal(e)}
  syncCandidate()
  if _,e=exec.CommandContext(ctx,bin,"nodes","--dir",candidate,"link","--account",id).Output();e!=nil{t.Fatal("restored exact transport seal rejected",e)}
+ if multi{fixtureSuccessorLoopback(t,ctx,bin,candidate,l.Account(id),l.Controller)}
 }
+
+// Run the actual coordinator serve command twice on the isolated loopback.
+// The roster is deliberately not native-ready: prove all four resource
+// contracts and persisted identity across restart without inventing routes.
+func fixtureSuccessorLoopback(t *testing.T,ctx context.Context,bin,dir string,account *Account,controller string){
+ t.Helper()
+ const listen="127.0.0.1:17895"
+ transport:=&http.Transport{Proxy:nil,DisableKeepAlives:true};defer transport.CloseIdleConnections()
+ client:=&http.Client{Transport:transport,Timeout:time.Second}
+ get:=func(suffix string)([]byte,error){
+  req,e:=http.NewRequestWithContext(ctx,http.MethodGet,"http://"+listen+"/sub/"+account.Token+suffix,nil);if e!=nil{return nil,e}
+  r,e:=client.Do(req);if e!=nil{return nil,e};defer r.Body.Close()
+  if r.StatusCode!=http.StatusOK||r.Header.Get("Cache-Control")!="no-store"||r.Header.Get("X-Content-Type-Options")!="nosniff"{return nil,errors.New("resource not ready")}
+  raw,e:=io.ReadAll(io.LimitReader(r.Body,1<<20));if e!=nil{return nil,e};return raw,nil
+ }
+ run:=func(){
+  t.Helper()
+  procCtx,cancel:=context.WithCancel(ctx)
+  defer cancel()
+  proc:=exec.CommandContext(procCtx,bin,"nodes","--dir",dir,"serve","--listen",listen)
+  proc.Stdout=io.Discard;proc.Stderr=io.Discard
+  if e:=proc.Start();e!=nil{t.Fatal("start isolated coordinator",e)}
+  done:=make(chan error,1);go func(){done<-proc.Wait()}()
+  waited:=false
+  defer func(){if !waited{cancel();<-done}}()
+  deadline:=time.Now().Add(12*time.Second)
+  for _,suffix:=range []string{".json",".windows.json",".status.json",".windows.status.json"}{
+   for{
+    raw,e:=get(suffix)
+    if e==nil{
+     if strings.Contains(suffix,"status"){
+      var st Status
+      if json.Unmarshal(raw,&st)!=nil||st.Server!=controller||st.Account!=account.ID||st.Period!=account.Period||st.Expires!=time.Unix(account.Expires,0).UTC().Format(time.RFC3339)||st.Limit!=account.QuotaGB*GiB||st.Used!=account.Confirmed()||st.State!="active"{t.Fatal("successor loopback changed account status")}
+     }else{
+      var feed struct{Version int `json:"version"`;Items []json.RawMessage `json:"items"`}
+      if json.Unmarshal(raw,&feed)!=nil||feed.Version!=1||feed.Items==nil||len(feed.Items)!=0{t.Fatal("successor loopback published an unready route")}
+     }
+     break
+    }
+    if ctx.Err()!=nil||time.Now().After(deadline){t.Fatal("isolated successor resource not ready",suffix,e)}
+    time.Sleep(100*time.Millisecond)
+   }
+  }
+  if e:=proc.Process.Signal(syscall.SIGTERM);e!=nil{t.Fatal("stop isolated coordinator",e)}
+  select{
+  case e:=<-done:waited=true;if e!=nil{t.Fatal("coordinator graceful stop",e)}
+  case <-time.After(8*time.Second):t.Fatal("coordinator did not stop gracefully")
+  }
+ }
+ run();run()
+ t.Log("actual successor serve/restart verified four original-token loopback resources")
+}
+
