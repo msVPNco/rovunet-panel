@@ -39,6 +39,7 @@ type successorEpochACKBody struct {
  Previous string `json:"previous"`
  Digest string `json:"digest"`
  LedgerSHA string `json:"ledger_sha256"`
+ PermitRoot string `json:"grant_permit_root"`
 }
 
 // SuccessorEpoch is a verified replication context, NOT node authority.
@@ -116,12 +117,23 @@ func (e *SuccessorEpoch) openCheckpoint(wire []byte,identity *age.X25519Identity
  if !standbyCanonical(b.Ledger,&l)||!e.ledgerOK(&l){return nil,"",errors.New("invalid successor epoch ledger")}
  return &StandbyCheckpoint{Sequence:b.Sequence,Digest:standbyDigest(env.Body),Ledger:&l},b.LedgerSHA,nil
 }
-func (e *SuccessorEpoch) ackBody(sequence uint64,previous,digest,ledgerSHA string)successorEpochACKBody{
- return successorEpochACKBody{Purpose:successorEpochACKPurpose,Binding:e.binding,Sequence:sequence,Previous:previous,Digest:digest,LedgerSHA:ledgerSHA}
+// The independent replica attests a privacy-preserving commitment to the
+// exact eligible grant actions in the acknowledged ledger. Nodes see only
+// their individual grant and a hash path, not other accounts or tokens.
+func (e *SuccessorEpoch) ackBody(sequence uint64,previous,digest,ledgerSHA,root string)successorEpochACKBody{
+ return successorEpochACKBody{Purpose:successorEpochACKPurpose,Binding:e.binding,Sequence:sequence,Previous:previous,Digest:digest,LedgerSHA:ledgerSHA,PermitRoot:root}
 }
-func (e *SuccessorEpoch) VerifyACK(raw []byte,sequence uint64,previous,digest,ledgerSHA string)error{
+func (e *SuccessorEpoch) verifiedACK(raw []byte,sequence uint64,previous,digest,ledgerSHA string)(successorEpochACKBody,error){
  var b successorEpochACKBody
  if !e.position(sequence,previous)||!standbyPosition(2,digest)||!standbyPosition(2,ledgerSHA)||
-  !verifySuccessorCanonicalSigned(raw,e.ack,4096,&b)||b!=e.ackBody(sequence,previous,digest,ledgerSHA){return errors.New("invalid successor epoch durable ACK")}
+  !verifySuccessorCanonicalSigned(raw,e.ack,4096,&b)||!standbyPosition(2,b.PermitRoot)||b!=e.ackBody(sequence,previous,digest,ledgerSHA,b.PermitRoot){return b,errors.New("invalid successor epoch durable ACK")}
+ return b,nil
+}
+func (e *SuccessorEpoch) VerifyACK(raw []byte,sequence uint64,previous,digest,ledgerSHA string)error{
+ _,err:=e.verifiedACK(raw,sequence,previous,digest,ledgerSHA);return err
+}
+func (e *SuccessorEpoch) verifyLedgerACK(raw []byte,sequence uint64,previous,digest,ledgerSHA string,l *Ledger)error{
+ b,err:=e.verifiedACK(raw,sequence,previous,digest,ledgerSHA)
+ if err!=nil||!e.ledgerOK(l)||b.PermitRoot!=permitRoot(l){return errors.New("successor epoch ACK does not attest exact grant permits")}
  return nil
 }

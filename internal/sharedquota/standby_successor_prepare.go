@@ -239,7 +239,7 @@ func PrepareNodeSuccessor(dir string,raw []byte,old ed25519.PublicKey,node strin
   if e=f.Sync();e!=nil{return nil,e}
  }else if errors.Is(e,unix.ENOENT){
   var st unix.Stat_t
-  for _,name:=range []string{NodeSuccessorPinName,NodeSuccessorActivationName}{
+  for _,name:=range []string{NodeSuccessorPinName,NodeSuccessorActivationName,NodeSuccessorGrantHighwaterName}{
    if e=unix.Fstatat(int(f.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return nil,errors.New("successor state exists without preparation")}
   }
   if e=publishStandbyRaw(f,NodeSuccessorPrepareName,raw,false);e!=nil{return nil,e}

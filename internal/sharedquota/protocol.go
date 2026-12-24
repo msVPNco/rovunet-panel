@@ -76,11 +76,15 @@ func Verify(b []byte,pub ed25519.PublicKey,out any)error{
 func VerifyRequest(b []byte,pub ed25519.PublicKey,node string,now time.Time)(Request,error){
  var r Request
  if e:=Verify(b,pub,&r);e!=nil{return r,e}
- if r.Version!=1||r.Grant.Validate()!=nil||r.Grant.Controller!=BindingID(pub)||r.Grant.Node!=node||!federation.ID(r.Nonce)||r.Issued<now.Add(-2*time.Minute).Unix()||r.Issued>now.Add(time.Minute).Unix(){return Request{},errors.New("invalid or stale request scope")}
- switch r.Action {case "open","inspect","close":default:return Request{},errors.New("invalid action")}
- // Expired grants can be inspected or closed; never provision them again.
- if r.Action=="open"&&r.Grant.Expires<=now.Unix(){return Request{},errors.New("grant expired")}
+ if e:=validateRequestScope(r,BindingID(pub),node,now);e!=nil{return Request{},e}
  return r,nil
+}
+func validateRequestScope(r Request,controller,node string,now time.Time)error{
+ if r.Version!=1||r.Grant.Validate()!=nil||r.Grant.Controller!=controller||r.Grant.Node!=node||!federation.ID(r.Nonce)||r.Issued<now.Add(-2*time.Minute).Unix()||r.Issued>now.Add(time.Minute).Unix(){return errors.New("invalid or stale request scope")}
+ switch r.Action {case "open","inspect","close":default:return errors.New("invalid action")}
+ // Expired grants can be inspected or closed; never provision them again.
+ if r.Action=="open"&&r.Grant.Expires<=now.Unix(){return errors.New("grant expired")}
+ return nil
 }
 func ValidateReport(r Report,q Request)error{
  if r.Version!=1||r.Nonce!=q.Nonce||r.Grant!=q.Grant||r.Grant.Validate()!=nil||r.Confirmed<0||r.Pending<0||r.Confirmed>r.Grant.GB*GiB||r.Pending>r.Grant.GB*GiB-r.Confirmed{return errors.New("invalid receipt identity or amount")}

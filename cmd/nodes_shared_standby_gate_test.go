@@ -211,8 +211,71 @@ func TestSharedQuotaStandbyCoordinatorGateOpenSSH(t *testing.T){
 		err=sharedquota.PinNodeSuccessorReplica(nd,pub,node.ID,np,nextIdentity.Recipient(),nextACK,now);u();if err!=nil{t.Fatal(err)}
 		if _,err=dispatch(ready);err==nil||readyCalls!=1{t.Fatal("readiness before activation")}
 		a,err:=dispatch(activate);if err!=nil{t.Fatal(err)}
-		if err=epoch.VerifyAllNodeActivations(cp.Ledger,map[string]sharedquota.NodeActivatedEvidence{node.ID:{Request:activate,Receipt:a}},now);err!=nil{t.Fatal(err)}
+		activations:=map[string]sharedquota.NodeActivatedEvidence{node.ID:{Request:activate,Receipt:a}}
+		if err=epoch.VerifyAllNodeActivations(cp.Ledger,activations,now);err!=nil{t.Fatal(err)}
 		r,err:=dispatch(ready);if err!=nil||epoch.VerifyNodeReadiness(node.ID,ready,r,now)!=nil||readyCalls!=2{t.Fatal("epoch readiness failed through agent",err)}
+		bootstrap:=filepath.Join(root,"epoch-bootstrap");journalDir:=filepath.Join(root,"epoch-journal")
+		for _,d:=range []string{bootstrap,journalDir}{if err=os.Mkdir(d,0700);err!=nil{t.Fatal(err)}}
+		if err=sharedquota.RecordSuccessorBootstrapACK(bootstrap,cp.Ledger,proof,pub,cert,successorKey,nextIdentity.Recipient(),nextACK,digest,ack);err!=nil{t.Fatal(err)}
+		drop:=true
+		sj:=sharedquota.SuccessorEpochJournal{Epoch:epoch,Signer:successorKey,Deliver:func(_ context.Context,seq uint64,prev,_,_ string,wire []byte)([]byte,error){
+			v,x:=sharedquota.AcceptSuccessorEpochCheckpoint(nextDir,wire,proof,pub,cert,nextIdentity,nextKey,seq,prev)
+			if x==nil&&drop{return nil,os.ErrDeadlineExceeded};return v,x
+		}}
+		if err=sj.Init(journalDir,bootstrap,cp.Ledger);err!=nil{t.Fatal(err)}
+		if err=sj.ActivateNodeAuthority(journalDir,nil,now);err==nil{t.Fatal("missing node activation receipts accepted")}
+		if err=sj.ActivateNodeAuthority(journalDir,activations,now.Add(4*time.Minute));err==nil{t.Fatal("stale activation evidence accepted")}
+		if err=sj.ActivateNodeAuthority(journalDir,activations,now);err!=nil{t.Fatal(err)}
+		if err=sj.ActivateNodeAuthority(journalDir,activations,now.Add(4*time.Minute));err!=nil{t.Fatal("durable activation recovery failed",err)}
+		head,err:=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		plan,err:=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		if err=plan.Ledger.RecordHealth(node.ID,true,now);err!=nil{t.Fatal(err)}
+		gr,err:=plan.Ledger.Allocate(id,node.ID,1,now);if err!=nil{t.Fatal(err)}
+		open,err:=plan.Ledger.Request(id,gr,now);if err!=nil{t.Fatal(err)}
+		if _,err=sj.AuthorizeNodeRequest(journalDir,open,now);err==nil{t.Fatal("uncommitted grant authorized")}
+		if err=sj.Commit(ctx,journalDir,head.Ledger,plan.Ledger);err==nil{t.Fatal("lost ACK reported success")}
+		if _,err=sj.AuthorizeNodeRequest(journalDir,open,now);err==nil{t.Fatal("pending journal authorized grant")}
+		if rec,err:=j.Load(gr);err!=nil||rec!=nil{t.Fatal("lost ACK caused node effects",err)}
+		drop=false
+		if err=sj.Recover(ctx,journalDir);err!=nil{t.Fatal(err)}
+		openWire,err:=sj.AuthorizeNodeRequest(journalDir,open,now);if err!=nil{t.Fatal(err)}
+		bad:=append([]byte(nil),openWire...);bad[len(bad)-1]^=1
+		if _,err=dispatch(bad);err==nil{t.Fatal("tampered grant authorization executed")}
+		raw,err:=dispatch(openWire);if err!=nil{t.Fatal(err)}
+		var report sharedquota.Report
+		if err=sharedquota.Verify(raw,np,&report);err!=nil||sharedquota.ValidateReport(report,open)!=nil{t.Fatal("invalid successor open receipt",err)}
+		rec,err:=j.Load(gr);if err!=nil||rec==nil||rec.Phase!="active"{t.Fatal("successor failed to open actual node journal",err)}
+		if _,err=dispatch(openWire);err!=nil{t.Fatal("same acknowledged open not idempotent",err)}
+		rec2,err:=j.Load(gr);if err!=nil||rec2==nil||rec2.Password!=rec.Password||rec2.Token!=rec.Token{t.Fatal("open retry changed credentials",err)}
+		usage:=quota.Key{Account:rec.LocalAccount(),Period:rec.LocalPeriod()}
+		if err=meter.ReserveNative(ctx,usage,"epoch-used","up",100);err!=nil{t.Fatal(err)}
+		if err=meter.Settle(ctx,usage,"epoch-used",100);err!=nil{t.Fatal(err)}
+		head,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		plan,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		if err=plan.Ledger.Apply(open,report,now);err!=nil{t.Fatal(err)}
+		if err=plan.Ledger.Release(id,gr);err!=nil{t.Fatal(err)}
+		closeReq,err:=plan.Ledger.Request(id,gr,now);if err!=nil{t.Fatal(err)}
+		if _,err=sj.AuthorizeNodeRequest(journalDir,closeReq,now);err==nil{t.Fatal("uncommitted closure authorized")}
+		if err=sj.Commit(ctx,journalDir,head.Ledger,plan.Ledger);err!=nil{t.Fatal(err)}
+		closeWire,err:=sj.AuthorizeNodeRequest(journalDir,closeReq,now);if err!=nil{t.Fatal(err)}
+		raw,err=dispatch(closeWire);if err!=nil{t.Fatal(err)}
+		if err=sharedquota.Verify(raw,np,&report);err!=nil||sharedquota.ValidateReport(report,closeReq)!=nil||report.Confirmed!=100{t.Fatal("actual successor closure usage not proven",err)}
+		if _,err=dispatch(openWire);err==nil{t.Fatal("older acknowledged open replayed after newer close")}
+		head,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		plan,err=sj.ReadCommitted(journalDir);if err!=nil{t.Fatal(err)}
+		if plan.Ledger.Account(id).AvailableGB()!=7{t.Fatal("escrow released ahead of signed closure")}
+		if err=plan.Ledger.Apply(closeReq,report,now);err!=nil{t.Fatal(err)}
+		if err=sj.Commit(ctx,journalDir,head.Ledger,plan.Ledger);err!=nil{t.Fatal(err)}
+		final,_,err:=sharedquota.ReadSuccessorEpochHead(nextDir,proof,pub,cert,nextIdentity,nextACK);if err!=nil{t.Fatal(err)}
+		fa:=final.Ledger.Account(id)
+		if fa.Token!=token||fa.Period!=period||fa.Allocation(gr).State!="closed"||fa.Confirmed()!=2*sharedquota.GiB+100||fa.AvailableGB()!=7{t.Fatal("successor changed account or consumed escrow")}
+		if _,err=sj.AuthorizeNodeRequest(journalDir,closeReq,now);err==nil{t.Fatal("closed grant authorized again")}
+		hw:=filepath.Join(nd,sharedquota.NodeSuccessorGrantHighwaterName)
+		if err=os.Rename(hw,hw+".lost");err!=nil{t.Fatal(err)}
+		if _,err=dispatch(closeWire);err==nil{t.Fatal("missing node highwater allowed grant")}
+		if _,err=dispatch(activate);err==nil{t.Fatal("missing node highwater reset by activation")}
+		if err=os.Rename(hw+".lost",hw);err!=nil{t.Fatal(err)}
+
 	}
 	if httpStatus()!=503{t.Fatal("preparation reopened old coordinator publication")}
 	// Old and successor credentials must not issue regular agent commands.

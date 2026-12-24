@@ -74,7 +74,7 @@ func (j SuccessorEpochJournal) readHead(f *os.File)(successorJournalHead,*Ledger
   len(rec.Ledger)>MaxState||h.LedgerSHA!=standbyDigest(rec.Ledger)||!standbyCanonical(rec.Ledger,&l)||!e.ledgerOK(&l){return h,nil,nil,errors.New("invalid successor journal head")}
  if h.Sequence==e.binding.GenesisSequence{
   if h.Previous!=e.certificate.Digest||h.Digest!=e.binding.GenesisDigest||h.LedgerSHA!=e.certificate.LedgerSHA||!bytes.Equal(rec.ACK,e.genesisACK){return h,nil,nil,errors.New("invalid successor journal genesis")}
- }else if j.checkpointDigest(rec.Ledger,h.Sequence,h.Previous)!=h.Digest||e.VerifyACK(rec.ACK,h.Sequence,h.Previous,h.Digest,h.LedgerSHA)!=nil{return h,nil,nil,errors.New("unverified successor journal head ACK")}
+ }else if j.checkpointDigest(rec.Ledger,h.Sequence,h.Previous)!=h.Digest||e.verifyLedgerACK(rec.ACK,h.Sequence,h.Previous,h.Digest,h.LedgerSHA,&l)!=nil{return h,nil,nil,errors.New("unverified successor journal head ACK")}
  return h,&l,rec.ACK,nil
 }
 func (j SuccessorEpochJournal) readPending(f *os.File)(*successorJournalPendingRecord,successorJournalPending,error){
@@ -133,7 +133,7 @@ func (j SuccessorEpochJournal) resume(ctx context.Context,f *os.File,h successor
   if j.Deliver==nil||ctx.Err()!=nil{return errors.New("successor journal delivery unavailable; pending retained")}
   if x:=f.Sync();x!=nil{return x}
   ack,x:=j.Deliver(ctx,b.Sequence,b.Previous,b.Digest,b.LedgerSHA,r.Wire)
-  if x!=nil||j.Epoch.VerifyACK(ack,b.Sequence,b.Previous,b.Digest,b.LedgerSHA)!=nil{return errors.New("successor journal ACK unavailable; pending retained")}
+  if x!=nil||j.Epoch.verifyLedgerACK(ack,b.Sequence,b.Previous,b.Digest,b.LedgerSHA,&next)!=nil{return errors.New("successor journal ACK unavailable; pending retained")}
   h=successorJournalHead{Purpose:successorJournalHeadPurpose,Binding:j.Epoch.binding,Sequence:b.Sequence,Previous:b.Previous,Digest:b.Digest,LedgerSHA:b.LedgerSHA}
   if x=j.writeHead(f,h,r.Ledger,ack,true);x!=nil{return x}
  }

@@ -46,7 +46,7 @@ func readSuccessorEpochLocked(f *os.File,proof HandoverProof,old ed25519.PublicK
  if !standbyCanonical(raw,&r)||r.Version!=2{return nil,errors.New("corrupt successor epoch record")}
  epoch,x:=NewSuccessorEpoch(proof,old,cert,identity.Recipient(),ack,r.GenesisDigest,r.GenesisACK);if x!=nil{return nil,x}
  cp,ledgerSHA,x:=epoch.openCheckpoint(r.Wire,identity,r.Sequence,r.Previous)
- if x!=nil||cp.Digest!=r.Digest||ledgerSHA!=r.LedgerSHA||epoch.VerifyACK(r.ACK,r.Sequence,r.Previous,r.Digest,r.LedgerSHA)!=nil{return nil,errors.New("unverified successor epoch highwater")}
+ if x!=nil||cp.Digest!=r.Digest||ledgerSHA!=r.LedgerSHA||epoch.verifyLedgerACK(r.ACK,r.Sequence,r.Previous,r.Digest,r.LedgerSHA,cp.Ledger)!=nil{return nil,errors.New("unverified successor epoch highwater")}
  return &successorEpochAccess{epoch:epoch,checkpoint:cp,previous:r.Previous,ledgerSHA:ledgerSHA,ack:r.ACK},nil
 }
 
@@ -99,7 +99,7 @@ func AcceptSuccessorEpochCheckpoint(dir string,wire []byte,proof HandoverProof,o
  }
  if current.checkpoint.Sequence==^uint64(0)||sequence!=current.checkpoint.Sequence+1||previous!=current.checkpoint.Digest||
   !successorEpochTransitionOK(current.checkpoint.Ledger,cp.Ledger){return nil,errors.New("successor epoch highwater or ledger transition conflict")}
- ack,x:=Sign(epoch.ackBody(sequence,previous,cp.Digest,ledgerSHA),ackKey);if x!=nil{return nil,x}
+ ack,x:=Sign(epoch.ackBody(sequence,previous,cp.Digest,ledgerSHA,permitRoot(cp.Ledger)),ackKey);if x!=nil{return nil,x}
  raw,x:=json.Marshal(successorEpochRecord{Version:2,GenesisDigest:epoch.binding.GenesisDigest,GenesisACK:epoch.genesisACK,Sequence:sequence,Previous:previous,Digest:cp.Digest,LedgerSHA:ledgerSHA,Wire:wire,ACK:ack})
  if x!=nil{return nil,x}
  // Existing record and both signatures checked under the exclusive lock.

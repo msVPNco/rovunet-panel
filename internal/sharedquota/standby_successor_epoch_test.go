@@ -101,8 +101,35 @@ func exerciseSuccessorEpochJournal(t *testing.T,l *Ledger,proof HandoverProof,ol
  if x=next.RecordHealth(node,true,now);x!=nil{t.Fatal(x)}
  if x=j.Commit(ctx,journalDir,local.Ledger,next);x!=nil{t.Fatal("second epoch mutation failed",x)}
  latest,x:=j.ReadCommitted(journalDir);if x!=nil{t.Fatal(x)}
- remote,_,x=ReadSuccessorEpochHead(store,proof,old,cert,identity,ack)
+ remote,remoteACK,x=ReadSuccessorEpochHead(store,proof,old,cert,identity,ack)
  if x!=nil||remote.Sequence!=seq+1||latest.Digest!=remote.Digest||latest.Ledger.Account(original.ID).Token!=original.Token{t.Fatal("second epoch head mismatch",x)}
+ // Even a legitimately signed successor command cannot change its grant
+ // or action beyond the independent ACK permit root. Neither other
+ // account data nor the whole ledger is sent to the node.
+ acct:=latest.Ledger.Account(account)
+ grant:=&acct.Grants[0]
+ permit,ok:=permittedGrant(latest.Ledger,acct,grant);if !ok{t.Fatal("fixture permit unavailable")}
+ root,path,found:=permitTree(latest.Ledger,&permit)
+ if !found||len(path)==0||!verifyPermit(root,permit,path){t.Fatal("multi-grant permit path invalid")}
+ q,x:=latest.Ledger.Request(account,grant.Grant.ID,now);if x!=nil{t.Fatal(x)}
+ p:=nodeEpochGrant{Purpose:nodeEpochGrantPurpose,Binding:epoch.binding,Request:q,ACK:remoteACK,Proof:path,NotAfter:permit.NotAfter}
+ signed:=func(p nodeEpochGrant)[]byte{t.Helper();raw,x:=Sign(p,successor);if x!=nil{t.Fatal(x)};return append([]byte(nodeEpochGrantMagic),raw...)}
+ if _,_,x=epoch.verifyEpochGrant(signed(p),node,now);x!=nil{t.Fatal("actual independently acknowledged permit rejected",x)}
+ for _,change:=range []func(*nodeEpochGrant){
+  func(p *nodeEpochGrant){p.Request.Grant.GB++},
+  func(p *nodeEpochGrant){p.Request.Grant.Account=ID()},
+  func(p *nodeEpochGrant){p.Request.Action="close";p.NotAfter=0},
+  func(p *nodeEpochGrant){p.NotAfter++},
+  func(p *nodeEpochGrant){p.Proof=nil},
+ }{
+  bad:=p;change(&bad)
+  if _,_,x=epoch.verifyEpochGrant(signed(bad),node,now);x==nil{t.Fatal("successor signature bypassed independent grant commitment")}
+ }
+ // A fresh nonce cannot extend the acknowledged readiness window.
+ stale:=p;stale.Request.Issued=now.Add(6*time.Minute).Unix()
+ if _,_,x=epoch.verifyEpochGrant(signed(stale),node,now.Add(6*time.Minute));x==nil{t.Fatal("expired permit authorized a fresh command")}
+ if _,x=j.AuthorizeNodeRequest(journalDir,q,now);x==nil{t.Fatal("unactivated staging journal authorized command")}
+
  if _,x=deliver(ctx,seq,genesisDigest,digest,sha,wire);x==nil{t.Fatal("older signed epoch checkpoint replay accepted")}
  if _,_,x=ReadSuccessorGenesis(store,proof,old,cert,identity,ack);x==nil{t.Fatal("advanced epoch read returned obsolete genesis")}
  if x=os.WriteFile(filepath.Join(journalDir,successorJournalHeadName),[]byte("corrupt"),0600);x!=nil{t.Fatal(x)}

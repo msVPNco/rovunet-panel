@@ -79,7 +79,9 @@ func PinNodeSuccessorReplica(dir string, old ed25519.PublicKey, node string, pub
  if e==nil{if !bytes.Equal(saved,raw){return errors.New("conflicting successor replica pin")};return f.Sync()}
  if !errors.Is(e,unix.ENOENT){return e}
  var st unix.Stat_t
- if e=unix.Fstatat(int(f.Fd()),NodeSuccessorActivationName,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return errors.New("activation exists without replica pin")}
+ for _,name:=range []string{NodeSuccessorActivationName,NodeSuccessorGrantHighwaterName}{
+  if e=unix.Fstatat(int(f.Fd()),name,&st,unix.AT_SYMLINK_NOFOLLOW);!errors.Is(e,unix.ENOENT){return errors.New("activation exists without replica pin")}
+ }
  return publishStandbyRaw(f,NodeSuccessorPinName,raw,false)
 }
 
@@ -152,8 +154,15 @@ func ActivateNodeSuccessor(dir string,raw []byte,old ed25519.PublicKey,node stri
  if e==nil{
   prior,_,e:=openNodeEpochRequest(f,saved,old,node,pub,now,false)
   if e!=nil||prior.binding!=epoch.binding||!bytes.Equal(prior.genesisACK,epoch.genesisACK){return nil,errors.New("conflicting or corrupt node activation")}
+  if _,_,e=readNodeGrantHighwater(f,epoch);e!=nil{return nil,e}
   if e=f.Sync();e!=nil{return nil,e}
  }else if errors.Is(e,unix.ENOENT){
+  // Publish the genesis highwater first. Recovery of an interrupted first
+  // activation can finish only when this exact untouched anchor survives.
+  hw,x:=readStandbyFileLimit(f,NodeSuccessorGrantHighwaterName,4096)
+  if errors.Is(x,unix.ENOENT){
+   if x=publishStandbyRaw(f,NodeSuccessorGrantHighwaterName,epoch.genesisACK,false);x!=nil{return nil,x}
+  }else if x!=nil||!bytes.Equal(hw,epoch.genesisACK){return nil,errors.New("missing activation with foreign or advanced highwater")}
   if e=publishStandbyRaw(f,NodeSuccessorActivationName,raw,false);e!=nil{return nil,e}
  }else{return nil,e}
  return Sign(nodeEpochReceiptFor(raw,q,false),key)
@@ -168,6 +177,7 @@ func NodeSuccessorReadiness(dir string,raw []byte,old ed25519.PublicKey,node str
  f,e:=lockStandbyStore(dir);if e!=nil{return nil,e};defer f.Close()
  saved,e:=readStandbyFileLimit(f,NodeSuccessorActivationName,maxNodeEpochFrame);if e!=nil{return nil,errors.New("durable node activation required")}
  epoch,_,e:=openNodeEpochRequest(f,saved,old,node,key.Public().(ed25519.PublicKey),now,false);if e!=nil{return nil,e}
+ if _,_,e=readNodeGrantHighwater(f,epoch);e!=nil{return nil,e}
  q,e:=epoch.verifyNodeEpochRequest(raw,node,now,true,true);if e!=nil{return nil,e}
  if e=check();e!=nil{return nil,errors.New("strict epoch node readiness check failed")}
  return Sign(nodeEpochReceiptFor(raw,q,true),key)
@@ -188,8 +198,12 @@ func (e *SuccessorEpoch) VerifyNodeReadiness(node string,raw,receipt []byte,now 
 // receipt from every certified node, including retired nodes. This verifier
 // does not publish an operational writer or authorize a ledger mutation.
 func (e *SuccessorEpoch) VerifyAllNodeActivations(l *Ledger,evidence map[string]NodeActivatedEvidence,now time.Time)error{
- if !e.ledgerOK(l)||len(evidence)!=len(e.certificate.Roster){return errors.New("complete certified activation roster required")}
+ if !e.ledgerOK(l){return errors.New("complete certified activation roster required")}
  raw,err:=json.Marshal(l);if err!=nil||standbyDigest(raw)!=e.certificate.LedgerSHA{return errors.New("activation requires exact genesis ledger")}
+ return e.verifyActivationRoster(evidence,now)
+}
+func (e *SuccessorEpoch) verifyActivationRoster(evidence map[string]NodeActivatedEvidence,now time.Time)error{
+ if !e.valid()||len(evidence)!=len(e.certificate.Roster){return errors.New("complete certified activation roster required")}
  for _,n:=range e.certificate.Roster{
   ev,ok:=evidence[n.ID]
   if !ok||e.verifyNodeReceipt(n.ID,ev.Request,ev.Receipt,now,false)!=nil{return errors.New("missing or invalid node activation receipt")}

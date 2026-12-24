@@ -23,6 +23,7 @@ func executeSharedNodeAgent(dir,node string,old ed25519.PublicKey,key ed25519.Pr
  if sharedquota.IsNodePrepareRequest(raw){return sharedquota.PrepareNodeSuccessor(dir,raw,old,node,key,now)}
  if sharedquota.IsNodeActivationRequest(raw){return sharedquota.ActivateNodeSuccessor(dir,raw,old,node,key,now)}
  if sharedquota.IsNodeEpochReadyRequest(raw){return sharedquota.NodeSuccessorReadiness(dir,raw,old,node,key,ready,now)}
+ if sharedquota.IsNodeEpochGrantRequest(raw){return sharedquota.ExecuteNodeSuccessorGrant(dir,raw,old,node,key,fileJournal{dir},adapter,now)}
  if e:=sharedquota.RequireNodeUnfenced(dir);e!=nil{return nil,e}
  if q,e:=sharedquota.VerifyReadyRequest(raw,old,node,now);e==nil{return sharedquota.ReadyReply(q,key,ready)}
  q,e:=sharedquota.VerifyRequest(raw,old,node,now);if e!=nil{return nil,e}
