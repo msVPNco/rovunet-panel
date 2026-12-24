@@ -3,6 +3,7 @@ package openvpn
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"math/big"
 	"testing"
 	"time"
 )
@@ -49,7 +50,9 @@ func TestIdentitySeparatesClientAndServerAndBoundsValidity(t *testing.T) {
 			t.Fatalf("unexpected verification for %s at %s: %v", tc.cert.Subject.CommonName, tc.at, err)
 		}
 	}
-	raw, err := ca.RevocationList(2, now, now.Add(time.Hour), []*x509.Certificate{client.Certificate})
+	modified := *client.Certificate
+	modified.SerialNumber = big.NewInt(2)
+	raw, err := ca.RevocationList(2, now, now.Add(time.Hour), []*x509.Certificate{&modified})
 	if err != nil {
 		t.Fatal(err)
 	}

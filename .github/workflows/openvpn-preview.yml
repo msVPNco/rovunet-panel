@@ -26,10 +26,30 @@ jobs:
       - name: Install distribution OpenVPN for this disposable test runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openvpn
+          sudo apt-get install -y --no-install-recommends openvpn iproute2 iputils-ping
           openvpn --version
       - name: Exercise local TLS establishment and certificate rejection
         run: |
           export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
           go test -race -v -count=1 -timeout 4m ./internal/openvpn ./internal/protocols
+      - name: Send traffic in both directions through isolated OpenVPN TUN interfaces
+        run: |
+          go test -c ./internal/openvpn -o "${RUNNER_TEMP}/openvpn-fixture.test"
+          sudo unshare --mount --net --fork bash -euc '
+            mount --make-rprivate /
+            trap "ip netns delete openvpn-client" EXIT
+            test -c /dev/net/tun
+            ip link set lo up
+            ip netns add openvpn-client
+            ip link add vpn-test-host type veth peer name vpn-test-peer
+            ip link set vpn-test-peer netns openvpn-client
+            ip addr add 192.0.2.1/30 dev vpn-test-host
+            ip link set vpn-test-host up
+            ip -n openvpn-client link set lo up
+            ip -n openvpn-client addr add 192.0.2.2/30 dev vpn-test-peer
+            ip -n openvpn-client link set vpn-test-peer up
+            export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
+            export ROVUNET_TEST_OPENVPN_TUN=1
+            "$1" -test.v -test.timeout=2m -test.run="^TestOpenVPNEngineCertificates$/^bidirectional-tun$"
+          ' openvpn-test "${RUNNER_TEMP}/openvpn-fixture.test"
       - run: go vet ./internal/openvpn ./internal/protocols
