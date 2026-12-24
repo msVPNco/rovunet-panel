@@ -60,15 +60,20 @@ func TestOpenVPNEngineCertificates(t *testing.T) {
 		{"revoked", revoked, "certificate revoked"},
 		{"expired", expired, "certificate has expired"},
 		{"foreign-ca", foreign, "unable to get local issuer certificate"},
-		{"server-cert-as-client", server, "unsupported certificate purpose"},
+		{"server-cert-as-client", server, "unsuitable certificate purpose"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runEngineCase(t, engine, ca.CertificatePEM(), server, tc.client, crl, tc.want)
+			runEngineCase(t, engine, ca.CertificatePEM(), server, tc.client, crl, tc.want, false)
+		})
+	}
+	if os.Getenv("ROVUNET_TEST_OPENVPN_TUN") == "1" {
+		t.Run("bidirectional-tun", func(t *testing.T) {
+			runEngineCase(t, engine, ca.CertificatePEM(), server, valid, crl, "", true)
 		})
 	}
 }
 
-func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Identity, crl []byte, want string) {
+func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Identity, crl []byte, want string, tunnel bool) {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
@@ -90,7 +95,16 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 	if output, err := keygen.CombinedOutput(); err != nil {
 		t.Fatalf("create fixture control key: %v: %s", err, output)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	address := "127.0.0.1"
+	serverDevice, clientDevice := "dev null\n", "dev null\n"
+	if tunnel {
+		// The CI wrapper provides the veth underlay and a separate client
+		// namespace. No default route or forwarding is enabled.
+		address = "192.0.2.1"
+		serverDevice = "dev tun\nifconfig 10.77.0.1 10.77.0.2\n"
+		clientDevice = "dev tun\nifconfig 10.77.0.2 10.77.0.1\n"
+	}
+	listener, err := net.Listen("tcp4", net.JoinHostPort(address, "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +112,13 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	const common = "dev null\nca ca.pem\ntls-crypt tls-crypt.key\ntls-version-min 1.2\n" +
-		"data-ciphers AES-256-GCM:AES-128-GCM\nallow-compression no\nverb 4\n"
-	write("server.conf", []byte(common+"proto tcp-server\nlocal 127.0.0.1\n"+
-		fmt.Sprintf("port %d\n", port)+
+	const common = "ca ca.pem\ntls-crypt tls-crypt.key\ntls-version-min 1.2\n" +
+		"data-ciphers AES-256-GCM:AES-128-GCM\nallow-compression no\ndisable-dco\nverb 3\n"
+	write("server.conf", []byte(serverDevice+common+"proto tcp-server\n"+
+		fmt.Sprintf("local %s\nport %d\n", address, port)+
 		"tls-server\ndh none\nremote-cert-tls client\ncert server.pem\nkey server-key.pem\ncrl-verify crl.pem\n"))
-	write("client.conf", []byte(common+"proto tcp-client\nnobind\n"+
-		fmt.Sprintf("remote 127.0.0.1 %d\n", port)+
+	write("client.conf", []byte(clientDevice+common+"proto tcp-client\nnobind\n"+
+		fmt.Sprintf("remote %s %d\n", address, port)+
 		"tls-client\nremote-cert-tls server\nverify-x509-name rovunet-test-server name\ncert client.pem\nkey client-key.pem\n"))
 	start := func(name string) string {
 		t.Helper()
@@ -114,6 +128,9 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(ctx, engine, "--config", name+".conf")
+		if tunnel && name == "client" {
+			cmd = exec.CommandContext(ctx, "ip", "netns", "exec", "openvpn-client", engine, "--config", name+".conf")
+		}
 		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
 		err = cmd.Start()
 		log.Close()
@@ -155,6 +172,16 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 	if want == "" {
 		wait(clientLog, "Initialization Sequence Completed")
 		wait(serverLog, "Initialization Sequence Completed")
+		if tunnel {
+			for _, args := range [][]string{
+				{"ping", "-n", "-c", "2", "-W", "2", "10.77.0.2"},
+				{"ip", "netns", "exec", "openvpn-client", "ping", "-n", "-c", "2", "-W", "2", "10.77.0.1"},
+			} {
+				if output, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput(); err != nil {
+					t.Fatalf("no bidirectional TUN traffic: %v: %s", err, output)
+				}
+			}
+		}
 		return
 	}
 	wait(serverLog, want)

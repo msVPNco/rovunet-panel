@@ -3,6 +3,7 @@
 package openvpn
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -29,13 +30,14 @@ type Identity struct {
 }
 
 func NewAuthority(now time.Time, lifetime time.Duration) (*Authority, error) {
-	if lifetime <= 0 {
+	starts, expires := now.UTC().Truncate(time.Second), now.Add(lifetime).UTC().Truncate(time.Second)
+	if !expires.After(starts) {
 		return nil, errors.New("invalid CA lifetime")
 	}
 	cert := &x509.Certificate{
 		Subject:               pkix.Name{CommonName: "Rovunet OpenVPN CA"},
-		NotBefore:             now.UTC(),
-		NotAfter:              now.Add(lifetime).UTC(),
+		NotBefore:             starts,
+		NotAfter:              expires,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 		MaxPathLenZero:        true,
@@ -98,16 +100,22 @@ func (a *Authority) RevocationList(number int64, issued, expires time.Time, revo
 	entries := make([]x509.RevocationListEntry, 0, len(revoked))
 	seen := make(map[string]bool, len(revoked))
 	for _, cert := range revoked {
-		if cert == nil || cert.SerialNumber == nil || cert.SerialNumber.Sign() <= 0 ||
-			cert.CheckSignatureFrom(a.cert) != nil || cert.IsCA {
+		if cert == nil {
+			return nil, errors.New("missing OpenVPN certificate in CRL")
+		}
+		// Read the serial from the signed DER, rather than mutable fields
+		// of the caller's parsed certificate.
+		leaf, err := x509.ParseCertificate(cert.Raw)
+		if err != nil || leaf.SerialNumber.Sign() <= 0 ||
+			!bytes.Equal(leaf.RawIssuer, a.cert.RawSubject) || leaf.CheckSignatureFrom(a.cert) != nil || leaf.IsCA {
 			return nil, errors.New("CRL entry is not a leaf of this OpenVPN CA")
 		}
-		serial := cert.SerialNumber.String()
+		serial := leaf.SerialNumber.String()
 		if seen[serial] {
 			return nil, errors.New("duplicate serial in OpenVPN CRL")
 		}
 		seen[serial] = true
-		entries = append(entries, x509.RevocationListEntry{SerialNumber: cert.SerialNumber, RevocationTime: issued})
+		entries = append(entries, x509.RevocationListEntry{SerialNumber: leaf.SerialNumber, RevocationTime: issued})
 	}
 	der, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
 		Number: big.NewInt(number), ThisUpdate: issued, NextUpdate: expires,
