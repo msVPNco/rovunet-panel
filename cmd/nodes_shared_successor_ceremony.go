@@ -211,7 +211,7 @@ func bootstrapCandidate(ctx context.Context,dir,receiver string,prepare,activate
  if _,e=os.Lstat(filepath.Join(dir,managerSuccessorProfileName));e==nil{
   _,e=loadManagerSuccessor(dir);return e
  }else if !os.IsNotExist(e){return e}
- c,e:=readCandidateCeremony(dir,receiver);if e!=nil{return e}
+ c,e:=readCandidateCeremony(dir,receiver,true);if e!=nil{return e}
  cert,e:=c.preparedCertificate();if e!=nil{return e}
  published,e:=candidateRead(filepath.Join(dir,candidateCertName),sharedquota.MaxWire);if e!=nil||!bytes.Equal(published,cert){return errors.New("phase one certificate not published")}
  proofJSON,e:=sharedquota.SuccessorGenesisHandoverJSON(c.proof,c.old);if e!=nil{return e}
