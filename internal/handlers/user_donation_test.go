@@ -216,6 +216,30 @@ func TestRenewedDonationKeepsSharedQuotaAndHasNoExpiry(t *testing.T) {
 	}
 }
 
+func TestDonationUsageOnlyRetiresConfirmedExhaustion(t *testing.T) {
+	cfg, store, key := donationExportFixture(t)
+	user := cfg.GetUser("gift-fixture")
+	ctx := context.Background()
+	ok16(t, store.ReserveNative(ctx, key, "full-budget", "up", user.QuotaBytes()))
+	report, err := ReadDonationUsage(ctx, cfg, time.Now())
+	ok16(t, err)
+	if len(report.Donations) != 1 || report.Donations[0].Status != "active" || report.Donations[0].UsedBytes != 0 {
+		t.Fatal("reserved bytes were treated as confirmed exhaustion")
+	}
+	ok16(t, store.Settle(ctx, key, "full-budget", user.QuotaBytes()))
+	report, err = ReadDonationUsage(ctx, cfg, time.Now())
+	ok16(t, err)
+	if len(report.Donations) != 1 || report.Donations[0].Status != "exhausted" ||
+		report.Donations[0].UsedBytes != user.QuotaBytes() {
+		t.Fatal("confirmed exhaustion was not published in the usage snapshot")
+	}
+	raw, err := json.Marshal(report)
+	ok16(t, err)
+	if bytes.Contains(raw, []byte(user.Password)) || bytes.Contains(raw, []byte(user.SubToken)) {
+		t.Fatal("usage snapshot exposed private credentials")
+	}
+}
+
 func TestDonationExportRejectsUnavailableExhaustedOrPendingQuota(t *testing.T) {
 	for _, kind := range []string{"unbound", "exhausted", "fully-pending", "closed-period", "lost-ledger", "recovery-hold"} {
 		t.Run(kind, func(t *testing.T) {
@@ -372,5 +396,8 @@ func TestDonationMenuActionsAreRegistered(t *testing.T) {
 	}
 	if choices["donate"] != "Free config (50 GB, no expiry)" || choices["donation-export"] != "Export Free config for review" || !dependencies["donate"] || !dependencies["donation-export"] {
 		t.Fatal("registered Users menu cannot create/export a named Free config")
+	}
+	if choices["donation-publish"] == "" || !dependencies["donation-publish"] {
+		t.Fatal("registered Users menu cannot publish a named Free config")
 	}
 }

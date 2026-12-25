@@ -36,6 +36,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		action, err = prompt.Select("Action", []actions.SelectOption{
 			{Value: "add", Label: "Add user"},
 			{Value: "donate", Label: "Free config (50 GB, no expiry)"},
+			{Value: "donation-publish", Label: "Create and publish Free config (50 GB, no expiry)"},
 			{Value: "donation-export", Label: "Export Free config for review"},
 			{Value: "bulk_add", Label: "Add multiple users (random creds)"},
 			{Value: "edit_password", Label: "Edit user password"},
@@ -121,6 +122,11 @@ func handleSystemUsers(ctx *actions.Context) error {
 
 	case "donate":
 		if err := createDonationUser(cfg, out, username); err != nil {
+			return actions.NewError(actions.SystemUsers, err.Error(), nil)
+		}
+
+	case "donation-publish":
+		if err := publishDonationUser(cfg, out, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
 
