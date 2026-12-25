@@ -126,6 +126,21 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 	case "donation-publish":
+		if menuSelected && username == "" {
+			options := []actions.SelectOption{{Value: "", Label: "Create and publish a new Free account"}}
+			for _, user := range cfg.Users {
+				if user.Donation && user.ExpiresAt == "" {
+					options = append(options, actions.SelectOption{Value: user.Username, Label: "Publish " + user.Username})
+				}
+			}
+			if len(options) > 1 {
+				var err error
+				username, err = prompt.Select("Free account to publish", options)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if err := publishDonationUser(cfg, out, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
