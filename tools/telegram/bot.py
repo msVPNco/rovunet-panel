@@ -14,6 +14,12 @@ HELP = ("روونت | /status وضعیت، مصرف و انقضا\n/id شناس�
 SUBSCRIPTION = re.compile(r'(?P<prefix>/(?:v2/)?sub/)(?P<token>[0-9a-f]{32})(?:\.windows)?\.json')
 
 
+class HTTPStatusError(ValueError):
+    def __init__(self, status):
+        super().__init__('HTTPS request rejected')
+        self.status = status
+
+
 def subscription(binding):
     if re.fullmatch('[0-9a-f]{32}', binding):
         return binding, '/sub/' + binding + '.status.json', 1
@@ -54,9 +60,11 @@ def request(host, path, data=None):
         else:
             conn.request('POST', path, json.dumps(data), {'Content-Type': 'application/json'})
         res = conn.getresponse()
+        if res.status != 200:
+            raise HTTPStatusError(res.status)
         limit = 1048576 if data is not None else 16384
         raw = res.read(limit + 1)
-        if res.status != 200 or len(raw) > limit:
+        if len(raw) > limit:
             raise ValueError
         return json.loads(raw)
     finally:
@@ -177,12 +185,19 @@ def run(c):
             updates = api(c, 'getUpdates', offset=offset, timeout=25, limit=10,
                           allowed_updates=['message'])
             for update in updates:
-                offset = update['update_id'] + 1
                 msg = update.get('message', {})
                 answer = reply(c, msg)
                 if answer:
-                    api(c, 'sendMessage', chat_id=msg['chat']['id'], text=answer,
-                        protect_content=True)
+                    try:
+                        api(c, 'sendMessage', chat_id=msg['chat']['id'], text=answer,
+                            protect_content=True)
+                    except HTTPStatusError as err:
+                        if err.status not in (400, 403):
+                            raise
+                        # A permanently rejected reply must not stall later messages.
+                        print('Telegram rejected a reply.', file=sys.stderr)
+                # Polling with a higher offset acknowledges this update.
+                offset = update['update_id'] + 1
         except Exception:
             print('Telegram request failed. Retrying polling.', file=sys.stderr)
             time.sleep(5)

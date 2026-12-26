@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -90,6 +92,28 @@ class TestBot(unittest.TestCase):
     @patch('bot.request', side_effect=ValueError('secret'))
     def test_error(self, fetch):
         self.assertEqual(bot.UNAVAILABLE, bot.reply(CFG, message(42, '/status')))
+
+    def test_retry_keeps_only_the_unsent_update_unacknowledged(self):
+        first = dict(update_id=10, message=message(7, '/id'))
+        second = dict(update_id=11, message=message(42, '/id'))
+        calls = [[first, second], {}, bot.HTTPStatusError(429), [second], {}, KeyboardInterrupt()]
+        with patch('bot.api', side_effect=calls) as telegram, patch('bot.time.sleep'), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            bot.run(CFG)
+        polls = [c.kwargs['offset'] for c in telegram.call_args_list if c.args[1] == 'getUpdates']
+        self.assertEqual([0, 11, 12], polls)
+        recipients = [c.kwargs['chat_id'] for c in telegram.call_args_list if c.args[1] == 'sendMessage']
+        self.assertEqual([7, 42, 42], recipients)
+
+    def test_permanently_rejected_reply_does_not_stall_the_queue(self):
+        first = dict(update_id=10, message=message(7, '/id'))
+        second = dict(update_id=11, message=message(42, '/id'))
+        calls = [[first, second], bot.HTTPStatusError(403), {}, KeyboardInterrupt()]
+        with patch('bot.api', side_effect=calls) as telegram, contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(KeyboardInterrupt):
+            bot.run(CFG)
+        self.assertEqual(42, telegram.call_args_list[2].kwargs['chat_id'])
+        self.assertEqual(12, telegram.call_args_list[3].kwargs['offset'])
 
     def test_config(self):
         with tempfile.NamedTemporaryFile('w') as f:
