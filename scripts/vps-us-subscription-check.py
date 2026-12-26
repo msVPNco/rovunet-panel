@@ -69,14 +69,58 @@ def parse_vless(link):
     def value(key, default=""):
         return query.get(key, [default])[0]
 
-    if value("security") != "tls" or value("allowInsecure") not in ("", "0", "false"):
+    if value("allowInsecure") not in ("", "0", "false"):
         return None
-    transport = value("type")
-    if transport not in ("ws", "xhttp"):
+    security = value("security")
+    transport = value("type", "tcp")
+    if transport not in ("tcp", "raw", "ws", "xhttp"):
         return None
     host = value("host", parsed.hostname)
-    return vless_outbound(parsed.hostname, parsed.port or 443, parsed.username, transport,
-                          host, value("sni", host), value("path", "/"))
+    sni = value("sni", host)
+    if security == "reality" and transport in ("tcp", "raw", "xhttp"):
+        outbound = vless_outbound(parsed.hostname, parsed.port or 443, parsed.username, transport,
+                                  host, sni, value("path", "/"))
+        stream = outbound["streamSettings"]
+        del stream["tlsSettings"]
+        stream["security"] = "reality"
+        stream["realitySettings"] = {
+            "serverName": sni, "fingerprint": value("fp", "chrome"),
+            "publicKey": value("pbk"), "shortId": value("sid"),
+        }
+    elif security == "tls":
+        outbound = vless_outbound(parsed.hostname, parsed.port or 443, parsed.username, transport,
+                                  host, sni, value("path", "/"))
+    else:
+        return None
+    flow = value("flow")
+    if flow:
+        if flow != "xtls-rprx-vision" or transport not in ("tcp", "raw"):
+            return None
+        outbound["settings"]["vnext"][0]["users"][0]["flow"] = flow
+    return outbound
+
+
+def parse_trojan(link):
+    parsed = urlsplit(link)
+    if parsed.scheme != "trojan":
+        return None
+    query = parse_qs(parsed.query)
+    if (query.get("type", ["tcp"])[0] != "tcp"
+            or query.get("security", ["tls"])[0] != "tls"
+            or query.get("allowInsecure", ["0"])[0] not in ("0", "false")):
+        return None
+    if not parsed.hostname or not parsed.username or parsed.password is not None:
+        raise ValueError("invalid Trojan profile")
+    return {
+        "protocol": "trojan",
+        "settings": {"servers": [{
+            "address": parsed.hostname, "port": parsed.port or 443, "password": parsed.username,
+        }]},
+        "streamSettings": {
+            "network": "raw", "security": "tls",
+            "tlsSettings": {"serverName": query.get("sni", [parsed.hostname])[0], "alpn": ["http/1.1"]},
+        },
+    }
 
 
 def parse_ss2022(link):
@@ -117,9 +161,9 @@ def vless_outbound(address, port, user_id, transport, host, sni, path):
             "users": [{"id": str(uuid.UUID(user_id)), "encryption": "none"}],
         }]},
         "streamSettings": {
-            "network": transport, "security": "tls",
+            "network": "raw" if transport == "tcp" else transport, "security": "tls",
             "tlsSettings": {"serverName": sni, "fingerprint": "chrome"},
-            transport + "Settings": settings,
+            **({transport + "Settings": settings} if transport in ("ws", "xhttp") else {}),
         },
     }
 
@@ -196,12 +240,21 @@ def check_profile(link, authorized, xray):
         outbound = parse_ss2022(standard)
     elif outbound is None and standard.startswith("vless://"):
         outbound = parse_vless(standard)
+    elif outbound is None and standard.startswith("trojan://"):
+        outbound = parse_trojan(standard)
     if outbound is None:
-        return "unsupported", None
+        known = ("dnstt", "dnstt_ssh", "noizdns", "noizdns_ssh", "vaydns", "vaydns_ssh",
+                 "soar", "soar_ssh", "ssh", "naive_ssh", "socks5", "wireguard",
+                 "amneziawg", "hysteria2", "anytls", "tuic", "mieru", "trusttunnel", "xray")
+        subtype = standard.partition("://")[0]
+        return next((entry for entry in (subtype, kind) if entry in known), "unsupported"), None
     if outbound["protocol"] == "shadowsocks":
         name, settings_key = "ss2022", "servers"
+    elif outbound["protocol"] == "trojan":
+        name, settings_key = "trojan", "servers"
     else:
-        name, settings_key = "vless_tls", "vnext"
+        name = "vless_" + outbound["streamSettings"]["security"]
+        settings_key = "vnext"
     address = outbound["settings"][settings_key][0]["address"]
     if address.lower() not in authorized:
         return "out_of_scope", None
