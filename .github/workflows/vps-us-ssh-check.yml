@@ -8,25 +8,59 @@ permissions:
 
 jobs:
   check-subscription:
-    if: github.ref == 'refs/heads/ops/vps-us-actions-subscription'
+    if: github.ref == 'refs/heads/ops/vps-us-actions-remaining'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Fetch and authenticate the Xray client from the official v2.3.1 release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: msVPNco/rovunet-app
+          ref: c0a899ab4d6876e23b1cc51cc186c2281c8dfefa
+          path: client-source
+          sparse-checkout: windows/transports
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Fetch pinned clients and build the native Rovunet transport helper
         shell: bash
         run: |
-          client="$RUNNER_TEMP/rovunet-xray"
-          curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --max-time 60 --output "$client" \
-            'https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/xray-linux-amd64'
-          printf '%s  %s\n' 'a4b245ad9b0b44a4ce2d6db3356705361a6512c82be16edf62be053a182eefec' "$client" | sha256sum --strict --check
-          chmod 0700 "$client"
-      - name: Read the private test subscription and verify live tunnel traffic
-        shell: bash
+          function fetch_pinned() {
+            local name="$1" digest="$2" url="$3"
+            curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --max-time 75 --output "$RUNNER_TEMP/$name" "$url"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$name" | sha256sum --strict --check
+          }
+          fetch_pinned rovunet-xray a4b245ad9b0b44a4ce2d6db3356705361a6512c82be16edf62be053a182eefec \
+            https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/xray-linux-amd64
+          fetch_pinned rovunet-mihomo.gz 9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb \
+            https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
+          gzip -dc "$RUNNER_TEMP/rovunet-mihomo.gz" > "$RUNNER_TEMP/rovunet-mihomo"
+          chmod 0700 "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-mihomo"
+          cd client-source/windows/transports
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("main.go")
+          source = path.read_text()
+          prefix = "cfg := &ssh.ClientConfig{User:"
+          assert source.count(prefix) == 1
+          replacement = "cfg := &ssh.ClientConfig{HostKeyAlgorithms: []string{ssh.KeyAlgoED25519}, User:"
+          path.write_text(source.replace(prefix, replacement))
+          PY
+          GOTOOLCHAIN=local GOPROXY=off go build -mod=vendor -o "$RUNNER_TEMP/rovunet-native" .
+          if ! command -v dig >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends dnsutils
+          fi
+      - name: Verify live traffic on the remaining 20 test-account profiles
         env:
           TEST_SUBSCRIPTION_URL: ${{ secrets.ROVUNET_US_TEST_SUBSCRIPTION_URL }}
           TEST_VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
-        run: python3 scripts/vps-us-subscription-check.py "$RUNNER_TEMP/rovunet-xray"
+          TEST_SSH_FINGERPRINT: ${{ secrets.ROVUNET_US_SSH_HOST_FINGERPRINT }}
+        run: |
+          python3 scripts/vps-us-remaining-check.py \
+            "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-native" "$RUNNER_TEMP/rovunet-mihomo"

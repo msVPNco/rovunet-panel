@@ -168,18 +168,18 @@ def vless_outbound(address, port, user_id, transport, host, sni, path):
     }
 
 
-def proxy_request(proxy, auth=None):
+def proxy_request(proxy, auth=None, timeout=10):
     settings = "proxy = " + json.dumps(proxy) + "\n"
     if auth is not None:
         if any(ord(char) < 32 or ord(char) == 127 for char in auth):
             raise ValueError("invalid proxy credentials")
         settings += "proxy-user = " + json.dumps(auth, ensure_ascii=False) + "\n"
     result = subprocess.run(
-        ["curl", "-q", "--config", "-", "--noproxy", "", "--connect-timeout", "6",
-         "--max-time", "10", "--max-filesize", "65536", "--fail", "--silent",
+        ["curl", "-q", "--config", "-", "--noproxy", "", "--connect-timeout", str(min(20, timeout)),
+         "--max-time", str(timeout), "--max-filesize", "65536", "--fail", "--silent",
          "--output", os.devnull, "--write-out", "%{http_code}", PROBE_URL],
         input=settings, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        timeout=13, check=False,
+        timeout=timeout + 3, check=False,
     )
     return result.returncode == 0 and result.stdout == "200"
 
