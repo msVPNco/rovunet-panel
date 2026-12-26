@@ -3,81 +3,30 @@ name: Check US VPS SSH
 on:
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  check-ssh:
-    if: github.ref == 'refs/heads/ops/vps-us-actions-panel-status'
+  check-subscription:
+    if: github.ref == 'refs/heads/ops/vps-us-actions-subscription'
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
-      - name: Verify the VPS host key and check the installed panel
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the Xray client from the official v2.3.1 release
+        shell: bash
+        run: |
+          client="$RUNNER_TEMP/rovunet-xray"
+          curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 60 --output "$client" \
+            'https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/xray-linux-amd64'
+          printf '%s  %s\n' 'a4b245ad9b0b44a4ce2d6db3356705361a6512c82be053a182eefec' "$client" | sha256sum --strict --check
+          chmod 0700 "$client"
+      - name: Read the private test subscription and verify live tunnel traffic
         shell: bash
         env:
-          VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
-          VPS_HOST_FINGERPRINT: ${{ secrets.ROVUNET_US_SSH_HOST_FINGERPRINT }}
-          VPS_CHECK_KEY: ${{ secrets.ROVUNET_US_SSH_CHECK_KEY }}
-        run: |
-          if [[ ! "$VPS_HOST" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ||
-                ! "$VPS_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
-            echo "::error::Set the US VPS IPv4 address and trusted Ed25519 host fingerprint in Actions secrets."
-            exit 1
-          fi
-
-          umask 077
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf -- "$ssh_dir"' EXIT
-          host_key="$ssh_dir/known_hosts"
-          identity="$ssh_dir/identity"
-
-          if ! timeout 12s ssh-keyscan -p 22 -T 6 -t ed25519 "$VPS_HOST" >"$host_key" 2>/dev/null ||
-             [[ ! -s "$host_key" ]]; then
-            echo "::error::The GitHub runner could not obtain the VPS Ed25519 host key on port 22."
-            exit 1
-          fi
-
-          actual_fingerprint=$(ssh-keygen -E sha256 -lf "$host_key" | awk '{print $2}')
-          if [[ "$actual_fingerprint" != "$VPS_HOST_FINGERPRINT" ]]; then
-            echo "::error::The VPS presented an unexpected SSH host key."
-            exit 1
-          fi
-
-          echo "SSH port 22 responded with the expected Ed25519 host key."
-
-          printf '%s\n' "${VPS_CHECK_KEY//$'\r'/}" >"$identity"
-          unset VPS_CHECK_KEY
-          if ! ssh-keygen -y -P '' -f "$identity" >/dev/null 2>&1; then
-            echo "::error::Set ROVUNET_US_SSH_CHECK_KEY to the dedicated OpenSSH private key without a passphrase."
-            exit 1
-          fi
-
-          if ! reply=$(timeout 20s ssh -F /dev/null -p 22 -T -l rovunet-gh-check \
-                -o BatchMode=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 \
-                -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -o IdentityAgent=none \
-                -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
-                -o UserKnownHostsFile="$host_key" -o GlobalKnownHostsFile=/dev/null \
-                -o ClearAllForwardings=yes -i "$identity" "$VPS_HOST" rovunet-panel-check 2>/dev/null); then
-            echo "::error::The restricted account could not run the read-only panel status command."
-            exit 1
-          fi
-
-          expected=(
-            '^arch=[A-Za-z0-9_]{1,24}$'
-            '^panel_sha256=([0-9a-f]{64}|unavailable)$'
-            '^panel_version=(rovunet v[0-9][A-Za-z0-9.+-]*( \([0-9a-f]{7,40}\))?|unavailable)$'
-            '^services_total=([0-9]+|unavailable)$'
-            '^services_active=([0-9]+|unavailable)$'
-            '^services_failed=([0-9]+|unavailable)$'
-          )
-          mapfile -t lines <<<"$reply"
-          if [[ "${#lines[@]}" != "${#expected[@]}" ]]; then
-            echo "::error::Unexpected status response from the restricted account."
-            exit 1
-          fi
-          for index in "${!expected[@]}"; do
-            if [[ ! "${lines[index]}" =~ ${expected[index]} ]]; then
-              echo "::error::Unexpected status field from the restricted account."
-              exit 1
-            fi
-          done
-          printf '%s\n' "${lines[@]}"
+          TEST_SUBSCRIPTION_URL: ${{ secrets.ROVUNET_US_TEST_SUBSCRIPTION_URL }}
+          TEST_VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
+        run: python3 scripts/vps-us-subscription-check.py "$RUNNER_TEMP/rovunet-xray"
