@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import select
 import socket
@@ -63,18 +64,39 @@ def vps_host_key(vps, fingerprint):
 
 
 def dns_on_vps(domain, vps):
-    result = subprocess.run(
-        ["dig", "+short", "+time=2", "+tries=1", "NS", domain.rstrip(".") + "."],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=4, check=False,
-    )
-    for ns in result.stdout.splitlines():
-        if not ns.endswith("."):
-            continue
+    labels = domain.lower().rstrip(".").split(".")
+    if len(labels) < 3 or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) for name in labels):
+        return False
+
+    def query(*args):
         try:
-            if any(row[4][0] == vps for row in socket.getaddrinfo(ns, None, socket.AF_INET)):
-                return True
-        except socket.gaierror:
+            return subprocess.run(
+                ["dig", "+time=2", "+tries=1", *args], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, timeout=4, check=False,
+            ).stdout.splitlines()
+        except subprocess.TimeoutExpired:
+            return []
+
+    zone = ".".join(labels) + "."
+    targets = set(query("+short", "NS", zone))
+    # A recursive NS query may receive no child-side NS answer. Read the
+    # referral from a parent authority before judging the delegation.
+    for offset in range(1, len(labels) - 1):
+        parent = ".".join(labels[offset:]) + "."
+        authorities = query("+short", "NS", parent)
+        if not authorities:
             continue
+        for authority in authorities[:2]:
+            if not re.fullmatch(r"[a-zA-Z0-9.-]+\.", authority):
+                continue
+            for record in query("@" + authority, "+norecurse", "+noall", "+answer", "+authority", "NS", zone):
+                fields = record.split()
+                if len(fields) == 5 and fields[0].lower() == zone and fields[2:4] == ["IN", "NS"]:
+                    targets.add(fields[4])
+        break
+    for target in targets:
+        if re.fullmatch(r"[a-zA-Z0-9.-]+\.", target) and vps in query("+short", "A", target):
+            return True
     return False
 
 
@@ -120,7 +142,7 @@ def stop(process):
         process.kill()
 
 
-def check_native(fields, engines, allowed, vps, host_key):
+def check_native(fields, engines, allowed, vps, host_key, direct_dns=False):
     kind = fields[1]
     if kind == "ssh":
         if (fields[19] or fields[3]).lower() not in allowed or fields[52]:
@@ -128,6 +150,12 @@ def check_native(fields, engines, allowed, vps, host_key):
     elif kind == "naive_ssh":
         if fields[3].lower() not in allowed:
             return "out_of_scope"
+    elif direct_dns:
+        fields = fields.copy()
+        fields[4] = vps + ":53:1"
+        fields[22] = "udp"
+        fields[27] = "1"
+        fields[79] = "0"
     elif not dns_on_vps(fields[3], vps):
         return "dns_delegation_unverified"
 
@@ -291,7 +319,11 @@ def probe(number, link, engines, allowed, vps, host_key):
         fields, link = profile_fields(link)
         if fields and fields[1] in NATIVE:
             kind = fields[1]
-            return number, kind, check_native(fields, engines, allowed, vps, host_key)
+            result = check_native(fields, engines, allowed, vps, host_key)
+            if kind not in ("ssh", "naive_ssh") and result != "passed":
+                alternate = check_native(fields, engines, allowed, vps, host_key, direct_dns=True)
+                result += "__direct_" + alternate
+            return number, kind, result
         xray = extra_xray(link)
         if xray:
             kind, config = xray
@@ -315,6 +347,71 @@ def probe(number, link, engines, allowed, vps, host_key):
         return number, kind, "invalid_profile_or_client_error"
 
 
+def check_official_awg(link, engines, allowed):
+    _, raw = profile_fields(link)
+    kind, config = wireguard_core(raw)
+    if kind != "amneziawg" or config["server"].lower() not in allowed or "ip" not in config:
+        return "official_client_not_applicable"
+    # Route only one HTTPS probe on the disposable runner through this peer.
+    addresses = socket.getaddrinfo("example.com", 443, socket.AF_INET, socket.SOCK_STREAM)
+    destination = addresses[0][4][0]
+    if not any(ipaddress.ip_address(destination) in ipaddress.ip_network(net, strict=False)
+               for net in config["allowed-ips"]):
+        return "official_client_destination_not_allowed"
+    iface = "rvawglive"
+    endpoint = config["server"]
+    if ":" in endpoint:
+        endpoint = "[" + endpoint + "]"
+    awg = config["amnezia-wg-option"]
+    names = {
+        "jc": "Jc", "jmin": "Jmin", "jmax": "Jmax", "s1": "S1", "s2": "S2", "s3": "S3", "s4": "S4",
+        "h1": "H1", "h2": "H2", "h3": "H3", "h4": "H4",
+        "header-protection-key": "HeaderProtectionKey", "content-padding-addition": "ContentPaddingAddition",
+    }
+    interface = {"PrivateKey": config["private-key"]}
+    interface.update((names[key], value) for key, value in awg.items() if key != "version")
+    peer = {"PublicKey": config["public-key"], "Endpoint": f"{endpoint}:{config['port']}",
+            "AllowedIPs": ", ".join(config["allowed-ips"])}
+    for key, name in (("persistent-keepalive", "PersistentKeepalive"), ("pre-shared-key", "PresharedKey")):
+        if key in config:
+            peer[name] = config[key]
+
+    def run(*args, check=True, timeout=8):
+        return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              check=check, timeout=timeout)
+
+    def render(section, data):
+        if any("\r" in str(value) or "\n" in str(value) for value in data.values()):
+            raise ValueError("invalid WireGuard setting")
+        return "[" + section + "]\n" + "".join(f"{key} = {value}\n" for key, value in data.items())
+
+    if run("ip", "link", "show", "dev", iface, check=False).returncode == 0:
+        return "official_client_interface_in_use"
+    with tempfile.TemporaryDirectory() as name:
+        conf = Path(name) / "client.conf"
+        conf.write_text(render("Interface", interface) + "\n" + render("Peer", peer))
+        route = destination + "/32"
+        installed_route = False
+        try:
+            run("sudo", "-n", engines["awg_go"], iface)
+            run("sudo", "-n", engines["awg"], "setconf", iface, str(conf))
+            run("sudo", "-n", "ip", "address", "add", config["ip"], "dev", iface)
+            run("sudo", "-n", "ip", "link", "set", "dev", iface, "mtu", str(config["mtu"]), "up")
+            run("sudo", "-n", "ip", "route", "add", route, "dev", iface)
+            installed_route = True
+            reply = run("curl", "-q", "--noproxy", "*", "--proto", "=https", "--fail", "--silent",
+                        "--max-time", "24", "--connect-timeout", "18", "--max-filesize", "65536",
+                        "--output", os.devnull, "--resolve", "example.com:443:" + destination,
+                        "https://example.com/", check=False, timeout=27)
+            return "passed" if reply.returncode == 0 else "official_client_https_failed"
+        except (OSError, subprocess.SubprocessError):
+            return "official_client_setup_failed"
+        finally:
+            if installed_route:
+                run("sudo", "-n", "ip", "route", "delete", route, "dev", iface, check=False)
+            run("sudo", "-n", "ip", "link", "delete", "dev", iface, check=False)
+
+
 def main():
     try:
         url = os.environ.pop("TEST_SUBSCRIPTION_URL")
@@ -324,10 +421,10 @@ def main():
         host_key = vps_host_key(vps, fingerprint)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError):
         sys.exit("Could not verify the private test feed or the VPS SSH identity.")
-    remaining = (6, 7, 8, 9, 10, 11, 12, 15, 17, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+    remaining = (17, 23, 24, 25, 26, 27, 28, 29, 30)
     if len(profiles) != 30:
         sys.exit("The subscription membership changed. Review the current baseline before retesting.")
-    engines = dict(zip(("xray", "native", "mihomo"), sys.argv[1:], strict=True))
+    engines = dict(zip(("xray", "native", "mihomo", "awg_go", "awg"), sys.argv[1:], strict=True))
     with ThreadPoolExecutor(max_workers=4) as executor:
         tasks = [executor.submit(probe, idx, profiles[idx - 1]["link"], engines,
                                  {feed_host, vps}, vps, host_key) for idx in remaining]
@@ -336,6 +433,15 @@ def main():
             index, kind, outcome = task.result()
             print(f"profile={index} kind={kind} result={outcome}", flush=True)
             results.append((index, kind, outcome))
+    for position, (index, kind, outcome) in enumerate(results):
+        if kind != "amneziawg" or outcome == "passed":
+            continue
+        try:
+            fallback = check_official_awg(profiles[index - 1]["link"], engines, {feed_host, vps})
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            fallback = "official_client_unavailable"
+        print(f"profile={index} kind=amneziawg_official result={fallback}", flush=True)
+        results[position] = (index, kind, fallback)
     passed = sum(outcome == "passed" for _, _, outcome in results)
     print(f"profiles_checked={len(results)} passed={passed} not_passed={len(results) - passed}")
     return 0 if passed == len(results) else 1

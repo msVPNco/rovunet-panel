@@ -39,8 +39,13 @@ jobs:
             https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/xray-linux-amd64
           fetch_pinned rovunet-mihomo.gz 9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb \
             https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
+          fetch_pinned rovunet-amneziawg-go 61b9a9d0507dbb66e70726aa34650f4b57b17f5da15d13befb89a93517573cf0 \
+            https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/amneziawg-go-linux-amd64
+          fetch_pinned rovunet-awg 89dc389597d24fea788eeed5b15ea8337c15019ddf47cb8e2f2415fcbe19af67 \
+            https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/awg-linux-amd64
           gzip -dc "$RUNNER_TEMP/rovunet-mihomo.gz" > "$RUNNER_TEMP/rovunet-mihomo"
-          chmod 0700 "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-mihomo"
+          chmod 0700 "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-mihomo" \
+            "$RUNNER_TEMP/rovunet-amneziawg-go" "$RUNNER_TEMP/rovunet-awg"
           cd client-source/windows/transports
           python3 - <<'PY'
           from pathlib import Path
@@ -56,11 +61,12 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends dnsutils
           fi
-      - name: Verify live traffic on the remaining 20 test-account profiles
+      - name: Diagnose the nine unresolved test-account profiles
         env:
           TEST_SUBSCRIPTION_URL: ${{ secrets.ROVUNET_US_TEST_SUBSCRIPTION_URL }}
           TEST_VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
           TEST_SSH_FINGERPRINT: ${{ secrets.ROVUNET_US_SSH_HOST_FINGERPRINT }}
         run: |
           python3 scripts/vps-us-remaining-check.py \
-            "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-native" "$RUNNER_TEMP/rovunet-mihomo"
+            "$RUNNER_TEMP/rovunet-xray" "$RUNNER_TEMP/rovunet-native" "$RUNNER_TEMP/rovunet-mihomo" \
+            "$RUNNER_TEMP/rovunet-amneziawg-go" "$RUNNER_TEMP/rovunet-awg"
