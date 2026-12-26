@@ -1,0 +1,41 @@
+name: Check US VPS SSH
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check-ssh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check port 22 and verify the Ed25519 host fingerprint
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
+          VPS_HOST_FINGERPRINT: ${{ secrets.ROVUNET_US_SSH_HOST_FINGERPRINT }}
+        run: |
+          if [[ ! "$VPS_HOST" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ||
+                ! "$VPS_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
+            echo "::error::Set the US VPS IPv4 address and trusted Ed25519 host fingerprint in Actions secrets."
+            exit 1
+          fi
+
+          host_key=$(mktemp)
+          trap 'rm -f -- "$host_key"' EXIT
+
+          if ! timeout 12s ssh-keyscan -p 22 -T 6 -t ed25519 "$VPS_HOST" >"$host_key" 2>/dev/null ||
+             [[ ! -s "$host_key" ]]; then
+            echo "::error::The GitHub runner could not obtain the VPS Ed25519 host key on port 22."
+            exit 1
+          fi
+
+          actual_fingerprint=$(ssh-keygen -E sha256 -lf "$host_key" | awk '{print $2}')
+          if [[ "$actual_fingerprint" != "$VPS_HOST_FINGERPRINT" ]]; then
+            echo "::error::The VPS presented an unexpected SSH host key."
+            exit 1
+          fi
+
+          echo "SSH port 22 responded with the expected Ed25519 host key."
