@@ -22,7 +22,7 @@ jobs:
           curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --max-time 60 --output "$client" \
             'https://github.com/msVPNco/rovunet-panel/releases/download/v2.3.1/xray-linux-amd64'
-          printf '%s  %s\n' 'a4b245ad9b0b44a4ce2d6db3356705361a6512c82be053a182eefec' "$client" | sha256sum --strict --check
+          printf '%s  %s\n' 'a4b245ad9b0b44a4ce2d6db3356705361a6512c82be16edf62be053a182eefec' "$client" | sha256sum --strict --check
           chmod 0700 "$client"
       - name: Read the private test subscription and verify live tunnel traffic
         shell: bash
