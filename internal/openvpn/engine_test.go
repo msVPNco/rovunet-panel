@@ -63,17 +63,17 @@ func TestOpenVPNEngineCertificates(t *testing.T) {
 		{"server-cert-as-client", server, "unsuitable certificate purpose"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runEngineCase(t, engine, ca.CertificatePEM(), server, tc.client, crl, tc.want, false)
+			runEngineCase(t, engine, ca.CertificatePEM(), server, tc.client, crl, tc.want, false, "")
 		})
 	}
 	if os.Getenv("ROVUNET_TEST_OPENVPN_TUN") == "1" {
 		t.Run("bidirectional-tun", func(t *testing.T) {
-			runEngineCase(t, engine, ca.CertificatePEM(), server, valid, crl, "", true)
+			runEngineCase(t, engine, ca.CertificatePEM(), server, valid, crl, "", true, "")
 		})
 	}
 }
 
-func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Identity, crl []byte, want string, tunnel bool) {
+func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Identity, crl []byte, want string, tunnel bool, verifyCommand string) {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
@@ -113,9 +113,13 @@ func runEngineCase(t *testing.T, engine string, caPEM []byte, server, client Ide
 	}
 	const common = "ca ca.pem\ntls-crypt tls-crypt.key\ntls-version-min 1.2\n" +
 		"data-ciphers AES-256-GCM:AES-128-GCM\nallow-compression no\ndisable-dco\nverb 3\n"
+	hook := ""
+	if verifyCommand != "" {
+		hook = "script-security 2\nx509-track CN\ntls-verify " + fmt.Sprintf("%q\n", verifyCommand)
+	}
 	write("server.conf", []byte(serverDevice+common+"proto tcp-server\n"+
 		fmt.Sprintf("local %s\nport %d\n", address, port)+
-		"tls-server\ndh none\nremote-cert-tls client\ncert server.pem\nkey server-key.pem\ncrl-verify crl.pem\n"))
+		"tls-server\ndh none\nremote-cert-tls client\ncert server.pem\nkey server-key.pem\ncrl-verify crl.pem\n"+hook))
 	clientFile := "client.conf"
 	if tunnel {
 		controlKey, err := os.ReadFile(filepath.Join(dir, "tls-crypt.key"))

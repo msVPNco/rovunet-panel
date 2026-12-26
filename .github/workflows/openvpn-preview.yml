@@ -30,7 +30,9 @@ jobs:
           openvpn --version
       - name: Exercise local TLS establishment and certificate rejection
         run: |
+          go build -o "$RUNNER_TEMP/rovunet-openvpn-fixture" .
           export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
+          export ROVUNET_TEST_PANEL="$RUNNER_TEMP/rovunet-openvpn-fixture"
           go test -race -v -count=1 -timeout 4m ./internal/openvpn ./internal/protocols
       - name: Send traffic in both directions through isolated OpenVPN TUN interfaces
         run: |
