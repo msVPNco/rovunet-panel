@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,6 +76,72 @@ func savedSubscription(t *testing.T, user config.UserConfig, client string) subF
 		t.Fatal(err)
 	}
 	return feed
+}
+
+func TestSubscriptionKeepsNaiveVLESSAndAddsCloudflareVLESS(t *testing.T) {
+	isolatedSubscriptions(t)
+	cfg := subTestConfig()
+	user := cfg.Users[0]
+	secret := filepath.Join(t.TempDir(), "vless.secret")
+	if err := keys.GenerateVLESSSecret(secret); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tunnels = append(cfg.Tunnels, config.TunnelConfig{
+		Tag: "vless", Transport: config.TransportVLESS, Backend: config.BackendDirect,
+		Enabled: true, Domain: "cdn.example.com",
+		VLESS: &config.VLESSConfig{Front: "naive", TLS: true, CDN: true, Port: 2053, Path: "/naive", SecretFile: secret},
+	})
+	oldURL := SubscriptionURL(cfg, user)
+	if err := WriteSubscriptions(cfg, discardOutput{}); err != nil {
+		t.Fatal(err)
+	}
+	clients := []string{"android", "windows"}
+	before := make(map[string]subFeed)
+	for _, client := range clients {
+		before[client] = savedSubscription(t, user, client)
+	}
+	cfg.Tunnels = append(cfg.Tunnels, config.TunnelConfig{
+		Tag: "vless-cdn", Transport: config.TransportVLESS, Backend: config.BackendDirect,
+		Enabled: true, Domain: "ws-cdn.example.com",
+		VLESS: &config.VLESSConfig{TLS: true, CDN: true, Port: 2083, Path: "/cdn", SecretFile: secret},
+	})
+
+	if err := WriteSubscriptions(cfg, discardOutput{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range clients {
+		feed := savedSubscription(t, user, client)
+		links := make(map[string]string)
+		for _, item := range feed.Items {
+			links[item.ID] = item.Link
+		}
+		for _, item := range before[client].Items {
+			if links[item.ID] != item.Link {
+				t.Fatalf("%s changed the existing profile %s", client, item.ID)
+			}
+		}
+		for _, want := range []struct{ id, host, port string }{
+			{"vless", "n.example.com", "443"},
+			{"vless-cdn", "ws-cdn.example.com", "2083"},
+		} {
+			link := links[want.id]
+			payload, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(link, "rovunet://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := strings.Split(string(payload), "|")
+			if len(fields) != clientcfg.TotalFieldsV33 ||
+				fields[clientcfg.FDomain] != want.host ||
+				fields[clientcfg.FCdnIP] != want.host ||
+				fields[clientcfg.FCdnPort] != want.port ||
+				fields[clientcfg.FVlessSecurity] != "tls" {
+				t.Fatalf("%s %s did not advertise %s:%s over TLS", client, want.id, want.host, want.port)
+			}
+		}
+	}
+	if SubscriptionURL(cfg, user) != oldURL {
+		t.Fatal("adding the CDN profile changed the subscription URL")
+	}
 }
 
 func twentyProfileSubscriptionFixture(t *testing.T) (*config.Config, string) {

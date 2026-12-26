@@ -200,7 +200,7 @@ func printVLESSSetup(out actions.OutputWriter, cfg *config.Config, t *config.Tun
 	out.Print("")
 	if f := cfg.VLESSFront(t); f != nil {
 		out.Info(fmt.Sprintf("VLESS is served by NaiveProxy on %s:%d with its Let's Encrypt certificate", f.Domain, f.Naive.Port))
-		out.Print("    DNS        : " + f.Domain + " stays DNS only (grey cloud); " + t.Domain + " is no longer needed")
+		out.Print("    DNS        : VLESS clients use " + f.Domain + " (DNS only, grey cloud)")
 		out.Print("    Wrong paths and probes see the decoy website, like any other HTTPS site")
 		return
 	}
@@ -208,7 +208,7 @@ func printVLESSSetup(out actions.OutputWriter, cfg *config.Config, t *config.Tun
 		out.Info("Cloudflare setup for " + t.Domain + ":")
 		out.Print("    DNS        : A record " + t.Domain + " → this server's IP, Proxy status: Proxied (orange cloud)")
 		if v.TLS {
-			out.Print("    SSL/TLS    : encryption mode Full (Flexible breaks it; Full (strict) rejects the self-signed origin cert)")
+			out.Print("    SSL/TLS    : Full accepts the default self-signed origin certificate. Full (strict) requires a trusted origin certificate for this hostname.")
 		} else {
 			out.Print("    SSL/TLS    : clients connect over plain HTTP on port " + strconv.Itoa(v.Port) + "; this is weaker than TLS")
 		}

@@ -30,7 +30,7 @@ const (
 	// and all managed protocol cores.
 	ProfileFull Profile = "full"
 	// ProfileFast is the smallest setup that still gives a usable account:
-	// NaiveProxy, one DNS tunnel, VLESS behind the CDN and one REALITY core.
+	// NaiveProxy, one DNS tunnel, VLESS on NaiveProxy and one REALITY core.
 	ProfileFast Profile = "fast"
 	// ProfileDNS installs only the DNS-tunnelling transports.
 	ProfileDNS Profile = "dns"
@@ -66,9 +66,8 @@ type Plan struct {
 	Profile    Profile
 	BaseDomain string
 
-	// Domains maps a transport and backend to its hostname. DNS tunnels and
-	// the CDN front get a derived subdomain; NaiveProxy uses the base domain
-	// and self-signed transports have none.
+	// Domains maps transports and backends to installer hostnames. A VLESS
+	// tunnel served by NaiveProxy uses the NaiveProxy hostname in client links.
 	Domains map[string]string
 
 	Tunnels []Tunnel
@@ -267,7 +266,6 @@ func chooseBaseDomain(out actions.OutputWriter, args map[string]string) (string,
 		out.Print("  Every hostname is derived from one domain, for example:")
 		out.Print("    ns.example.com   A  → this server")
 		out.Print("    t.example.com    NS → ns.example.com")
-		out.Print("    cdn.example.com  A  → this server, proxied by Cloudflare")
 		var err error
 		domain, err = prompt.String("Base domain (e.g. example.com)", "")
 		if err != nil {
@@ -369,6 +367,7 @@ func printReview(plan *Plan, out actions.OutputWriter, cfg *config.Config) {
 		out.Print("    Cores   : all managed protocol cores")
 	}
 	out.Print("    Hostnames:")
+	naiveDomain := plan.DomainForTransport(config.TransportNaive)
 	for _, t := range plan.Tunnels {
 		for _, b := range t.Backends {
 			host := plan.Domains[domainKey(t.Transport, b)]
@@ -376,7 +375,9 @@ func printReview(plan *Plan, out actions.OutputWriter, cfg *config.Config) {
 			if len(t.Backends) > 1 {
 				role = t.Transport + "/" + b
 			}
-			if host == "" {
+			if t.Transport == config.TransportVLESS && naiveDomain != "" {
+				host = naiveDomain + " (via NaiveProxy)"
+			} else if host == "" {
 				host = "(no domain)"
 			}
 			out.Print(fmt.Sprintf("      %-16s %s", role, host))

@@ -36,28 +36,34 @@ func TestRecordsFromPlanDNS(t *testing.T) {
 	}
 }
 
-// TestRecordsFromPlanFull: the certificate host is grey, the CDN front is
-// orange, and StunTLS has no record at all.
-func TestRecordsFromPlanFull(t *testing.T) {
-	plan := &Plan{
-		Tunnels: profileTunnels(ProfileFull),
-		Domains: deriveDomains("example.com", profileTunnels(ProfileFull)),
+func TestRecordsFromPlanWithNaiveFront(t *testing.T) {
+	for _, profile := range []Profile{ProfileFull, ProfileFast} {
+		t.Run(string(profile), func(t *testing.T) {
+			tunnels := profileTunnels(profile)
+			plan := &Plan{Tunnels: tunnels, Domains: deriveDomains("example.com", tunnels)}
+			byName := map[string]Record{}
+			for _, r := range RecordsFromPlan(plan, "203.0.113.10") {
+				byName[r.Kind+" "+r.Name] = r
+				if r.Proxied || strings.Contains(r.Name, "stuntls") {
+					t.Errorf("unexpected record %#v", r)
+				}
+			}
+			if r := byName["A example.com"]; r.Value != "203.0.113.10" || r.Proxied {
+				t.Errorf("certificate host record = %#v, want DNS only", r)
+			}
+			if _, ok := byName["A cdn.example.com"]; ok {
+				t.Error("VLESS on NaiveProxy must not request a second DNS record")
+			}
+		})
 	}
-	byName := map[string]Record{}
-	for _, r := range RecordsFromPlan(plan, "203.0.113.10") {
-		byName[string(r.Kind)+" "+r.Name] = r
-	}
-	if r := byName["A example.com"]; r.Proxied || r.Note == "" {
-		t.Errorf("certificate host record = %#v, want not proxied", r)
-	}
-	if r := byName["A cdn.example.com"]; !r.Proxied {
-		t.Errorf("CDN record = %#v, want proxied", r)
-	}
-	// stuntls has no domain, so no record may mention it
-	for key := range byName {
-		if strings.Contains(key, "stuntls") {
-			t.Errorf("unexpected record %q", key)
-		}
+}
+
+func TestRecordsFromPlanWithStandaloneVLESS(t *testing.T) {
+	tunnels := []Tunnel{{Transport: config.TransportVLESS, Backends: []string{config.BackendDirect}}}
+	plan := &Plan{Tunnels: tunnels, Domains: deriveDomains("example.com", tunnels)}
+	records := RecordsFromPlan(plan, "203.0.113.10")
+	if len(records) != 1 || records[0].Name != "cdn.example.com" || !records[0].Proxied {
+		t.Fatalf("records = %#v, want the proxied VLESS A record", records)
 	}
 }
 
@@ -72,6 +78,18 @@ func TestRecordsFromConfigSkipsFrontedVLESS(t *testing.T) {
 	records := RecordsFromConfig(cfg, "203.0.113.10")
 	if len(records) != 1 || records[0].Name != "example.com" || records[0].Proxied {
 		t.Fatalf("records = %#v, want only the certificate host", records)
+	}
+}
+
+func TestRecordsFromConfigUsesStandaloneVLESSProxyMode(t *testing.T) {
+	cfg := &config.Config{Tunnels: []config.TunnelConfig{
+		{Transport: config.TransportVLESS, Domain: "direct.example.com", VLESS: &config.VLESSConfig{}},
+		{Transport: config.TransportVLESS, Domain: "cdn.example.com", VLESS: &config.VLESSConfig{CDN: true}},
+	}}
+	records := RecordsFromConfig(cfg, "203.0.113.10")
+	if len(records) != 2 || records[0].Name != "cdn.example.com" || !records[0].Proxied ||
+		records[1].Name != "direct.example.com" || records[1].Proxied {
+		t.Fatalf("records = %#v, want proxied CDN and DNS-only direct VLESS", records)
 	}
 }
 

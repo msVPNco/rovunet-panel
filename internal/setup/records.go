@@ -27,6 +27,7 @@ type Record struct {
 type hostPair struct {
 	transport string
 	domain    string
+	proxied   bool
 }
 
 // RecordsFromPlan builds the record list for a plan that has not been
@@ -36,10 +37,14 @@ func RecordsFromPlan(plan *Plan, serverIP string) []Record {
 		return nil
 	}
 	var pairs []hostPair
+	naiveDomain := plan.DomainForTransport(config.TransportNaive)
 	for _, t := range plan.Tunnels {
+		if t.Transport == config.TransportVLESS && naiveDomain != "" {
+			continue // the installer serves VLESS on the NaiveProxy hostname
+		}
 		for _, b := range t.Backends {
 			if d := plan.Domains[domainKey(t.Transport, b)]; d != "" {
-				pairs = append(pairs, hostPair{transport: t.Transport, domain: d})
+				pairs = append(pairs, hostPair{transport: t.Transport, domain: d, proxied: t.Transport == config.TransportVLESS})
 			}
 		}
 	}
@@ -60,17 +65,17 @@ func RecordsFromConfig(cfg *config.Config, serverIP string) []Record {
 		}
 		// A VLESS tunnel carried by NaiveProxy uses that proxy's certificate
 		// and hostname; it has no record of its own.
-		if t.Transport == config.TransportVLESS && t.VLESS.Fronted() {
+		if t.Transport == config.TransportVLESS && (t.VLESS == nil || t.VLESS.Fronted()) {
 			continue
 		}
-		pairs = append(pairs, hostPair{transport: t.Transport, domain: t.Domain})
+		pairs = append(pairs, hostPair{transport: t.Transport, domain: t.Domain, proxied: t.VLESS != nil && t.VLESS.CDN})
 	}
 	return buildRecords(pairs, serverIP)
 }
 
 // buildRecords turns tunnel hostnames into the smallest correct record set:
 // one A record per delegation point, one NS record per DNS tunnel, and the
-// HTTPS hostnames for the certificate and the CDN front.
+// HTTPS hostnames for NaiveProxy and standalone VLESS.
 func buildRecords(pairs []hostPair, serverIP string) []Record {
 	var out []Record
 	seen := make(map[string]bool)
@@ -92,7 +97,11 @@ func buildRecords(pairs []hostPair, serverIP string) []Record {
 		case config.TransportNaive:
 			add(Record{Kind: "A", Name: p.domain, Value: serverIP, Note: "certificate host — DNS only (grey cloud)"})
 		case config.TransportVLESS:
-			add(Record{Kind: "A", Name: p.domain, Value: serverIP, Proxied: true, Note: "CDN front — Proxied (orange cloud)"})
+			note := "standalone VLESS — DNS only (grey cloud)"
+			if p.proxied {
+				note = "VLESS CDN — Proxied (orange cloud)"
+			}
+			add(Record{Kind: "A", Name: p.domain, Value: serverIP, Proxied: p.proxied, Note: note})
 		}
 	}
 	// The A record comes first because every NS record points at it.
@@ -108,15 +117,16 @@ func buildRecords(pairs []hostPair, serverIP string) []Record {
 	return out
 }
 
-// RenderDNSPlan is the Cloudflare card: the record table plus the five steps
-// that are easy to get wrong.
+// RenderDNSPlan is the Cloudflare record table and delegation instructions.
 func RenderDNSPlan(records []Record) string {
 	var b strings.Builder
 	b.WriteString("  DNS records required\n")
 	b.WriteString("  ─────────────────────────────────────────────────────────────\n")
 	fmt.Fprintf(&b, "  %-4s %-30s %-28s %s\n", "TYPE", "NAME", "VALUE", "PROXY")
+	hasNS := false
 	for _, r := range records {
 		proxy := "-"
+		hasNS = hasNS || r.Kind == "NS"
 		if r.Kind == "A" {
 			if r.Proxied {
 				proxy = "Proxied (orange)"
@@ -127,14 +137,11 @@ func RenderDNSPlan(records []Record) string {
 		fmt.Fprintf(&b, "  %-4s %-30s %-28s %s\n", r.Kind, r.Name, valueOrServer(r.Value), proxy)
 	}
 	b.WriteString("  ─────────────────────────────────────────────────────────────\n")
-	b.WriteString("  In Cloudflare → DNS → Records:\n")
-	b.WriteString("    1. Create the A record for \"ns\" first; every NS record points at it.\n")
-	b.WriteString("    2. Create each NS record with the full name as written, not just the label.\n")
-	b.WriteString("    3. Keep the A record and every NS record grey (DNS only).\n")
-	b.WriteString("       A proxied record answers from Cloudflare, so the tunnel never reaches this server.\n")
-	b.WriteString("    4. Keep the certificate host grey too; Caddy cannot finish HTTP-01 behind the proxy.\n")
-	b.WriteString("    5. Only the CDN front is orange (Proxied).\n")
-	b.WriteString("  NS changes wait for the record's TTL; re-run \"rovunet dns-plan\" to check.\n")
+	b.WriteString("  In Cloudflare → DNS → Records, use the proxy status shown for each A record.\n")
+	if hasNS {
+		b.WriteString("  Create each delegation target's A record first and keep it DNS only.\n")
+		b.WriteString("  Create the NS records using the full names in the table.\n")
+	}
 	return b.String()
 }
 

@@ -62,6 +62,10 @@
 | **پشت Cloudflare** | کلاینت به IP کلودفلر وصل می‌شود و IP سرور پنهان می‌ماند | وقتی IP سرور مسدود است |
 | **مستقیم** | پورت خودش با گواهی خودامضا | آزمایش |
 
+در نصب‌های ⁦`full`⁩ و ⁦`fast`⁩، VLESS و NaïveProxy از دامنهٔ NaïveProxy روی ۴۴۳ استفاده می‌کنند. روشن‌کردن ابر نارنجی برای ⁦`cdn.example.com`⁩ به‌تنهایی پروفایل CDN به اشتراک اضافه نمی‌کند.
+
+برای داشتن هر دو مسیر در اشتراک، VLESS پشت Cloudflare را با برچسب جدا، زیردامنهٔ آزاد و پورت آزاد بسازید. ممکن است نسخه‌های قبلی نام ⁦`cdn.example.com`⁩ و پورت ۲۰۵۳ را در تنظیم VLESS پیش‌فرض رزرو کرده باشند. نمونهٔ زیر از زیردامنه و پورت دیگری استفاده می‌کند. در سرورهایی که حسابِ فعال با سهمیهٔ SQLite دارند، VLESS این نسخه به Caddy روی loopback نیاز دارد و تونل CDN مستقل پشتیبانی نمی‌شود.
+
 </div>
 
 ```bash
@@ -70,18 +74,20 @@ sudo rovunet tunnel add --transport vless --tag myvless --domain example.com --c
 sudo rovunet tunnel edit --tag myvless --front myproxy      # "-" undoes it
 
 # Behind Cloudflare
-sudo rovunet tunnel add --transport vless --tag myvless-cf --domain cdn.example.com --cdn yes --listen-port 2053
-sudo rovunet tunnel edit --tag myvless-cf --cdn-address 104.16.0.1   # clean Cloudflare IP, "-" resets
+sudo rovunet tunnel add --transport vless --tag vless-cdn \
+  --domain ws-cdn.example.com --cdn yes --tls yes --listen-port 2083
 ```
 
 <div dir="rtl">
 
-تنظیمات Cloudflare برای نام Proxied:
+در Cloudflare این تنظیم‌ها را بررسی کنید.
 
-۱. DNS: ⁦`A cdn.example.com → SERVER_IP`⁩ با حالت **Proxied** (ابر نارنجی).  
-۲. SSL/TLS › Overview: **Full**. حالت Flexible کار نمی‌کند و Full (strict) گواهی خودامضای سرور را نمی‌پذیرد.  
-۳. Network: گزینهٔ **WebSockets** روشن باشد.  
-۴. پورت: Cloudflare فقط روی 443، 2053، 2083، 2087، 2096 و 8443 پروکسی HTTPS می‌کند؛ وقتی NaïveProxy روی ۴۴۳ است، 2053 را بگیرید.
+- رکورد ⁦`A ws-cdn.example.com → SERVER_IP`⁩ را روی **Proxied** (ابر نارنجی) بگذارید. دامنهٔ NaïveProxy روی **DNS only** می‌ماند.
+- حالت **Full** گواهی خودامضای پیش‌فرض پنل را می‌پذیرد. برای **Full (strict)** روی این زیردامنه گواهی معتبر میزبان یا Cloudflare Origin CA لازم است.
+- گزینهٔ **WebSockets** از بخش Network روشن باشد.
+- یکی از پورت‌های آزاد ۴۴۳، ۲۰۵۳، ۲۰۸۳، ۲۰۸۷، ۲۰۹۶ یا ۸۴۴۳ را برای HTTPS انتخاب کنید و دسترسی Cloudflare به آن پورت را در فایروال VPS بررسی کنید.
+
+پس از ساخت، همان اشتراک را در اپ به‌روزرسانی کنید. در کانفیگ ⁦`vless-cdn`⁩ باید نشانی اتصال، Host وب‌سوکت و SNI همان زیردامنهٔ پروکسی‌شده باشند، و مسیر VLESS پیش‌فرض همچنان از دامنهٔ NaïveProxy استفاده می‌کند. ⁦`sudo rovunet dns-plan`⁩ حالت موردنیاز رکوردها را از تنظیم پنل می‌خواند.
 
 کانفیگ‌ها برای هر کاربر جدا هستند: ⁦`sudo rovunet tunnel share myvless --user alice⁦`⁩ یک لینک ⁦`⁩rovunet://⁦`⁩ برای اپ Rovunet و یک لینک استاندارد ⁦`⁩vless://⁦`⁩ برای v2rayNG، Hiddify، NekoBox و کلاینت‌های مشابه چاپ می‌کند. لینک‌های پشت Naïve به ⁦`⁩allowInsecure`⁩ نیازی ندارند؛ کلاینت‌های Xray از اوت ۲۰۲۶ این گزینه را نمی‌پذیرند. فرگمنت SNI در هر دو نوع لینک خاموش است و در اپ قابل روشن کردن است.
 

@@ -177,7 +177,7 @@ func RenderCheck(results []CheckResult) (string, bool) {
 	b.WriteString("  ──────────────────────────────────────────────────────────────\n")
 	fmt.Fprintf(&b, "  %d of %d records are ready.\n", ready, len(results))
 	if !allOK {
-		b.WriteString("  Create the missing ones in Cloudflare (DNS only for A/NS), then check again:\n")
+		b.WriteString("  Create the missing records using the proxy status from the DNS plan:\n")
 		b.WriteString("    sudo rovunet dns-plan          show the exact table\n")
 		b.WriteString("    sudo rovunet install --wait 300  re-check while DNS propagates\n")
 	}

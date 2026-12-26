@@ -385,15 +385,14 @@ func handleSystemInstall(ctx *actions.Context) error {
 			continue
 		}
 
-		// VLESS behind Cloudflare: only the domain is asked for; the rest is
-		// the usual setup, so the user has working links when install ends.
+		// VLESS gets a standalone endpoint when no NaiveProxy front is created.
 		if selectedTransport == config.TransportVLESS {
 			hint, def := "cdn.example.com", ""
 			if knownParent != "" {
 				hint, def = "cdn."+knownParent, "cdn."+knownParent
 			}
 			if containsTransport(transports, config.TransportNaive) {
-				out.Info("VLESS will be served by NaiveProxy on 443 with a real certificate; this hostname is only a Cloudflare fallback")
+				out.Info("VLESS will use the NaiveProxy hostname when both tunnels are created. Check the final DNS plan for the required records.")
 			} else {
 				out.Info("The hostname needs an A record to this server, proxied by Cloudflare (orange cloud)")
 			}
@@ -1114,8 +1113,10 @@ func handleSystemInstall(ctx *actions.Context) error {
 	out.Print("  ══════════════════════════════════════════════════════")
 	out.Print("")
 	out.Print("  Next steps:")
-	out.Print("    - Create the DNS records above in Cloudflare: A and NS = DNS only, cdn = Proxied")
-	out.Print("    - Check them again any time: sudo rovunet dns-plan")
+	if len(records) > 0 {
+		out.Print("    - Create the DNS records above using the proxy status shown for each record")
+		out.Print("    - Show the current DNS plan: sudo rovunet dns-plan")
+	}
 	out.Print("    - Import the rovunet:// or standard vless:// config into Rovunet")
 	out.Print("    - Add more tunnels: sudo rovunet tunnel add")
 	out.Print("    - Add more users:   sudo rovunet users")

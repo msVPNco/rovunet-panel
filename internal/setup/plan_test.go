@@ -25,8 +25,8 @@ func TestDeriveDomains(t *testing.T) {
 	}
 }
 
-// TestFullProfileHostnames: the full profile also covers the base-domain
-// NaiveProxy certificate and the CDN front.
+// TestFullProfileHostnames covers the NaiveProxy hostname and the standalone
+// VLESS hostname kept in case no NaiveProxy tunnel is created.
 func TestFullProfileHostnames(t *testing.T) {
 	plan := &Plan{
 		BaseDomain: "example.net",
