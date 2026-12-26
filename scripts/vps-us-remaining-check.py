@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
+import uuid
 
 base = runpy.run_path(str(Path(__file__).with_name("vps-us-subscription-check.py")))
 NATIVE = {
@@ -330,9 +331,11 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as executor:
         tasks = [executor.submit(probe, idx, profiles[idx - 1]["link"], engines,
                                  {feed_host, vps}, vps, host_key) for idx in remaining]
-        results = [task.result() for task in tasks]
-    for index, kind, outcome in results:
-        print(f"profile={index} kind={kind} result={outcome}")
+        results = []
+        for task in tasks:
+            index, kind, outcome = task.result()
+            print(f"profile={index} kind={kind} result={outcome}", flush=True)
+            results.append((index, kind, outcome))
     passed = sum(outcome == "passed" for _, _, outcome in results)
     print(f"profiles_checked={len(results)} passed={passed} not_passed={len(results) - passed}")
     return 0 if passed == len(results) else 1
