@@ -7,11 +7,11 @@ permissions: {}
 
 jobs:
   check-ssh:
-    if: github.ref == 'refs/heads/ops/vps-us-actions-login'
+    if: github.ref == 'refs/heads/ops/vps-us-actions-panel-status'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Verify the VPS host key and test the restricted SSH login
+      - name: Verify the VPS host key and check the installed panel
         shell: bash
         env:
           VPS_HOST: ${{ secrets.ROVUNET_US_SSH_HOST }}
@@ -51,18 +51,33 @@ jobs:
             exit 1
           fi
 
-          # An unrestricted account would execute the explicit failing command.
           if ! reply=$(timeout 20s ssh -F /dev/null -p 22 -T -l rovunet-gh-check \
                 -o BatchMode=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 \
                 -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -o IdentityAgent=none \
                 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
                 -o UserKnownHostsFile="$host_key" -o GlobalKnownHostsFile=/dev/null \
-                -o ClearAllForwardings=yes -i "$identity" "$VPS_HOST" 'exit 93' 2>/dev/null); then
-            echo "::error::SSH did not complete successfully with the dedicated account and pinned host key."
+                -o ClearAllForwardings=yes -i "$identity" "$VPS_HOST" rovunet-panel-check 2>/dev/null); then
+            echo "::error::The restricted account could not run the read-only panel status command."
             exit 1
           fi
-          if [[ "$reply" != rovunet-github-ssh-ok ]]; then
-            echo "::error::The restricted SSH account did not return the expected fixed response."
+
+          expected=(
+            '^arch=[A-Za-z0-9_]{1,24}$'
+            '^panel_sha256=([0-9a-f]{64}|unavailable)$'
+            '^panel_version=(rovunet v[0-9][A-Za-z0-9.+-]*( \([0-9a-f]{7,40}\))?|unavailable)$'
+            '^services_total=([0-9]+|unavailable)$'
+            '^services_active=([0-9]+|unavailable)$'
+            '^services_failed=([0-9]+|unavailable)$'
+          )
+          mapfile -t lines <<<"$reply"
+          if [[ "${#lines[@]}" != "${#expected[@]}" ]]; then
+            echo "::error::Unexpected status response from the restricted account."
             exit 1
           fi
-          echo "Restricted SSH login and forced command verified."
+          for index in "${!expected[@]}"; do
+            if [[ ! "${lines[index]}" =~ ${expected[index]} ]]; then
+              echo "::error::Unexpected status field from the restricted account."
+              exit 1
+            fi
+          done
+          printf '%s\n' "${lines[@]}"
