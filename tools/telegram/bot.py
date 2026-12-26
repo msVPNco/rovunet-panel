@@ -83,30 +83,52 @@ def report(s, version=1):
              'limit_reached': 'اتمام حجم', 'hold': 'معلق',
              'archived': 'بایگانی‌شده'}[s['account_status']]
     limit = s['limit_bytes']
-    expiry = date(s['expires_at']) if s['expires_at'] is not None else 'ثبت نشده'
+    expiry_at = s['expires_at']
+    pending = None
     if version == 2:
         limit_kind = s['limit_kind']
-        quota = amount(limit) if limit_kind == 'finite' else {'unknown': 'نامشخص',
-                                                               'unlimited': 'بدون سقف'}[limit_kind]
-        if s['expiry_kind'] == 'unknown':
-            expiry = 'نامشخص'
+        if limit_kind == 'finite':
+            quota = amount(limit)
+            if limit == 0:
+                raise ValueError('invalid finite limit')
+        else:
+            if limit is not None:
+                raise ValueError('inconsistent limit')
+            quota = {'unknown': 'نامشخص', 'unlimited': 'بدون سقف'}[limit_kind]
+        if s['expiry_kind'] == 'at':
+            expiry = date(expiry_at)
+        else:
+            if expiry_at is not None:
+                raise ValueError('inconsistent expiry')
+            expiry = {'none': 'بدون تاریخ انقضا', 'unknown': 'نامشخص'}[s['expiry_kind']]
+        metering = {
+            ('partial', 'accounted_lower_bound'): 'partial',
+            ('not_metered', 'none'): 'not_metered',
+            ('unavailable', 'unknown'): 'unavailable',
+        }[(s['coverage'], s['measurement'])]
         used = s['confirmed_bytes']
-        # Schema 2 publishes confirmed usage as a lower bound. Pending
-        # traffic and incomplete coverage preclude a balance.
-        metering = 'partial' if s['measurement'] == 'accounted_lower_bound' else 'unavailable'
+        pending = s['pending_bytes']
     else:
         quota = amount(limit) if limit is not None else 'بدون سقف'
+        expiry = date(expiry_at) if expiry_at is not None else 'ثبت نشده'
         used = s['used_bytes']
         metering = s['metering_status']
     lines = ['وضعیت در زمان گزارش: ' + state,
              'انقضا: ' + expiry,
              'سقف: ' + quota]
     if used is not None and metering in ('partial', 'complete'):
-        lines.append('مصرف ثبت‌شده: ' + amount(used))
+        label = 'مصرف تأییدشده: ' if version == 2 else 'مصرف ثبت‌شده: '
+        lines.append(label + amount(used))
         if metering == 'partial':
+            if pending is not None:
+                pending_amount = amount(pending)
+                if pending > 0:
+                    lines.append('در انتظار ثبت نهایی: ' + pending_amount)
             lines.append('مصرف ناقص است. مانده قطعی نیست.')
         elif limit is not None:
             lines.append('مانده در گزارش: ' + amount(max(0, limit - used)))
+    elif metering == 'not_metered':
+        lines.append('مصرف این حساب اندازه‌گیری نمی‌شود.')
     else:
         lines.append('مصرف نامشخص است.')
     if s.get('sampled_at'):

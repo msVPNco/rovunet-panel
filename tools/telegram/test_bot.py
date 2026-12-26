@@ -45,17 +45,40 @@ class TestBot(unittest.TestCase):
         cfg = dict(CFG, users={'42': '/v2/sub/' + token + '.windows.json'})
         fetch.return_value = dict(version=2, account_status='hold', limit_kind='finite',
                                   expiry_kind='none', limit_bytes=3 << 30,
-                                  confirmed_bytes=1 << 30, pending_bytes=1 << 30,
-                                  measurement='accounted_lower_bound', expires_at=None,
+                                  confirmed_bytes=1 << 30, pending_bytes=1 << 29,
+                                  coverage='partial', measurement='accounted_lower_bound', expires_at=None,
                                   generated_at='2026-01-01T00:00:00Z')
         for uid, command in [(42, '/status'), (7, '/status 42')]:
             answer = bot.reply(cfg, message(uid, command))
             self.assertIn('معلق', answer)
-            self.assertIn('1.00 GiB', answer)
+            self.assertIn('مصرف تأییدشده: 1.00 GiB', answer)
+            self.assertIn('در انتظار ثبت نهایی: 0.50 GiB', answer)
+            self.assertIn('بدون تاریخ انقضا', answer)
             self.assertIn('مانده قطعی نیست', answer)
+            self.assertNotIn('مانده در گزارش', answer)
             fetch.assert_called_with(CFG['host'], '/v2/sub/' + token + '.status.json')
         fetch.return_value = STATUS
         self.assertEqual(bot.UNAVAILABLE, bot.reply(cfg, message(42, '/status')))
+
+    def test_v2_unmetered_and_unavailable_are_distinct(self):
+        unmetered = dict(version=2, account_status='active', limit_kind='unlimited',
+                         limit_bytes=None, expiry_kind='none', expires_at=None,
+                         confirmed_bytes=None, pending_bytes=None, coverage='not_metered',
+                         measurement='none', generated_at=STATUS['generated_at'])
+        answer = bot.report(unmetered, 2)
+        self.assertIn('بدون سقف', answer)
+        self.assertIn('بدون تاریخ انقضا', answer)
+        self.assertIn('اندازه‌گیری نمی‌شود', answer)
+        unavailable = dict(unmetered, account_status='hold', expiry_kind='unknown',
+                           coverage='unavailable', measurement='unknown', limit_kind='unknown')
+        answer = bot.report(unavailable, 2)
+        self.assertIn('مصرف نامشخص است', answer)
+        self.assertIn('انقضا: نامشخص', answer)
+        self.assertNotIn('اندازه‌گیری نمی‌شود', answer)
+        with self.assertRaises((ValueError, KeyError)):
+            bot.report(dict(unmetered, expiry_kind='none', expires_at=STATUS['generated_at']), 2)
+        with self.assertRaises((ValueError, KeyError)):
+            bot.report(dict(unmetered, coverage='unavailable'), 2)
 
     def test_subscription_binding_rejects_external_urls_and_queries(self):
         for path in ('https://external.invalid/sub/' + 'a' * 32 + '.json',
