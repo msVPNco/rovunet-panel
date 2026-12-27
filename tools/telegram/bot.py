@@ -11,6 +11,12 @@ import time
 UNAVAILABLE = "گزارش در دسترس نیست. کمی بعد دوباره امتحان کنید."
 HELP = ("روونت | /status وضعیت، مصرف و انقضا\n/id شناسه برای اتصال حساب\n"
         "شناسه را به پشتیبانی بدهید. هرگز لینک اشتراک یا رمز را اینجا نفرستید.")
+STATUS_BUTTON = '📊 وضعیت و مصرف'
+ID_BUTTON = '🆔 شناسه من'
+ADMIN_BUTTON = '👤 مدیریت'
+USERS_BUTTON = '📋 حساب‌ها'
+BUTTONS = {STATUS_BUTTON: '/status', ID_BUTTON: '/id', ADMIN_BUTTON: '/admin', USERS_BUTTON: '/users'}
+PAGE_SIZE = 8
 SUBSCRIPTION = re.compile(r'(?P<prefix>/(?:v2/)?sub/)(?P<token>[0-9a-f]{32})(?:\.windows)?\.json')
 
 
@@ -39,6 +45,8 @@ def config(path):
     if not re.fullmatch(r'[0-9]+:[\w-]+', c['bot'], re.ASCII):
         raise ValueError
     if not re.fullmatch(r'[A-Za-z0-9.-]+', c['host']):
+        raise ValueError
+    if type(c.get('port', 443)) is not int or not 1 <= c.get('port', 443) <= 65535:
         raise ValueError
     if not isinstance(c['users'], dict) or not isinstance(c['admins'], list):
         raise ValueError
@@ -144,19 +152,59 @@ def report(s, version=1):
     return '\n'.join(lines + ['گزارش: ' + date(s['generated_at'])])
 
 
+def command(msg):
+    text = msg.get('text')
+    value = text.strip() if isinstance(text, str) else ''
+    return BUTTONS.get(value, value)
+
+
+def users_page(c, cmd):
+    match = re.fullmatch(r'/users(?: ([1-9][0-9]{0,8}))?', cmd)
+    if not match:
+        return None
+    ids = sorted(c['users'], key=int)
+    page = int(match.group(1) or 1)
+    pages = max(1, (len(ids) + PAGE_SIZE - 1) // PAGE_SIZE)
+    start = (page - 1) * PAGE_SIZE
+    return page, pages, ids[start:start + PAGE_SIZE]
+
+
+def keyboard(c, msg):
+    rows = [[STATUS_BUTTON, ID_BUTTON]]
+    if str(msg['from']['id']) in c['admins']:
+        rows.append([ADMIN_BUTTON, USERS_BUTTON])
+        listing = users_page(c, command(msg))
+        if listing:
+            page, pages, ids = listing
+            rows.extend([f'/status {uid}'] for uid in ids)
+            nav = [f'/users {n}' for n in (page - 1, page + 1) if 1 <= n <= pages]
+            if nav:
+                rows.append(nav)
+    return dict(keyboard=rows, resize_keyboard=True)
+
+
 def reply(c, msg):
     user = msg.get('from', {})
     chat = msg.get('chat', {})
-    if (chat.get('type') != 'private' or not user.get('id') or user.get('is_bot')
-            or user['id'] != chat.get('id') or 'forward_origin' in msg):
+    if (chat.get('type') != 'private' or type(user.get('id')) is not int or user['id'] <= 0
+            or user.get('is_bot') or user['id'] != chat.get('id')
+            or any(key in msg for key in ('forward_origin', 'forward_from', 'sender_chat', 'via_bot'))):
         return None
     uid = str(user['id'])
     admin = uid in c['admins']
-    cmd = msg.get('text', '').strip()
+    cmd = command(msg)
     if cmd == '/id':
         return uid
     if admin and cmd == '/admin':
-        return f"حساب‌های متصل: {len(c['users'])}\n/status 123 برای بررسی شناسهٔ تلگرام 123"
+        return (f"حساب‌های متصل به بات: {len(c['users'])}\n"
+                "/users فهرست حساب‌ها\n/status 123 بررسی شناسهٔ تلگرام 123")
+    listing = users_page(c, cmd) if admin else None
+    if listing:
+        page, pages, ids = listing
+        if not ids:
+            return 'در این صفحه حسابی نیست. /users'
+        return '\n'.join([f'حساب‌های متصل به بات، صفحهٔ {page} از {pages}',
+                          *(f'/status {account}' for account in ids)])
     if admin and re.fullmatch('/status [1-9][0-9]{0,15}', cmd):
         uid = cmd.split()[1]
     elif cmd != '/status':
@@ -166,7 +214,13 @@ def reply(c, msg):
         return 'حساب متصل نیست. برای اتصال /id را بزنید و با پشتیبانی تماس بگیرید.'
     try:
         _, path, version = subscription(binding)
-        return report(request(c['host'], path), version)
+        origin = c['host']
+        if c.get('port', 443) != 443:
+            origin += ':' + str(c['port'])
+        summary = report(request(origin, path), version)
+        if admin and cmd != '/status':
+            return f'شناسهٔ تلگرام {uid}\n' + summary
+        return summary
     except Exception:
         return UNAVAILABLE
 
@@ -190,7 +244,7 @@ def run(c):
                 if answer:
                     try:
                         api(c, 'sendMessage', chat_id=msg['chat']['id'], text=answer,
-                            protect_content=True)
+                            protect_content=True, reply_markup=keyboard(c, msg))
                     except HTTPStatusError as err:
                         if err.status not in (400, 403):
                             raise

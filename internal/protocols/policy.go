@@ -34,9 +34,8 @@ func IsTrustTunnel(protocol string) bool {
 }
 
 func Allowed(protocol string, trafficLimited, expires bool) bool {
-	// No reviewed panel OpenVPN server lifecycle or strict per-account
-	// metering adapter is implemented. Do not let a future raw protocol
-	// label enter provisioning/export before these capabilities are proved.
+	// Managed OpenVPN uses a separate private file, and has no strict quota
+	// adapter. Never send a raw OpenVPN profile through an automatic feed.
 	switch protocol {
 	case "openvpn", "openvpn-tcp", "openvpn-udp":
 		return false

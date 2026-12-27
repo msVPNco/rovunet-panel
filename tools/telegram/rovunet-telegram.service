@@ -1,0 +1,19 @@
+[Unit]
+Description=Rovunet Telegram subscription reports
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=rovunet-bot
+Group=rovunet-bot
+ExecStart=/usr/bin/python3 -I /opt/rovunet-telegram/bot.py /etc/rovunet-telegram/bot.json
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

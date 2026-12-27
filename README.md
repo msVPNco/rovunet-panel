@@ -1,5 +1,11 @@
 # Rovunet Panel 2
 
+## Development preview after 2.3.1
+
+Use `rovunet users --action routes --username alice` to inspect eligible subscription IDs without printing links or passwords. The inventory distinguishes Naive-fronted VLESS from a standalone Cloudflare configuration. It does not check live CDN reachability.
+
+[OpenVPN TCP preview](docs/fa/openvpn.md) adds private file issuance and revocation for unrestricted local accounts only. The [Telegram companion](docs/fa/telegram.md) provides separate read-only customer and admin controls. Free donations still share 50 GiB per donation without a time limit and require a separately configured trusted publisher. No service is enabled automatically.
+
 ## Patch 2.0.2
 
 The existing shared `/sub/TOKEN.trust.json` companion is served for Slipstream SOCKS and SSH. Use the normal panel Update so the active Caddy configuration is regenerated; replacing only the executable does not update the route. Existing subscription URLs, identities and recorded usage remain in place. No v2 opt-in, session API or automatic pin rotation is added.

@@ -92,6 +92,16 @@ func buildFeed(cfg *config.Config, u config.UserConfig) ([]byte, error) {
 }
 
 func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) ([]byte, error) {
+	items, err := feedItems(cfg, u, client)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return json.MarshalIndent(subFeed{Version: 1, Name: u.Username, Items: items}, "", "  ")
+}
+
+// Use the very same inventory, including secondary addresses, in the
+// operator's redacted preview and the actual feed renderer.
+func feedItems(cfg *config.Config, u config.UserConfig, client string) ([]subItem, error) {
 	if e := cfg.ValidateAddressIdentities(); e != nil {
 		return nil, e
 	}
@@ -109,7 +119,7 @@ func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) 
 	if len(items) > 1000 {
 		return nil, errors.New("subscription exceeds the strict v1 reader's 1000-item limit; reduce extra addresses; previous feed retained")
 	}
-	return json.MarshalIndent(subFeed{Version: 1, Name: u.Username, Items: items}, "", "  ")
+	return items, nil
 }
 
 // WriteSubscriptions brings the subscription files in line with the users:

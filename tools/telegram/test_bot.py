@@ -115,6 +115,43 @@ class TestBot(unittest.TestCase):
         self.assertEqual(42, telegram.call_args_list[2].kwargs['chat_id'])
         self.assertEqual(12, telegram.call_args_list[3].kwargs['offset'])
 
+    @patch('bot.request', return_value=STATUS)
+    def test_admin_pages_and_customer_keyboard(self, fetch):
+        users = {str(n): f'{n:032x}' for n in range(100, 111)}
+        cfg = dict(CFG, users=users, port=8443)
+        uid = '110'
+        for text in (bot.ADMIN_BUTTON, bot.USERS_BUTTON, '/users 2', '/status 110'):
+            msg = message(100, text)
+            self.assertNotIn(uid, bot.reply(cfg, msg))
+            self.assertNotIn(bot.ADMIN_BUTTON, str(bot.keyboard(cfg, msg)))
+        first = message(7, bot.USERS_BUTTON)
+        second = message(7, '/users 2')
+        self.assertIn('/users 2', str(bot.keyboard(cfg, first)))
+        self.assertNotIn(uid, bot.reply(cfg, first))
+        self.assertIn('/status ' + uid, bot.reply(cfg, second))
+        self.assertNotIn(users[uid], bot.reply(cfg, second))
+        self.assertIn('/users 1', str(bot.keyboard(cfg, second)))
+        self.assertNotIn(uid, bot.reply(cfg, message(7, '/users 999')))
+        fetch.assert_not_called()
+        report = bot.reply(cfg, message(7, '/status 110'))
+        self.assertIn(uid, report)
+        self.assertNotIn(users[uid], report)
+        fetch.assert_called_once_with('example.invalid:8443', '/sub/' + users[uid] + '.status.json')
+        self.assertEqual('100', bot.reply(cfg, message(100, bot.ID_BUTTON)))
+        self.assertIn('فعال', bot.reply(cfg, message(100, bot.STATUS_BUTTON)))
+
+    @patch('bot.request')
+    def test_untrusted_messages_and_invalid_port(self, fetch):
+        for key in ('forward_origin', 'forward_from', 'sender_chat', 'via_bot'):
+            self.assertIsNone(bot.reply(CFG, dict(message(7, '/status 42'), **{key: {}})))
+        fetch.assert_not_called()
+        for port in (False, 0, '443', 65536):
+            with tempfile.NamedTemporaryFile('w') as f:
+                json.dump(dict(CFG, port=port), f)
+                f.flush()
+                with self.assertRaises(ValueError):
+                    bot.config(f.name)
+
     def test_config(self):
         with tempfile.NamedTemporaryFile('w') as f:
             json.dump(CFG, f)

@@ -10,7 +10,7 @@ import (
 
 var panelPrincipal = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-var errPanelClientDenied = errors.New("OpenVPN preview account is not eligible")
+var errPanelClientDenied = errors.New("OpenVPN requires a current local account without a quota, expiry, donation or hold")
 
 // IssuePanelClient binds the certificate to the persisted account and period.
 // The preview accepts only accounts that require neither metering nor expiry enforcement.
@@ -35,6 +35,16 @@ func VerifyPanelClient(configPath, name string) error {
 	if err != nil || cfg.RecoverySealed {
 		return errPanelClientDenied
 	}
+	if eligibleAccount(cfg, name) == nil || cfg.VerifyCurrentSnapshot() != nil {
+		return errPanelClientDenied
+	}
+	return nil
+}
+
+func eligibleAccount(cfg *config.Config, name string) *config.UserConfig {
+	if cfg.RecoverySealed || !panelPrincipal.MatchString(name) {
+		return nil
+	}
 	accountID, periodID := name[:32], name[32:]
 	var account *config.UserConfig
 	for i := range cfg.Users {
@@ -43,7 +53,7 @@ func VerifyPanelClient(configPath, name string) error {
 			continue
 		}
 		if account != nil {
-			return errPanelClientDenied
+			return nil
 		}
 		account = candidate
 	}
@@ -51,15 +61,12 @@ func VerifyPanelClient(configPath, name string) error {
 		account.QuotaGB != 0 || account.ExpiresAt != "" || account.Donation || account.SQLiteMeter != nil ||
 		account.FederationGrant != "" || account.SharedLegacyOperation != "" || cfg.HasCarryHold(account.Username) ||
 		config.FiniteUpgradePending(cfg.Path(), account.Username) || config.LegacyPartitionOnHold(cfg.Path(), account.Username) {
-		return errPanelClientDenied
+		return nil
 	}
 	for _, archived := range cfg.Archived {
 		if archived.AccountID == accountID && archived.PeriodID == periodID {
-			return errPanelClientDenied
+			return nil
 		}
 	}
-	if err := cfg.VerifyCurrentSnapshot(); err != nil {
-		return errPanelClientDenied
-	}
-	return nil
+	return account
 }
