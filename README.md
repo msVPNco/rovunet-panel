@@ -60,6 +60,8 @@ Shadowsocks and Trojan without Flow are deprecated by the pinned Xray and retain
 
 ## Accounts, usage and existing links
 
+Finite-account migration checks both the standard and Windows status files before reporting success. An active account also needs both downloads and its trust document. If quota storage is unavailable, restore access to the original ledger and rerun `rovunet finite-accounting-migrate`. Keep the pending migration receipt and the database intact.
+
 New accounts use a shared durable SQLite budget. Finite native/bridge paths reserve traffic before forwarding it. Time expiry also prevents future access and retires existing access through the relevant engine policy. Historical incomplete counters remain explicitly incomplete; missing usage is never invented as zero or presented as an exact remaining balance.
 
 Traffic units use base 1024: **25 GB = 25,600 MB = 26,843,545,600 bytes**. Applications must not display 26.84 decimal GB for a 25 GB binary quota. Counts depend on installed components and account eligibility; adding extra public IP addresses can multiply address-specific profiles.

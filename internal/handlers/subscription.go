@@ -281,44 +281,44 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 			return
 		}
 	}
-	status := func(u config.UserConfig, reason string, in statusInput, suffix string) {
+	in := newStatusInput(cfg, time.Now())
+	status := func(u config.UserConfig, reason string) {
 		if u.SubToken == "" {
 			return
 		}
-		name := u.SubToken + suffix + statusSuffix
+		// Both clients must see one reading, even if traffic is in flight.
 		st := buildStatus(in, u, reason)
 		if u.SQLiteMeter != nil && st.UsedBytes == nil && st.Metering != meteringNone {
 			return
 		}
-		keep[name] = true
-		body, err := statusBody(st, filepath.Join(dir, name))
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+		for _, suffix := range []string{"", ".windows"} {
+			name := u.SubToken + suffix + statusSuffix
+			body, err := statusBody(st, filepath.Join(dir, name))
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				return
 			}
-			return
+			write(name, body)
 		}
-		write(name, body)
 	}
-	in := newStatusInput(cfg, time.Now())
 	for _, u := range cfg.Users {
 		if u.SharedLegacyOperation!=""{continue}
-		status(u, "", in, "")
-		status(u, "", in, ".windows")
+		status(u, "")
 	}
 	// A stopped user keeps the status file, so the app can say why, but not
 	// the subscription: those configs no longer work.
 	for _, a := range cfg.Archived {
 		if cfg.GetUser(a.Username) == nil {
-			status(a.UserConfig, a.Reason, in, "")
-			status(a.UserConfig, a.Reason, in, ".windows")
+			status(a.UserConfig, a.Reason)
 		}
 	}
 	for _, u := range cfg.Users {
 		// Keep existing trust, never regenerate the four shared resources
 		// as static per-node files.
 		if u.SharedLegacyOperation!=""{keep[u.SubToken+trustSuffix]=true;continue}
-		if !rotationEligible(cfg, u) {
+		if !keep[u.SubToken+statusSuffix] || !rotationEligible(cfg, u) {
 			continue
 		}
 		trust, e := buildSubscriptionTrust(cfg, u)

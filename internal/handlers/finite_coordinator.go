@@ -250,7 +250,7 @@ func MigrateFiniteAccounting(cfg *config.Config, out actions.OutputWriter) error
 	if e = finiteBarrier("started"); e != nil {
 		return e
 	}
-	if e = WriteSubscriptions(cfg, out); e != nil {
+	if e = publishFiniteSubscriptions(cfg, plan.Users, out); e != nil {
 		return e
 	}
 	for _, unit := range plan.Active {
