@@ -11,11 +11,16 @@
 
 ## فرمان‌های محیط آزمایش
 
+پیش از صدور فایل، در منوی Users گزینهٔ `OpenVPN TCP preview: check service, TUN and credentials` را انتخاب کنید یا `rovunet openvpn status` را اجرا کنید. به انتخاب حساب نیازی نیست. حتی قبل از راه‌اندازی، موجود بودن برنامه و دستگاه TUN و وضعیت محلی واحد systemd گزارش می‌شود. وضعیت `unknown` یعنی وضعیت سرویس از systemd قابل تشخیص نبوده است. وضعیت `active` به‌تنهایی دسترسی از اینترنت یا عبور ترافیک را تضمین نمی‌کند.
+
+پنل پیش از صدور یا جایگزینی پروفایل و پیش از اجرای سرویس، گواهی سرور را با مرجع همان نصب، نام، کاربرد، اعتبار زمانی و کلید متناظر می‌سنجد و قالب کلید کنترل را بررسی می‌کند. اگر بررسی موفق نشد، فایل مشتری را نگه دارید و ساعت میزبان و مجموعهٔ فایل‌های مرجع را بررسی کنید. ساخت مجدد CA، اعتماد پروفایل‌های قبلی را از بین می‌برد.
+
 در محیط آماده، یک بار از منوی Users گزینهٔ OpenVPN TCP preview و سپس initialize endpoint را انتخاب کنید یا با فرمان پایین میزبان و پورت را تعیین کنید. اجرای دوباره نباید CA را بازنویسی کند.
 
 ```sh
 rovunet openvpn init --host vpn.example.org --port 1194
 rovunet openvpn endpoint
+rovunet openvpn status
 rovunet users --action routes --username alice
 rovunet users --action openvpn-issue --username alice
 ```

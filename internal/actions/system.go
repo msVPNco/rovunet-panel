@@ -53,6 +53,7 @@ func init() {
 				{Value: "list", Label: "List users"},
 				{Value: "routes", Label: "Subscription routes by user (no passwords)"},
 				{Value: "openvpn-setup", Label: "OpenVPN TCP preview: initialize endpoint and private CA"},
+				{Value: "openvpn-status", Label: "OpenVPN TCP preview: check service, TUN and credentials"},
 				{Value: "openvpn-issue", Label: "OpenVPN TCP preview: issue or replace a private .ovpn"},
 				{Value: "openvpn-revoke", Label: "OpenVPN TCP preview: revoke a private .ovpn"},
 				{Value: "configs", Label: "Show all configs (every tunnel and user)"},

@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import bot
 
 CFG = dict(bot='123:fake', host='example.invalid', users={'42': 'a'*32}, admins=['7'])
@@ -17,6 +17,33 @@ def message(uid, text):
 
 
 class TestBot(unittest.TestCase):
+    def test_backoff_honors_telegram_retry_after_without_acknowledging(self):
+        update = dict(update_id=312, message=message(42, '/id'))
+        with patch('bot.http.client.HTTPSConnection') as conn, patch('bot.time.sleep') as wait, \
+                contextlib.redirect_stderr(io.StringIO()) as log, self.assertRaises(KeyboardInterrupt):
+            batch = json.dumps({'ok': True, 'result': [update]}).encode()
+            limited = b'{"ok":false,"description":"private","parameters":{"retry_after":29}}'
+            conn.return_value.getresponse.side_effect = [
+                Mock(status=200, read=Mock(return_value=batch)),
+                Mock(status=429, read=Mock(return_value=limited)),
+                Mock(status=200, read=Mock(return_value=batch)),
+                Mock(status=200, read=Mock(return_value=b'{"ok":true,"result":{}}')),
+                KeyboardInterrupt(),
+            ]
+            bot.run(CFG)
+        wait.assert_called_once_with(29)
+        self.assertNotIn('private', log.getvalue())
+        calls = conn.return_value.request.call_args_list
+        self.assertEqual([0, 0, 313], [json.loads(c.args[2])['offset'] for c in calls if c.args[1].endswith('/getUpdates')])
+
+    def test_config_ambiguous_binding_rejected(self):
+        with tempfile.NamedTemporaryFile('w') as f:
+            f.write('{"bot":"123:fake","host":"example.invalid","admins":[],"users":{"42":"' +
+                    'a'*32 + '","42":"' + 'b'*32 + '"}}')
+            f.flush()
+            with self.assertRaises(ValueError):
+                bot.config(f.name)
+
     @patch('bot.request', return_value=STATUS)
     def test_permissions(self, fetch):
         m = message(42, '/status')

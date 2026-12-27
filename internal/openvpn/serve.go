@@ -68,10 +68,8 @@ func (s Store) Serve(ctx context.Context, engine, panel string, log io.Writer) e
 			return errors.New("unsafe OpenVPN verifier path")
 		}
 	}
-	for _, name := range []string{"ca.pem", "server.pem", "server.key", "tls-crypt.key"} {
-		if err := private(s.file(name), false); err != nil {
-			return err
-		}
+	if _, err = s.serverExpiry(time.Now()); err != nil {
+		return err
 	}
 	leases, err := os.MkdirTemp(s.Dir, ".admitted-")
 	if err != nil {

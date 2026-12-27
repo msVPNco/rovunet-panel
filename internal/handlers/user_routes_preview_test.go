@@ -71,3 +71,27 @@ func TestUserAccessMenu(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenVPNStatusDoesNotRequireUser(t *testing.T) {
+	a, _ := actions.Get(actions.SystemUsers)
+	found := false
+	for _, in := range a.Inputs {
+		if in.Key == "action" {
+			for _, opt := range in.Options {
+				if opt.Value == "openvpn-status" && strings.TrimSpace(opt.Label) != "" {
+					found = true
+				}
+			}
+		}
+		if in.Key == "username" {
+			for _, v := range in.DependsOnValues {
+				if v == "openvpn-status" {
+					t.Fatal("status must work without users")
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing read-only OpenVPN status")
+	}
+}

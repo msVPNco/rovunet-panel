@@ -2,6 +2,8 @@
 
 ## Development preview after 2.3.1
 
+Run `rovunet openvpn status` for local checks of the server credentials, executable, TUN device and managed service. Profile issuance aborts before replacing an existing file if the server identity is invalid. The Telegram bot honors rate limits and rejects duplicate account mappings. Link rotation can retry a refused first connection while HTTPS starts, within the original four-second request limit.
+
 Use `rovunet users --action routes --username alice` to inspect eligible subscription IDs without printing links or passwords. The inventory distinguishes Naive-fronted VLESS from a standalone Cloudflare configuration. It does not check live CDN reachability.
 
 [OpenVPN TCP preview](docs/fa/openvpn.md) adds private file issuance and revocation for unrestricted local accounts only. The [Telegram companion](docs/fa/telegram.md) provides separate read-only customer and admin controls. Free donations still share 50 GiB per donation without a time limit and require a separately configured trusted publisher. No service is enabled automatically.

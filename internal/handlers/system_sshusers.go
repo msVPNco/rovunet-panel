@@ -46,6 +46,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 			{Value: "list", Label: "List users & configs"},
 			{Value: "routes", Label: "Subscription routes by user (no passwords)"},
 			{Value: "openvpn-setup", Label: "OpenVPN TCP preview: initialize endpoint and private CA"},
+			{Value: "openvpn-status", Label: "OpenVPN TCP preview: check service, TUN and credentials"},
 			{Value: "openvpn-issue", Label: "OpenVPN TCP preview: issue or replace a private .ovpn"},
 			{Value: "openvpn-revoke", Label: "OpenVPN TCP preview: revoke a private .ovpn"},
 			{Value: "configs", Label: "Show all configs (every tunnel and user)"},
@@ -56,7 +57,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 	}
 
 	switch action {
-	case "routes", "openvpn-setup", "openvpn-issue", "openvpn-revoke":
+	case "routes", "openvpn-setup", "openvpn-status", "openvpn-issue", "openvpn-revoke":
 		if err := userAccessAction(cfg, out, action, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}

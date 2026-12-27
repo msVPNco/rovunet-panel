@@ -34,7 +34,14 @@ func init() {
 			if err != nil {
 				return err
 			}
-			return s.Serve(cmd.Context(), "/usr/sbin/openvpn", panel, os.Stderr)
+			return s.Serve(cmd.Context(), openvpn.EnginePath, panel, os.Stderr)
+		},
+	}, &cobra.Command{
+		Use: "status", Short: "Check local credentials, OpenVPN, TUN and the managed service", Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			for _, line := range s.LocalStatus(cmd.Context()) {
+				cmd.Println(line)
+			}
 		},
 	}, &cobra.Command{
 		Use: "endpoint", Short: "Show the configured endpoint, without keys", Args: cobra.NoArgs,

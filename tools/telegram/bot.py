@@ -21,9 +21,19 @@ SUBSCRIPTION = re.compile(r'(?P<prefix>/(?:v2/)?sub/)(?P<token>[0-9a-f]{32})(?:\
 
 
 class HTTPStatusError(ValueError):
-    def __init__(self, status):
+    def __init__(self, status, retry_after=None):
         super().__init__('HTTPS request rejected')
         self.status = status
+        self.retry_after = retry_after if status == 429 and type(retry_after) is int and 0 < retry_after <= 86400 else None
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON field')
+        result[key] = value
+    return result
 
 
 def subscription(binding):
@@ -41,7 +51,7 @@ def config(path):
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
             raise ValueError
-        c = json.load(f)
+        c = json.load(f, object_pairs_hook=unique_fields)
     if not re.fullmatch(r'[0-9]+:[\w-]+', c['bot'], re.ASCII):
         raise ValueError
     if not re.fullmatch(r'[A-Za-z0-9.-]+', c['host']):
@@ -69,12 +79,20 @@ def request(host, path, data=None):
             conn.request('POST', path, json.dumps(data), {'Content-Type': 'application/json'})
         res = conn.getresponse()
         if res.status != 200:
-            raise HTTPStatusError(res.status)
+            retry_after = None
+            if res.status == 429 and data is not None:
+                # Only consume the bounded delay from Telegram, never log its body.
+                try:
+                    error = json.loads(res.read(16385), object_pairs_hook=unique_fields)
+                    retry_after = error.get('parameters', {}).get('retry_after')
+                except (ValueError, AttributeError):
+                    pass
+            raise HTTPStatusError(res.status, retry_after)
         limit = 1048576 if data is not None else 16384
         raw = res.read(limit + 1)
         if len(raw) > limit:
             raise ValueError
-        return json.loads(raw)
+        return json.loads(raw, object_pairs_hook=unique_fields)
     finally:
         conn.close()
 
@@ -228,6 +246,8 @@ def reply(c, msg):
 def api(c, method, **data):
     result = request('api.telegram.org', '/bot' + c['bot'] + '/' + method, data)
     if not result['ok']:
+        if result.get('error_code') == 429:
+            raise HTTPStatusError(429, result.get('parameters', {}).get('retry_after'))
         raise ValueError
     return result['result']
 
@@ -252,6 +272,9 @@ def run(c):
                         print('Telegram rejected a reply.', file=sys.stderr)
                 # Polling with a higher offset acknowledges this update.
                 offset = update['update_id'] + 1
+        except HTTPStatusError as err:
+            print('Telegram request deferred. Retrying polling.', file=sys.stderr)
+            time.sleep(err.retry_after or 5)
         except Exception:
             print('Telegram request failed. Retrying polling.', file=sys.stderr)
             time.sleep(5)

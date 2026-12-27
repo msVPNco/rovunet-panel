@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,13 @@ import (
 )
 
 func userAccessAction(cfg *config.Config, out actions.OutputWriter, action, name string) error {
+	if action == "openvpn-status" {
+		store := openvpn.Store{Dir: openvpn.StateDir, Config: cfg.Path()}
+		for _, line := range store.LocalStatus(context.Background()) {
+			out.Info(line)
+		}
+		return nil
+	}
 	if action == "openvpn-setup" {
 		store := openvpn.Store{Dir: openvpn.StateDir, Config: cfg.Path()}
 		if ep, err := store.Endpoint(); err == nil {

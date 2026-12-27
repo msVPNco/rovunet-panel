@@ -180,11 +180,14 @@ func (s Store) Issue(username string) (string, error) {
 	if u == nil {
 		return "", errPanelClientDenied
 	}
+	now := time.Now().UTC()
+	if _, err = s.serverExpiry(now); err != nil {
+		return "", err
+	}
 	ca, err := s.authority()
 	if err != nil {
 		return "", err
 	}
-	now := time.Now().UTC()
 	start := now.Add(-5 * time.Minute)
 	if start.Before(ca.cert.NotBefore) {
 		start = ca.cert.NotBefore
