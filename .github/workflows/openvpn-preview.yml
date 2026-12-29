@@ -1,7 +1,7 @@
 name: OpenVPN engine preview
 on:
   push:
-    branches: ['feature/openvpn-integration']
+    branches: ['feature/openvpn-integration', 'feature/panel-service-integration']
   pull_request:
     paths:
       - 'internal/openvpn/**'
