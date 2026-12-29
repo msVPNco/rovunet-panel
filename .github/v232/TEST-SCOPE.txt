@@ -1,0 +1,18 @@
+Rovunet Panel v2.3.2 • pre-signing evidence at assembly
+Source: ab285681d87fd4a9c536891324fc3f0d0a049937
+Source workflows (all successful)
+https://github.com/msVPNco/rovunet-panel/actions/runs/52503435256
+https://github.com/msVPNco/rovunet-panel/actions/runs/52503435262
+https://github.com/msVPNco/rovunet-panel/actions/runs/52503435346
+https://github.com/msVPNco/rovunet-panel/actions/runs/52503435385
+Scope includes source unit and race checks, live country lookup, OpenVPN TLS and isolated
+bidirectional TUN, Telegram unit tests, shared quota, OpenSSH and systemd integration.
+These workflows tested the source and lab builds. The release binaries are separate
+Linux amd64 and arm64 builds with Go 1.27.5, version 2.3.2 and the full source SHA.
+Retained runtimes and accompanying sources were verified against signed v2.3.1.
+OpenVPN is a preview limited to eligible local unlimited accounts without expiration.
+The bot requires separate private installation and configuration. No live bot,
+production VPS, physical client, full recovery, independent key custody or upstream
+rebuild certification is claimed. Four production gates remain open at assembly.
+The detached production signature, final signed clean install and signed upgrade
+acceptance from v2.3.1 require separate evidence before publication.

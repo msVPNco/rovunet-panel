@@ -1,0 +1,69 @@
+name: Reproduce v2.3.2 and stage unsigned draft only
+on:
+  push:
+    branches: ['release-prepare/v2.3.2']
+    paths: ['.github/v232/**', '.github/workflows/stage-v232.yml']
+permissions:
+  contents: write
+concurrency: stage-panel-v232
+jobs:
+  prepare:
+    if: github.repository == 'msVPNco/rovunet-panel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      SOURCE: ab285681d87fd4a9c536891324fc3f0d0a049937
+      WORK: ${{ runner.temp }}/v232
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOENV: 'off'
+      CGO_ENABLED: '0'
+      GOAMD64: v1
+      GOARM64: v8.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: staging
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: source
+          ref: ${{ env.SOURCE }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: source/go.sum
+      - name: Fetch public signed baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp -r staging/.github/v232 "$WORK"
+          mkdir "$WORK/assets" "$WORK/signing"
+          gh release download v2.3.1 --repo msVPNco/rovunet-panel --dir "$WORK/base"
+      - name: Rebuild both platforms and verify every file against the pinned manifest
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(go env GOVERSION)" = go1.27.5
+          flags="-s -w -X github.com/msVPNco/rovunet-panel/internal/version.Version=2.3.2 -X github.com/msVPNco/rovunet-panel/internal/version.Commit=$SOURCE"
+          for arch in amd64 arm64; do
+            GOARCH="$arch" go build -mod=readonly -buildvcs=false -trimpath -ldflags "$flags" -o "$WORK/assets/rovunet-linux-$arch" .
+          done
+          /usr/bin/python3 -B "$WORK/stage.py" assemble
+          GOOS=windows GOARCH=amd64 go build -mod=readonly -buildvcs=false -trimpath -ldflags '-s -w' -o "$WORK/signing/signing-vault.exe" ./tools/signing-vault
+          cp scripts/panel-signing-vault.ps1 "$WORK/signing/"
+          cp "$WORK"/{CANDIDATE.json,RELEASE-MANIFEST.json,SIGN-CANDIDATE.ps1,README.txt,TEST-SCOPE.txt} "$WORK/signing/"
+          cd "$WORK/signing"
+          jq -r '.signing_files | to_entries[] | .value.sha256 + "  " + .key' CANDIDATE.json | sha256sum --check -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rovunet-v2.3.2-signing-unsigned
+          path: ${{ env.WORK }}/signing/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Add verified files to the existing draft without replacing any asset
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -B "$WORK/stage.py" upload
