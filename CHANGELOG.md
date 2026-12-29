@@ -2,6 +2,16 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.3.4
+
+Released [29 December 2026](https://github.com/msVPNco/rovunet-panel/releases/tag/v2.3.4) from [1092695](https://github.com/msVPNco/rovunet-panel/commit/1092695e7c0284419405a68bb1714d9b89c8d98c).
+
+- Install and update the OpenVPN TCP service, verify the tunnel and enable startup on supported hosts.
+- Add OpenVPN to eligible private subscriptions, label it with the server country, preserve valid credentials and respect explicit revocations.
+- Verify signed installation and upgrade from 2.3.3 on Linux AMD64 and ARM64. See [release evidence, network requirements and compatibility](docs/releases/v2.3.4.md).
+
+[History of the intervening releases](https://github.com/msVPNco/rovunet-panel/releases)
+
 ## v2.1.0
 
 Released **2026-11-22 (UTC)** as [v2.1.0](https://github.com/msVPNco/rovunet-panel/releases/tag/v2.1.0), from source [`eba8286f2aeb68792090332dd3f7a535ab95b99a`](https://github.com/msVPNco/rovunet-panel/commit/eba8286f2aeb68792090332dd3f7a535ab95b99a).
