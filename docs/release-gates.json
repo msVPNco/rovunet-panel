@@ -29,8 +29,8 @@
     }
   ],
   "bounded_functional_release": {
-    "tag": "v2.0.1",
-    "scope": "docs/releases/v2.0.1-scope.json",
-    "publication_requires": "Final signed exact-byte server acceptance; this is not full physical-client/off-site/provider certification."
+    "tag": "v2.3.2",
+    "scope": "docs/releases/v2.3.2-scope.json",
+    "publication_requires": "All checks in the owner-authorized functional scope, including final signed acceptance on both architectures. All four full qualification gates remain open."
   }
 }

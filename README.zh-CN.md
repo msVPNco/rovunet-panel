@@ -1,11 +1,15 @@
 # Rovunet Panel 2
 
+## 2.3.2 更新
+
+从 2.3.1 升级时，请选择 **Maintenance → Update**。在 Users 菜单中可以查看可用的订阅线路和 OpenVPN TCP 的状态。OpenVPN 预览功能和 Telegram 机器人需要单独配置。完整生产验证仍有四项待完成。
+
 ## 2.0.2 修复
 
 Slipstream SOCKS 和 SSH 现在支持共用的 `/sub/TOKEN.trust.json`。请使用面板正常更新，以同时重新生成正在使用的 Caddy 配置。旧订阅链接、账户标识和流量记录保持不变；不会自动启用 v2 或更换 pin。首个账户在协议引擎准备完成后创建。卸载涵盖定时器和 SSH 配置，并保留私有恢复备份；共享 bin 中只有所有权记录及哈希匹配的文件才会删除。
 
 
-[English — complete reference](README.md) · [فارسی](README.fa.md) · [Release notes](docs/releases/v2.0.2.md)
+[English — complete reference](README.md) · [فارسی](README.fa.md) · [Release notes](docs/releases/v2.3.2.md)
 
 完整安装配置 15 个核心及基础服务。无限制账户获得 30 个配置；仅限制时间的账户获得 29 个；限制流量的账户获得 6 个可计量路径。主协议组在前，全部 10 个 DNS 路径在最后；顺序并非实测速率排名。25 GB = 25,600 MB = 26,843,545,600 字节。正常更新保留订阅地址及已记录流量，在应用中刷新原订阅即可。未知流量不会按零处理。需要正确的域名、DNS 委派及云防火墙端口。组件遵循各自许可证；面板测试不保证每种应用或网络的兼容性。
 

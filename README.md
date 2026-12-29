@@ -1,6 +1,8 @@
 # Rovunet Panel 2
 
-## Development preview after 2.3.1
+## Panel 2.3.2
+
+Use **Maintenance → Update** from 2.3.1. See the [signed installation and upgrade checks](docs/releases/v2.3.2.md) and [four open qualification gates](docs/release-gates.json).
 
 Run `rovunet openvpn status` for local checks of the server credentials, executable, TUN device and managed service. Profile issuance aborts before replacing an existing file if the server identity is invalid. The Telegram bot honors rate limits and rejects duplicate account mappings. Link rotation can retry a refused first connection while HTTPS starts, within the original four-second request limit.
 
@@ -17,7 +19,7 @@ First-account setup follows runtime preparation and retries an occupied Linux us
 
 Self-hosted Linux access server with account management, signed updates, encrypted backups and multi-protocol subscriptions.
 
-[فارسی](README.fa.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/msVPNco/rovunet-panel/releases) · [Release notes](docs/releases/v2.0.2.md) · [License](LICENSE)
+[فارسی](README.fa.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/msVPNco/rovunet-panel/releases) · [Release notes](docs/releases/v2.3.2.md) · [License](LICENSE)
 
 ## Complete installation
 

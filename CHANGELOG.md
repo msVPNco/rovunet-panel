@@ -2,6 +2,13 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.3.2
+
+- Check local OpenVPN TCP prerequisites and server identity before profile issuance. Preview access is limited to unrestricted local accounts.
+- Show eligible routes per user, distinguish CDN configurations, retry rotation during HTTPS startup and validate both metered status files against a shared usage snapshot.
+- Respect Telegram retry intervals and reject duplicate bindings in the optional companion.
+- See [upgrade evidence and limits](docs/releases/v2.3.2.md) before updating from v2.3.1.
+
 ## v2.2.4
 
 - Export country labels for actual Mieru and TrustTunnel URI schemes, consistently in both Android and Windows feeds.

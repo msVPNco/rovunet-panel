@@ -57,8 +57,8 @@ jobs:
           python3 scripts/test-prepare-v2.2.3-release.py
           if test -f scripts/test-prepare-v2.2.4-release.py; then
             python3 scripts/test-prepare-v2.2.4-release.py
-            python3 scripts/check-functional-release.py --tag v2.2.4
           fi
+          python3 scripts/check-functional-release.py --tag "v$(make -s print-version)"
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet
@@ -109,7 +109,9 @@ jobs:
             ' ci-isolated "$go_bin" "$modcache" "$cache" "$suite"
           done
       - name: Build
-        run: make build-linux COMMIT="$GITHUB_SHA"
+        run: |
+          make build-linux COMMIT="$GITHUB_SHA"
+          test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
 
       - name: Isolated bootstrap, subscription containment and service restart
         run: |
