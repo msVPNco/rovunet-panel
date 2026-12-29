@@ -2,6 +2,12 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
+## v2.3.4
+
+- Provision OpenVPN TCP during installation and update, and add it to eligible private subscriptions without rotating valid client credentials or changing URLs.
+- Check listener and TUN readiness before enrollment. Persist unit enablement and reuse the configured endpoint on retry.
+- Apply IPv4 forwarding and NAT for the tunnel, preserve explicit revocations, and label OpenVPN routes with the server country.
+
 ## v2.3.2
 
 - Check local OpenVPN TCP prerequisites and server identity before profile issuance. Preview access is limited to unrestricted local accounts.

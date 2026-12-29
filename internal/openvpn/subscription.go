@@ -3,11 +3,15 @@ package openvpn
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/geocountry"
 )
 
 const SubscriptionID = "managed-openvpn-tcp"
@@ -52,7 +56,7 @@ func (s Store) SubscriptionLink(cfg *config.Config, u config.UserConfig) string 
 		return ""
 	}
 	raw, err := s.read(u.Username + ".ovpn")
-	if err != nil || !bytes.HasPrefix(raw, []byte(subscriptionPrefix)) || !validSubscription(cfg, u) {
+	if err != nil || !bytes.HasPrefix(raw, []byte(subscriptionPrefix)) || s.revoked(u) || !validSubscription(cfg, u) {
 		return ""
 	}
 	profile, ok := bytes.CutPrefix(raw, []byte(marker(cfg, u)))
@@ -68,26 +72,42 @@ func (s Store) SubscriptionLink(cfg *config.Config, u config.UserConfig) string 
 	if _, err = s.serverExpiry(now); err != nil {
 		return ""
 	}
+	leaf, err := s.canonicalProfile(profile)
+	if err != nil || leaf.Subject.CommonName != name || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return ""
+	}
+	// Only the display fragment may change when the server country is refreshed.
+	label := geocountry.Label(geocountry.Current(cfg.Path(), cfg.ServerID, now), "OpenVPN TCP")
+	return "ovpn://" + base64.StdEncoding.EncodeToString(profile) + "#" + url.PathEscape(label)
+}
+
+// canonicalProfile admits only the format this panel issues with the current
+// endpoint and control material. It never trusts a locally edited directive.
+func (s Store) canonicalProfile(profile []byte) (*x509.Certificate, error) {
 	ep, err := s.Endpoint()
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	ca, err := s.read("ca.pem")
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	control, err := s.read("tls-crypt.key")
 	if err != nil {
-		return ""
+		return nil, err
 	}
-	leaf := block(profile, "cert")
-	cert, err := singleCertificate(leaf)
-	if err != nil || cert.Subject.CommonName != name || now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-		return ""
+	leafPEM := block(profile, "cert")
+	leaf, err := singleCertificate(leafPEM)
+	if err != nil {
+		return nil, err
 	}
-	canonical, err := ClientProfile(ep.Host, ep.Port, serverName, ca, control, Identity{CertPEM: leaf, KeyPEM: block(profile, "key")})
+	issuer, err := singleCertificate(ca)
+	if err != nil || leaf.CheckSignatureFrom(issuer) != nil {
+		return nil, errors.New("invalid OpenVPN client issuer")
+	}
+	canonical, err := ClientProfile(ep.Host, ep.Port, serverName, ca, control, Identity{CertPEM: leafPEM, KeyPEM: block(profile, "key")})
 	if err != nil || !bytes.Equal(profile, canonical) {
-		return ""
+		return nil, errors.New("non-canonical OpenVPN profile")
 	}
-	return "ovpn://" + base64.StdEncoding.EncodeToString(canonical) + "#OpenVPN%20TCP"
+	return leaf, nil
 }

@@ -81,7 +81,7 @@ func handleSystemUpdate(ctx *actions.Context) error {
 		if err := WriteSubscriptions(cfg, out); err != nil {
 			return err
 		}
-		return finishInstallationAccounting(cfg, nil)
+		return finishUpdatedOpenVPN(cfg, out)
 	}
 	out.Info("Staging authenticated release " + newVersion + "...")
 	tmpPath, err := binary.Download(downloadURL, filepath.Dir(execPath))
@@ -133,7 +133,7 @@ func HandlePostUpdate(ctx *actions.Context) error {
 		if e := finishInstallationAccounting(cfg, nil); e != nil {
 			return e
 		}
-		return WriteSubscriptions(cfg, ctx.Output)
+		return automaticOpenVPN(cfg, ctx.Output)
 	}
 	if err := coreinstall.RefreshInstalledEngines(); err != nil {
 		return err
@@ -141,7 +141,7 @@ func HandlePostUpdate(ctx *actions.Context) error {
 	if err := runPostUpdate(ctx); err != nil {
 		return err
 	}
-	return finishInstallationAccounting(cfg, nil)
+	return finishUpdatedOpenVPN(cfg, ctx.Output)
 }
 
 // SQLite-backed installations still need the reviewed transport executable and
@@ -388,4 +388,11 @@ func runPostUpdate(ctx *actions.Context) error {
 		warn("Subscription refresh pending after compatibility migration: " + err.Error())
 	}
 	return errors.Join(problems...)
+}
+
+func finishUpdatedOpenVPN(cfg *config.Config, out actions.OutputWriter) error {
+	if err := finishInstallationAccounting(cfg, nil); err != nil {
+		return err
+	}
+	return automaticOpenVPN(cfg, out)
 }

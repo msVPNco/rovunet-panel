@@ -1049,6 +1049,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 	if err := finishInstallationAccounting(cfg, fresh); err != nil {
 		return err
 	}
+	if err := automaticOpenVPN(cfg, out); err != nil {
+		return err
+	}
 
 	if binary.OfflineDir == "" {
 		if err := EnsureGeoTimer(); err != nil {

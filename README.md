@@ -2,7 +2,7 @@
 
 ## 2.3.3 candidate (unreleased)
 
-See [account eligibility](docs/fa/access-233.md). Run `rovunet access-policy` for ceilings and `rovunet users --action routes --username alice` for provisioned IDs. The 31st route requires explicit private OpenVPN enrollment on an unrestricted local account. Android and desktop receive the same client identity. Public IPv4 egress requires separate setup.
+See [account eligibility](docs/fa/access-233.md). Run `rovunet access-policy` for ceilings and `rovunet users --action routes --username alice` for provisioned IDs. The 31st route is OpenVPN TCP. Installation and Maintenance > Update set up IPv4 egress and provision the existing private subscriptions of eligible unrestricted local accounts. Refresh that same subscription on Android or desktop. The two feeds share one client identity.
 
 ## Panel 2.3.2
 
@@ -12,7 +12,7 @@ Run `rovunet openvpn status` for local checks of the server credentials, executa
 
 Use `rovunet users --action routes --username alice` to inspect eligible subscription IDs without printing links or passwords. The inventory distinguishes Naive-fronted VLESS from a standalone Cloudflare configuration. It does not check live CDN reachability.
 
-[OpenVPN TCP preview](docs/fa/openvpn.md) adds private file issuance and revocation for unrestricted local accounts only. The [Telegram companion](docs/fa/telegram.md) provides separate read-only customer and admin controls. Free donations still share 50 GiB per donation without a time limit and require a separately configured trusted publisher. No service is enabled automatically.
+[OpenVPN TCP preview](docs/fa/openvpn.md) adds private file issuance and revocation for unrestricted local accounts only. The [Telegram companion](docs/fa/telegram.md) provides separate read-only customer and admin controls. Free donations still share 50 GiB per donation without a time limit and require a separately configured trusted publisher. Telegram and Free catalog publishing have separate setup.
 
 ## Patch 2.0.2
 

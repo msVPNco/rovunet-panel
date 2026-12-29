@@ -284,6 +284,12 @@ func handleSystemUsers(ctx *actions.Context) error {
 		if gb > 0 {
 			warnQuotaScope(cfg, out)
 		}
+		if err := automaticOpenVPN(cfg, out); err != nil {
+			out.Warning(err.Error())
+		}
+		if err := WriteSubscriptions(cfg, out); err != nil {
+			return fmt.Errorf("accounts saved; subscription publication pending: %w", err)
+		}
 		out.Success(fmt.Sprintf("Created %d users (%s)", len(created), limitSummary(newUser("", "", days, gb, time.Now()))))
 		out.Print("")
 		for _, c := range created {
@@ -549,6 +555,9 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 		if err := EnsureAdmittedTrustSetup(cfg, out); err != nil {
 			out.Warning("TrustTunnel setup pending: " + err.Error())
 		}
+	}
+	if err := automaticOpenVPN(cfg, out); err != nil {
+		out.Warning(err.Error())
 	}
 	if err := WriteSubscriptions(cfg, out); err != nil {
 		return fmt.Errorf("account saved; subscription publication pending (run subscriptions-refresh): %w", err)

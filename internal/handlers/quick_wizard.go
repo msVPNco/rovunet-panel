@@ -627,6 +627,9 @@ func handleQuickWizard(ctx *actions.Context) error {
 	if err := finishInstallationAccounting(cfg, fresh); err != nil {
 		return err
 	}
+	if err := automaticOpenVPN(cfg, out); err != nil {
+		return err
+	}
 	// ── Summary ────────────────────────────────────────────────
 	out.Print("")
 	out.Print("  ══════════════════════════════════════════════════════")

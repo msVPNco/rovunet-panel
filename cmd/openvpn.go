@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/signal"
@@ -12,9 +11,6 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"github.com/spf13/cobra"
 )
-
-//go:embed rovunet-openvpn-internet@.service
-var internetTemplate string
 
 func init() {
 	s := openvpn.Store{Dir: openvpn.StateDir, Config: config.DefaultConfigFile}
@@ -53,7 +49,7 @@ func init() {
 	}
 	online.Flags().StringVar(&wan, "interface", "", "Existing internet-facing network interface")
 	group.AddCommand(&cobra.Command{Use: "internet-unit", Short: "Print the optional systemd template for administrator review", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		_, err := fmt.Fprint(cmd.OutOrStdout(), internetTemplate)
+		_, err := fmt.Fprint(cmd.OutOrStdout(), openvpn.InternetTemplate)
 		return err
 	}}, online, setup, &cobra.Command{
 		Use: "serve", Short: "Supervise OpenVPN 2.6 on 10.77.0.0/24 (no firewall or NAT changes)", Args: cobra.NoArgs,

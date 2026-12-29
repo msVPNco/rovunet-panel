@@ -63,9 +63,6 @@ func InternetReady(wan string) error {
 	if e != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 		return errors.New("outbound interface is not up")
 	}
-	if b, e := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); e != nil || strings.TrimSpace(string(b)) != "1" {
-		return errors.New("existing host IPv4 forwarding required; review host policy first")
-	}
 	if _, err := net.InterfaceByName(internetDevice); err == nil {
 		return errors.New("OpenVPN interface already exists")
 	}
@@ -96,9 +93,18 @@ func (s Store) ServeInternet(ctx context.Context, engine, panel, wan string, log
 	if err = InternetReady(wan); err != nil {
 		return err
 	}
+	oldWAN, err := forwardingState(wan)
+	if err != nil {
+		return fmt.Errorf("read outbound IPv4 forwarding: %w", err)
+	}
 	rules, err := internetRules(wan)
 	if err != nil {
 		return err
+	}
+	if oldWAN == "0" {
+		// With input forwarding newly enabled on the WAN, keep unrelated
+		// traffic on that interface from gaining a forwarding path.
+		rules += fmt.Sprintf("add rule inet %s transit iifname \"%s\" oifname != \"%s\" drop\n", internetTable, wan, internetDevice)
 	}
 	if err = nft(rules); err != nil {
 		return err
@@ -106,6 +112,24 @@ func (s Store) ServeInternet(ctx context.Context, engine, panel, wan string, log
 	defer func() {
 		if cleanup := nft("delete table inet " + internetTable + "\n"); cleanup != nil {
 			err = errors.Join(err, cleanup)
+		}
+	}()
+	removeForwardingRules, err := allowTunnelForwarding(wan)
+	if err != nil {
+		return fmt.Errorf("allow OpenVPN traffic in host forwarding firewall: %w", err)
+	}
+	defer func() {
+		if cleanupErr := removeForwardingRules(); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	cleanup, err := setupTunnel(wan, oldWAN)
+	if err != nil {
+		return fmt.Errorf("prepare OpenVPN interface forwarding: %w", err)
+	}
+	defer func() {
+		if cleanupErr := cleanup(); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
 		}
 	}()
 	return s.serve(ctx, engine, panel, log, true)

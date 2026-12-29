@@ -111,6 +111,9 @@ func HandleCompleteSetup(ctx *actions.Context) error {
 	if err := finishInstallationAccounting(ctx.Config.(*config.Config), nil); err != nil {
 		return err
 	}
+	if err := automaticOpenVPN(ctx.Config.(*config.Config), ctx.Output); err != nil {
+		return err
+	}
 	return CompleteBootstrap()
 }
 
@@ -228,7 +231,7 @@ func ensureCompleteSetupLocked(cfg *config.Config, out actions.OutputWriter, pre
 			}
 			return crt, key, true
 		},
-		backup: setupBackup,
+		backup:     setupBackup,
 		trustReady: coreinstall.TrustAutomaticReady,
 		reality: func(o *coreplan.Options, avoid string) error {
 			if avoid != "" {

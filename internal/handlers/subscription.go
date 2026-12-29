@@ -222,6 +222,22 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 			return fmt.Errorf("save subscription tokens: %w", err)
 		}
 	}
+	// Run only after host setup committed and only within the publication lock.
+	// Publication remains atomic if enrollment of one account fails.
+	store := openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}
+	var enrollmentErr error
+	if _, err := store.AutomaticInterface(); err == nil {
+		for i := range cfg.Users {
+			u := &cfg.Users[i]
+			if openVPNDeliveryEligible(cfg, u) {
+				if err := store.AutoEnroll(cfg, *u); err != nil {
+					enrollmentErr = errors.Join(enrollmentErr, fmt.Errorf("OpenVPN enrollment for %s: %w", u.Username, err))
+				}
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		enrollmentErr = fmt.Errorf("OpenVPN automatic setup state: %w", err)
+	}
 	// Stage a complete copy; status revisions are continued from that copy.
 	root := transport.SubscriptionDir
 	stage, err := os.MkdirTemp(root, ".refresh-")
@@ -304,7 +320,7 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	if cfg.Path() == "" {
 		return errors.Join(renderErr, apply())
 	} // in-memory fixture
-	return errors.Join(renderErr, cfg.WithCurrentFile(apply))
+	return errors.Join(enrollmentErr, errors.Join(renderErr, cfg.WithCurrentFile(apply)))
 }
 
 // Only the root-run HTTPS front may read the optional private app leaf.

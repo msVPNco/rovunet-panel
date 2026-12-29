@@ -38,7 +38,7 @@ jobs:
         run: |
           unit="$RUNNER_TEMP/rovunet-openvpn-internet@.service"
           "$RUNNER_TEMP/rovunet-openvpn-fixture" openvpn internet-unit > "$unit"
-          cmp cmd/rovunet-openvpn-internet@.service "$unit"
+          cmp internal/openvpn/rovunet-openvpn-internet@.service "$unit"
           sudo unshare --mount --fork bash -euo pipefail -c '
             mount --make-rprivate /
             mount -t tmpfs tmpfs /usr/local/bin

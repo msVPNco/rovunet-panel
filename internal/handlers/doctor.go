@@ -13,6 +13,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/dnsrouter"
 	"github.com/msVPNco/rovunet-panel/internal/i18n"
+	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
 	"github.com/msVPNco/rovunet-panel/internal/setup"
 	"github.com/msVPNco/rovunet-panel/internal/status"
@@ -258,6 +259,23 @@ func handleSystemDoctor(ctx *actions.Context) error {
 	out := ctx.Output
 	now := time.Now()
 	checks := doctorChecks(cfg, status.Collect(cfg, now), defaultDoctorDeps(cfg))
+	for i := range cfg.Users {
+		if !openVPNDeliveryEligible(cfg, &cfg.Users[i]) {
+			continue
+		}
+		store := openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}
+		wan, stateErr := store.AutomaticInterface()
+		ep, endpointErr := store.Endpoint()
+		row := doctorCheck{Label: "OpenVPN", Detail: "setup or repair pending", Level: levelFail, Fix: "openvpn"}
+		if stateErr == nil && endpointErr == nil {
+			unit, err := readOpenVPNUnit(internetUnitPrefix + wan + ".service")
+			if err == nil && unit.active && openVPNListening(unit.pid, ep.Port) {
+				row = doctorCheck{Label: "OpenVPN", Detail: "TCP listener, TUN and NAT ready", Level: levelOK}
+			}
+		}
+		checks = append(checks, row)
+		break
+	}
 	text, _, _, _ := renderDoctor(checks)
 	out.Print("")
 	out.Print(text)
@@ -279,5 +297,10 @@ func handleSystemDoctor(ctx *actions.Context) error {
 		return nil
 	}
 	applyDoctorFixes(fixes, out)
+	for _, fix := range fixes {
+		if fix == "openvpn" {
+			return automaticOpenVPN(cfg, out)
+		}
+	}
 	return nil
 }

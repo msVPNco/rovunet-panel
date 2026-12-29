@@ -166,11 +166,34 @@ func (s Store) authority() (*Authority, error) {
 // The private copy of each .ovpn is the single source of authorization.
 // Replacing it atomically rotates the permitted leaf. Removing it revokes it.
 func (s Store) Issue(username string) (string, error) {
-	return s.issue(username, false)
+	return s.issueManually(username, false)
 }
 
 func (s Store) IssueSubscription(username string) (string, error) {
-	return s.issue(username, true)
+	return s.issueManually(username, true)
+}
+
+func (s Store) issueManually(username string, enroll bool) (path string, err error) {
+	err = s.lockProfiles(func() error {
+		var err error
+		path, err = s.issue(username, enroll)
+		if err != nil {
+			return err
+		}
+		cfg, err := config.LoadFrom(s.Config)
+		if err != nil {
+			return err
+		}
+		u := cfg.GetUser(username)
+		if u == nil {
+			return errPanelClientDenied
+		}
+		if err := os.Remove(s.file(revokedFilename(*u))); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return syncDir(s.Dir)
+	})
+	return path, err
 }
 
 func (s Store) issue(username string, enroll bool) (string, error) {
@@ -233,18 +256,28 @@ func (s Store) Revoke(username string) error {
 	if err := config.ValidateUsername(username); err != nil {
 		return err
 	}
-	if err := private(s.Dir, true); err != nil {
-		return err
-	}
-	if err := os.Remove(s.file(username + ".ovpn")); err != nil {
-		return err
-	}
-	return syncDir(s.Dir)
+	return s.lockProfiles(func() error {
+		cfg, err := config.LoadFrom(s.Config)
+		if err != nil {
+			return err
+		}
+		u := cfg.GetUser(username)
+		if u == nil || !panelPrincipal.MatchString(u.AccountID+u.PeriodID) {
+			return errPanelClientDenied
+		}
+		if err := safefile.Write(s.file(revokedFilename(*u)), nil, 0600); err != nil {
+			return err
+		}
+		if err := os.Remove(s.file(username + ".ovpn")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return syncDir(s.Dir)
+	})
 }
 
 func (s Store) authorized(cfg *config.Config, name, fingerprint string, now time.Time) bool {
 	u := eligibleAccount(cfg, name)
-	if u == nil {
+	if u == nil || s.revoked(*u) {
 		return false
 	}
 	raw, err := s.read(u.Username + ".ovpn")
