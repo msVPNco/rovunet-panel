@@ -32,6 +32,10 @@ if action=='show':
     else:print('Id='+name+'\nActiveState='+value+'\nUnitFileState=enabled\nMainPID='+(pidfile.read_text() if pidfile.exists() else '0'))
     sys.exit(0)
 if action in ('daemon-reload','enable','disable','reset-failed'):sys.exit(0)
+if action=='restart':
+    subprocess.run([sys.argv[0],'stop',name],check=True)
+    subprocess.run([sys.argv[0],'start',name],check=True)
+    sys.exit(0)
 if action=='start':
     if name.endswith('.timer') or active():sys.exit(0)
     unit=pathlib.Path('/etc/systemd/system')/name
