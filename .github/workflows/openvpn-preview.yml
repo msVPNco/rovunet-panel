@@ -34,6 +34,18 @@ jobs:
           export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
           export ROVUNET_TEST_PANEL="$RUNNER_TEMP/rovunet-openvpn-fixture"
           go test -race -v -count=1 -timeout 4m ./internal/openvpn ./internal/protocols
+      - name: Verify the embedded internet service with systemd
+        run: |
+          unit="$RUNNER_TEMP/rovunet-openvpn-internet@.service"
+          "$RUNNER_TEMP/rovunet-openvpn-fixture" openvpn internet-unit > "$unit"
+          cmp cmd/rovunet-openvpn-internet@.service "$unit"
+          sudo unshare --mount --fork bash -euo pipefail -c '
+            mount --make-rprivate /
+            mount -t tmpfs tmpfs /usr/local/bin
+            install -m 755 "$1" /usr/local/bin/rovunet
+            systemd-analyze verify "$2" 2>&1 | tee "$3"
+            ! grep -F "rovunet-openvpn-internet@.service:" "$3"
+          ' verify "$RUNNER_TEMP/rovunet-openvpn-fixture" "$unit" "$RUNNER_TEMP/unit-verification.log"
       - name: Send traffic in both directions through isolated OpenVPN TUN interfaces
         run: |
           go test -c ./internal/openvpn -o "${RUNNER_TEMP}/openvpn-fixture.test"

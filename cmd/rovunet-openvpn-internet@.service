@@ -5,8 +5,8 @@ After=network-online.target
 Conflicts=rovunet-openvpn-preview.service
 ConditionPathExists=/var/lib/rovunet-openvpn/endpoint.json
 ConditionPathExists=/dev/net/tun
-ConditionPathIsExecutable=/usr/sbin/openvpn
-ConditionPathIsExecutable=/usr/sbin/nft
+ConditionFileIsExecutable=/usr/sbin/openvpn
+ConditionFileIsExecutable=/usr/sbin/nft
 
 [Service]
 Type=simple

@@ -141,7 +141,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
-      LAB_VERSION: ${{ github.ref == 'refs/heads/feature/openvpn-subscription' && '2.3.3-integration' || github.ref == 'refs/heads/feature/panel-service-integration' && '2.3.1-integration' || '2.3.0' }}
+      LAB_VERSION: ${{ github.ref == 'refs/heads/feature/openvpn-subscription' && '2.3.3' || github.ref == 'refs/heads/feature/panel-service-integration' && '2.3.1-integration' || '2.3.0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -175,7 +175,7 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$actual_version"
-          sha256sum "${RUNNER_TEMP}/native-fixture-rovunet" >"${RUNNER_TEMP}/native-fixture-rovunet.sha256"
+          sha256sum "${RUNNER_TEMP}/native-fixture-rovunet" | tee "${RUNNER_TEMP}/native-fixture-rovunet.sha256"
           go test -c ./internal/handlers -o "${RUNNER_TEMP}/native-systemd-fixture.test"
           mkdir -m 700 "${RUNNER_TEMP}/native-systemd-fixture"
           bash -n internal/vpsbootstrap/test-native-systemd-fixture.sh

@@ -77,10 +77,12 @@ func TestPrivateOpenVPNUnlimitedLedger(t *testing.T) {
 			t.Fatal("non-private disclosure")
 		}
 	}
-	if p := os.Getenv("ROVUNET_TEST_DESKTOP_FEED"); p != "" {
-		data, err := os.ReadFile(filepath.Join(publicDir(), v.SubToken+".windows.json"))
-		ok16(t, err)
-		ok16(t, os.WriteFile(p, data, 0600))
+	for _, suffix := range []string{".json", ".windows.json"} {
+		stat, e := os.Stat(filepath.Join(publicDir(), v.SubToken+suffix))
+		ok16(t, e)
+		if stat.Mode().Perm() != 0600 {
+			t.Fatal("client key is readable outside the service account")
+		}
 	}
 	for _, change := range []func(*config.UserConfig){
 		func(x *config.UserConfig) { x.QuotaGB = 1 },
@@ -147,14 +149,21 @@ func TestPrivateOpenVPNCompleteInventory(t *testing.T) {
 		for _, item := range savedSubscription(t, u, client).Items {
 			ids = append(ids, item.ID)
 		}
-		if p := os.Getenv("ROVUNET_TEST_FULL_FEED"); p != "" && client == "windows" {
-			data, err := os.ReadFile(filepath.Join(publicDir(), u.SubToken+".windows.json"))
-			ok16(t, err)
-			ok16(t, os.WriteFile(p, data, 0600))
-		}
 		for _, r := range protocols.Inventory() {
 			if !slices.Contains(ids, r.ID) {
 				t.Errorf("missing route %s", r.ID)
+			}
+		}
+		timed := u
+		timed.ExpiresAt = "2099-01-01T00:00:00Z"
+		routes, e := subscriptionItemsForClient(c, timed, client)
+		ok16(t, e)
+		if len(routes) != 27 {
+			t.Fatal("timed route count", len(routes))
+		}
+		for _, r := range protocols.Inventory() {
+			if r.Timed != slices.ContainsFunc(routes, func(item subItem) bool { return item.ID == r.ID }) {
+				t.Errorf("timed route mismatch: %s", r.ID)
 			}
 		}
 		t.Log(client, ids)
@@ -224,5 +233,32 @@ func TestPrivateOpenVPNFiniteModes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPrivateOpenVPNSubscriptionIsolation(t *testing.T) {
+	c := fixture16(t)
+	s := subscriptionStore(t, c)
+	u := c.Users[0]
+	ok16(t, userAccessAction(c, discardOutput{}, "openvpn-subscription", u.Username))
+	if androidProfile(t, c.Users[1]) != nil {
+		t.Fatal("other account got a client key")
+	}
+	path := filepath.Join(s.Dir, u.Username+".ovpn")
+	raw, e := os.ReadFile(path)
+	ok16(t, e)
+	ok16(t, os.WriteFile(path, append(raw, []byte("\nverb 5\n")...), 0600))
+	if s.SubscriptionLink(c, u) != "" {
+		t.Fatal("non-canonical profile admitted")
+	}
+	ok16(t, os.WriteFile(path, raw, 0600))
+	c.Warp.Enabled = true
+	if s.SubscriptionLink(c, u) != "" {
+		t.Fatal("published to incompatible front")
+	}
+	c.Warp.Enabled = false
+	c.Users[1].SubToken = u.SubToken
+	if s.SubscriptionLink(c, u) != "" {
+		t.Fatal("ambiguous token accepted")
 	}
 }
