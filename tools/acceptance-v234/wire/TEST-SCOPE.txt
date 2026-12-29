@@ -1,0 +1,27 @@
+Rovunet Panel v2.3.4 unsigned candidate
+Exact source: 1092695e7c0284419405a68bb1714d9b89c8d98c
+Official baseline: v2.3.3, source 4b4f06b1f6aa437e94336c09defb0b56551d75f8
+Go 1.27.5, Linux AMD64 and ARM64, CGO disabled. Runtime and license assets
+are reused byte-for-byte from the verified signed 2.3.3 inventory.
+
+A disposable Ubuntu 24.04 lab ran the exact AMD64 build through the normal
+fast-profile install command and the updater's local post-authentication
+upgrade-installed entry. Both private feeds were verified. A separate
+upgrade preserved an already active 2.3.3 OpenVPN installation, its CA and
+client certificate, saved URL, ledger usage, existing routes and TLS material.
+The shipped CLI added a second user whose OpenVPN credential was distinct.
+The lab uses a service manager fixture that runs the actual unit command
+and OpenVPN binary. The exact systemd unit also passed systemd-analyze and
+systemctl enable under a disposable root.
+A private network lab transferred DNS and TLS through real TUN and NAT
+with global IPv4 forwarding off, checked private-address containment,
+port collision retry, repeat setup, service stop/start and teardown.
+Go package tests, OpenVPN authorization, release authorization and Telegram
+regression tests ran locally. ARM64 ran version and unit-render checks
+under QEMU.
+
+Production signing and final authentication of the v2.3.4 download and
+Maintenance > Update package are pending. Full live VPS boot, provider
+firewall behavior, package installation from a live apt mirror, native
+ARM64 networking, and physical client acceptance were outside this lab.
+The four full-qualification inventory gates remain open.

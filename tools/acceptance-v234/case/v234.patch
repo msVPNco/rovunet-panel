@@ -1,0 +1,75 @@
+--- a/test-signed-v232-update.py
++++ b/test-signed-v232-update.py
+@@ -30,9 +30,9 @@
+ 
+ sys.dont_write_bytecode = True
+ REPO = 'msVPNco/rovunet-panel'
+-TAG, BASE_TAG, RUNTIME_TAG = 'v2.3.2', 'v2.3.1', 'v2.0.2'
+-BASE_COMMIT = '95a15607aa4a7cfdc8ddd267810518ae4cdebe76'
+-BASE_MANIFEST_SHA256 = '7c79f28531bbdb3b001e017243bf2198d1a70e5c0b3ecdcd63a65c599b02c94b'
++TAG, BASE_TAG, RUNTIME_TAG = 'v2.3.4', 'v2.3.3', 'v2.0.2'
++BASE_COMMIT = '4b4f06b1f6aa437e94336c09defb0b56551d75f8'
++BASE_MANIFEST_SHA256 = '1d2ad14bc3cea636435a0378db1f82ee82ac7800316e39e1a748e3e9324fb705'
+ KEY_ID = '885d8aba22365ce42e20527bfa00e82aed3cba2f69501f146ed0496a8bc3dcbe'
+ SPKI = 'MCowBQYDK2VwAyEAMfWBf2jAnb20LJvMoOfN1R/4OP0tSjPec+GWU+QXdqs='
+ MACHINE = os.uname().machine
+@@ -149,7 +149,7 @@
+             manifest['key_id'] == KEY_ID and manifest['repository'] == REPO and manifest['tag'] == tag and
+             re.fullmatch('[0-9a-f]{40}', manifest['source_commit']), 'Unexpected production release identity')
+     if tag == TAG:
+-        require(manifest['source_commit'] == 'ab285681d87fd4a9c536891324fc3f0d0a049937' and hashlib.sha256(raw).hexdigest() == 'e3b397a41b7cf6d560b5faff1fdb4d34c5c62ef9aef7daf703a1968dba47c327', 'Unexpected candidate manifest')
++        require(manifest['source_commit'] == '1092695e7c0284419405a68bb1714d9b89c8d98c' and hashlib.sha256(raw).hexdigest() == 'd00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600', 'Unexpected candidate manifest')
+     if tag == BASE_TAG:
+         require(manifest['source_commit'] == BASE_COMMIT and hashlib.sha256(raw).hexdigest() == BASE_MANIFEST_SHA256,
+                 'Baseline is not the exact authenticated official2.3.1 release')
+@@ -243,12 +243,19 @@
+                 if parsed.query or parsed.fragment:
+                     self.send_error(404)
+                     return
+-                if host == 'api.github.com' and parsed.path == '/repos/' + REPO + '/releases/latest':
+-                    selected_tag = current['manifest']['tag']
++                api_prefix = '/repos/' + REPO + '/releases/'
++                if host == 'api.github.com' and parsed.path.startswith(api_prefix):
++                    endpoint = parsed.path.removeprefix(api_prefix)
++                    selected = current if endpoint == 'latest' else next(
++                        (r for r in (runtime,previous,current) if endpoint == 'tags/' + r['manifest']['tag']), None)
++                    if selected is None:
++                        self.send_error(404)
++                        return
++                    selected_tag = selected['manifest']['tag']
+                     data = canonical({'tag_name': selected_tag, 'draft': False, 'prerelease': False,
+                                       'assets': [{'name': name, 'browser_download_url':
+                                           'https://github.com/' + REPO + '/releases/download/' + selected_tag + '/' + name}
+-                                          for name in current['entries']]})
++                                          for name in set(selected['entries']) | {'RELEASE-MANIFEST.json','RELEASE-MANIFEST.sig'}]})
+                     self.send_response(200)
+                     self.send_header('Content-Length', str(len(data)))
+                     self.end_headers()
+@@ -512,7 +519,7 @@
+         shutil.copyfile(previous['directory'] / (name + f'-linux-{ARCH}'), INSTALLED.parent / name)
+         os.chmod(INSTALLED.parent / name, 0o755)
+     version = calls.run('baseline-version', INSTALLED, '--version').decode()
+-    require('v2.3.1' in version and BASE_COMMIT[:7] in version and '-dev' not in version, 'Unexpected official baseline version')
++    require('v2.3.3' in version and BASE_COMMIT[:7] in version and '-dev' not in version, 'Unexpected official baseline version')
+     files = tls_files(calls, work)
+     Path('/etc/rovunet/tunnels/naive').mkdir(mode=0o700)
+     cfg = {'listen': {'address': '127.0.0.1:5300'}, 'route': {'mode': 'multi'},
+@@ -687,7 +694,8 @@
+     for path, value in before['usage_files'].items():
+         require(after['usage_files'].get(path) == value, 'Update rewrote existing usage source')
+     for suffix, feed in before['feeds'].items():
+-        require(after['feeds'][suffix] == feed,
++        actual = after['feeds'][suffix]
++        require(set(actual)==set(feed)|{'managed-openvpn-tcp'} and actual['managed-openvpn-tcp'].startswith('ovpn://') and all(actual[k]==v for k,v in feed.items()),
+                 'Update changed a subscription profile that the 2.3.1 baseline already served')
+     require(check_trust(files) == trust_before, 'Signed update rotated an existing TLS identity')
+     stable_cores = file_hashes(Path('/etc/rovunet/core'))
+@@ -699,7 +707,7 @@
+             digest(INSTALLED.with_name('rovunet.bak')) == previous['entries'][PANELS[0]]['sha256'],
+             'Normal update retry changed the accepted installation or recovery')
+     updated_version = calls.run('updated-version', INSTALLED, '--version').decode()
+-    require('v2.3.2' in updated_version and current['manifest']['source_commit'] in updated_version and '-dev' not in updated_version,
++    require('v2.3.4' in updated_version and current['manifest']['source_commit'] in updated_version and '-dev' not in updated_version,
+             'Installed version does not identify the exact reviewed stable source')
+     service_calls = (work / 'systemd' / 'calls').read_text().splitlines()
+     for name in ('rovunet-naive.service', 'rovunet-slipstream-socks.service'):
