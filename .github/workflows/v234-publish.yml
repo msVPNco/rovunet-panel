@@ -1,0 +1,78 @@
+name: Publish signed 2.3.4 and verify the public release
+on:
+  push:
+    branches: ['release-publication/v2.3.4']
+    paths: ['.github/workflows/v234-publish.yml']
+permissions:
+  contents: read
+concurrency: rovunet-v234-draft
+jobs:
+  publish:
+    if: github.repository == 'msVPNco/rovunet-panel' && github.ref == 'refs/heads/release-publication/v2.3.4' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require prepublication evidence, exact draft ID, signed digest inventory and previous stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/acceptance-v234/publish.py --publish-v2.3.4
+  published-runtime-acceptance:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PIN: 1092695e7c0284419405a68bb1714d9b89c8d98c
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check public Latest, tag, production Ed25519 root, release hashes and both architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(make -s print-version)"
+          test "$tag" = v2.3.4
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e '.id==502626971 and .tag_name=="v2.3.4" and .draft==false and .prerelease==false and (.assets|length)==40'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$PIN"
+          assets="$RUNNER_TEMP/authenticated-release"
+          mkdir -p "$assets"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$assets"
+          for file in RELEASE-MANIFEST.json RELEASE-MANIFEST.sig; do cmp "$assets/$file" "tools/acceptance-v234/wire/$file"; done
+          python3 scripts/verify-release.py --assets "$assets" --tag "$tag" --commit "$PIN"
+          (cd "$assets" && sha256sum --quiet -c SHA256SUMS)
+          chmod +x "$assets/"*-linux-amd64 "$assets/"*-linux-arm64
+          test "$("$assets/rovunet-linux-amd64" --version 2>&1)" = "rovunet $tag ($PIN)"
+          echo "REVIEWED_ASSETS=$assets" >> "$GITHUB_ENV"
+      - name: Provide system packages for the OpenVPN profile in the isolated setup test
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y --no-install-recommends openvpn nftables iproute2 iptables
+          test -c /dev/net/tun || sudo modprobe tun
+      - name: Exercise the shipped userspace AmneziaWG engine and tools
+        run: |
+          go build -o "$RUNNER_TEMP/awg-helper" ./internal/coreinstall/testdata/awg-helper
+          mkdir -p "$RUNNER_TEMP/awg-network-test"
+          sudo python3 -u scripts/test-managed-awg.py --panel "$REVIEWED_ASSETS/rovunet-linux-amd64" \
+            --helper "$RUNNER_TEMP/awg-helper" --engine "$REVIEWED_ASSETS/amneziawg-go-linux-amd64" \
+            --tool "$REVIEWED_ASSETS/awg-linux-amd64" --work "$RUNNER_TEMP/awg-network-test"
+      - name: Exercise complete setup with shipped engines, 28 base profiles and one OpenVPN profile
+        run: |
+          go test -c -o "$RUNNER_TEMP/handlers.test" ./internal/handlers
+          sudo python3 scripts/test-complete-setup.py --fixture-test-binary "$RUNNER_TEMP/handlers.test" \
+            --panel "$REVIEWED_ASSETS/rovunet-linux-amd64" --xray "$REVIEWED_ASSETS/xray-linux-amd64" \
+            --engine "$REVIEWED_ASSETS/amneziawg-go-linux-amd64" --tool "$REVIEWED_ASSETS/awg-linux-amd64" \
+            --sing-box "$REVIEWED_ASSETS/sing-box-linux-amd64" --mita "$REVIEWED_ASSETS/mita-linux-amd64" \
+            --work "$RUNNER_TEMP/complete-setup-test"

@@ -24,6 +24,13 @@ def active():
         os.kill(pid,0)
         return pathlib.Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[0]!='Z'
     except (ProcessLookupError,FileNotFoundError):return False
+if action in ('list-unit-files','list-units') and any('rovunet-openvpn-' in arg for arg in units):
+    # The private mount has no unrelated OpenVPN units.
+    if (pathlib.Path('/run/rovunet-systemd-fixture')/'rovunet-openvpn-internet@complete0.service').exists():
+        print('rovunet-openvpn-internet@complete0.service '+('enabled' if action=='list-unit-files' else 'loaded active running'))
+    sys.exit(0)
+if args[-1]=='rovunet-openvpn-internet@complete0.service':
+    os.execv(os.environ['OVPN_SYSTEMCTL_FIXTURE'],[os.environ['OVPN_SYSTEMCTL_FIXTURE'],*args])
 if action=='is-active':print('active' if active() else 'inactive');sys.exit(0 if active() else 3)
 if action=='is-enabled':print('enabled');sys.exit(0)
 if action=='show':
@@ -157,6 +164,9 @@ def child(a):
         source=work/name;source.mkdir()
         run('mount','--bind',str(source),target)
     os.environ['COMPLETE_TEST_STATE']=str(state)
+    os.environ['OVPN_SYSTEMCTL_FIXTURE']=str(pathlib.Path(__file__).resolve().parents[1]/'tools/openvpn/systemctl-fixture.py')
+    run('mount','-t','tmpfs','tmpfs','/run')
+    pathlib.Path('/run/lock').mkdir()
     fake=work/'fake-bin';fake.mkdir();(fake/'systemctl').write_text(SYSTEMCTL);(fake/'systemctl').chmod(0o755)
     for name,target in nettools.items():(fake/name).symlink_to(target)
     os.environ['PATH']=str(fake)+':'+os.environ['PATH']
@@ -194,7 +204,8 @@ def child(a):
                 except (ssl.SSLError,OSError):conn.close()
             except OSError:return
     threading.Thread(target=target_loop,daemon=True).start()
-    run('ip','link','add','complete0','type','dummy')
+    run('ip','link','add','complete0','type','veth','peer','name','complete-peer')
+    run('ip','link','set','complete-peer','up')
     run('ip','addr','add','198.51.100.1/24','dev','complete0')
     run('ip','link','set','complete0','up')
     run('ip','route','add','default','dev','complete0')
@@ -227,7 +238,16 @@ def child(a):
         output=run('/usr/local/bin/rovunet','complete-setup').stdout.decode()
         (work/'first-setup.log').write_text(output)
         after=feeds()
-        assert len(after['android'][1]['items'])==28 and len(after['windows'][1]['items'])==28
+        for platform in ('android','windows'):
+            items=after[platform][1]['items']
+            assert len([item for item in items if item['id']!='managed-openvpn-tcp'])==28
+            assert len({item['id'] for item in items})==len(items)
+            profiles=[item['link'] for item in items if item['id']=='managed-openvpn-tcp']
+            assert len(profiles)==1 and profiles[0].startswith('ovpn://'), 'Expected one private OpenVPN route'
+            assert len(items)==29
+        run('systemctl','is-enabled','rovunet-openvpn-internet@complete0.service')
+        assert b'10.77.0.1/24' in run('ip','-4','addr','show','dev','rvovpn0').stdout
+        assert b'masquerade' in run('nft','list','table','inet','rovunet_ovpn').stdout
         for platform in before:
             assert before[platform][0]==after[platform][0]
             links={item['id']:item['link'] for item in after[platform][1]['items']}
@@ -256,6 +276,10 @@ def child(a):
         new_files=snapshot(old)
         private_backups=snapshot(old.parent/'core-replacements')
         run('/usr/local/bin/rovunet','complete-setup')
+        again=feeds()
+        for platform in after:
+            assert again[platform][0]==after[platform][0]
+            assert again[platform][1]['items']==after[platform][1]['items'], 'Retry changed private route credentials'
         assert snapshot(old)==new_files
         assert snapshot(old.parent/'core-replacements')==private_backups
         assert replacement_evidence(old,old_files,saved_options)==evidence
@@ -270,10 +294,12 @@ def child(a):
                 assert len(stops)>=2 and min(stops)<started<max(stops)
             else:assert 'stop rovunet-core-'+name+'.service' not in calls
         print(json.dumps({'actual_panel_cli':True,'actual_xray_and_awg_processes':True,'systemd':'simulated','host_modified':False,
-            'android_profiles':28,'windows_profiles':28,'subscription_urls_accounts':'preserved',
+            'android_profiles':len(after['android'][1]['items']),'windows_profiles':len(after['windows'][1]['items']),
+            'openvpn_tcp':'one per feed, enabled, TUN and NAT checked','subscription_urls_accounts':'preserved',
             'unrelated_profiles_credentials_core_files':'preserved','replacements':evidence,
             'incompatible_legacy_runtime_and_unrelated_processes':'preserved','private_backup_validation':'PASS','idempotent_retry':'PASS'},indent=2))
     finally:
+        run('systemctl','stop','rovunet-openvpn-internet@complete0.service')
         pids=[p.pid for p in processes.values()]
         pids += [int(p.read_text()) for p in state.glob('*.pid')]
         for pid in set(pids):

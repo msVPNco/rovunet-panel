@@ -1,0 +1,122 @@
+{
+  "tag": "v2.3.4",
+  "source_commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+  "manifest_sha256": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+  "signature_sha256": "d021eafc95a712747e9fbce2821ad5f37dd3d613deccf53dde8c5a1f32b89488",
+  "release_id": 502626971,
+  "authority": "production Ed25519",
+  "checks": [
+    {
+      "arch": "amd64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_fresh_install"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 30,
+      "phase": "fresh",
+      "release": "v2.3.4",
+      "sha256": "33c64b23f0b1aa988338ac92538b8845b01eaef06df2afa8b576608452853604",
+      "trace_sha256": "e11fe16264c0951e29a68c3626014973c5c075df14c48d064b56318dffcf2410"
+    },
+    {
+      "arch": "amd64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_menu_update",
+        "account_identity_and_usage",
+        "tls_trust_preservation"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 52,
+      "phase": "upgrade",
+      "release": "v2.3.4",
+      "sha256": "33c64b23f0b1aa988338ac92538b8845b01eaef06df2afa8b576608452853604",
+      "trace_sha256": "ad8abc138c2bafbbce4113261772dcfa3ee86e3df6fb87b77d947521e9b0dde5"
+    },
+    {
+      "arch": "amd64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_menu_update",
+        "account_identity_and_usage",
+        "tls_trust_preservation"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 58,
+      "phase": "adopt",
+      "release": "v2.3.4",
+      "sha256": "33c64b23f0b1aa988338ac92538b8845b01eaef06df2afa8b576608452853604",
+      "trace_sha256": "f063ab8960e20fbf7be95a93feb9426e7b27fe17c3c6cf4e5b0791b65c06a956"
+    },
+    {
+      "arch": "arm64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_fresh_install"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 30,
+      "phase": "fresh",
+      "release": "v2.3.4",
+      "sha256": "653a13068635213bf970032443310746fe8526b612a424d3c4bbbbf4416ba301",
+      "trace_sha256": "406d0234d371e6459b85aa5f0a363669137002f6c78929d68267bf05f954f84c"
+    },
+    {
+      "arch": "arm64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_menu_update",
+        "account_identity_and_usage",
+        "tls_trust_preservation"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 52,
+      "phase": "upgrade",
+      "release": "v2.3.4",
+      "sha256": "653a13068635213bf970032443310746fe8526b612a424d3c4bbbbf4416ba301",
+      "trace_sha256": "eb3135e732f740a53ae3c033c7d2056acf3b48ba35625091fac30a5f3e2642cd"
+    },
+    {
+      "arch": "arm64",
+      "baseline": "v2.3.3",
+      "cases": [
+        "signed_menu_update",
+        "account_identity_and_usage",
+        "tls_trust_preservation"
+      ],
+      "commit": "1092695e7c0284419405a68bb1714d9b89c8d98c",
+      "manifest": "d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600",
+      "operations": 58,
+      "phase": "adopt",
+      "release": "v2.3.4",
+      "sha256": "653a13068635213bf970032443310746fe8526b612a424d3c4bbbbf4416ba301",
+      "trace_sha256": "33cac597cfb2735f6f8228592da938c8489fde148a81d870a4d92b96533288c8"
+    }
+  ],
+  "remote_files_with_matching_size_and_digest": 40,
+  "acceptance_run": "https://github.com/msVPNco/rovunet-panel/actions/runs/52557778291",
+  "main_scope": "signed functional update",
+  "retained_full_qualification_gates": 4,
+  "client_isp_qualified": false,
+  "vps_changed": false,
+  "openvpn_verified": "isolated real TUN, IPv4 routing, DNS, TLS",
+  "router_systemd": {
+    "queries": 400,
+    "failures": 0,
+    "restart": true
+  },
+  "complete_setup": {
+    "base": 28,
+    "extra_openvpn": 1,
+    "android": 29,
+    "desktop": 29,
+    "trusttunnel_optional_in_fixture": false,
+    "systemd": "fixture with actual unit command"
+  }
+}
