@@ -58,6 +58,10 @@ func (s Store) checkLeases(leases string) error {
 var commandPath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 
 func (s Store) Serve(ctx context.Context, engine, panel string, log io.Writer) error {
+	return s.serve(ctx, engine, panel, log, false)
+}
+
+func (s Store) serve(ctx context.Context, engine, panel string, log io.Writer, internet bool) error {
 	ep, err := s.Endpoint()
 	if err != nil {
 		return err
@@ -77,14 +81,21 @@ func (s Store) Serve(ctx context.Context, engine, panel string, log io.Writer) e
 	}
 	defer os.RemoveAll(leases)
 	hook := fmt.Sprintf("%s openvpn-verify-client --config %s --leases %s", panel, s.Config, leases)
+	dev := "tun"
+	if internet {
+		dev = internetDevice
+	}
 	cmd := exec.Command(engine,
-		"--dev", "tun", "--topology", "subnet", "--server", "10.77.0.0", "255.255.255.0",
+		"--dev", dev, "--topology", "subnet", "--server", "10.77.0.0", "255.255.255.0",
 		"--proto", "tcp-server", "--port", strconv.Itoa(int(ep.Port)),
 		"--ca", "ca.pem", "--cert", "server.pem", "--key", "server.key", "--dh", "none",
 		"--tls-crypt", "tls-crypt.key", "--remote-cert-tls", "client", "--verify-client-cert", "require",
 		"--tls-version-min", "1.2", "--allow-compression", "no", "--disable-dco",
 		"--data-ciphers", "AES-256-GCM:AES-128-GCM", "--keepalive", "10", "60",
 		"--script-security", "2", "--x509-track", "CN", "--tls-verify", hook)
+	if internet {
+		cmd.Args = append(cmd.Args, "--dev-type", "tun", "--push", "redirect-gateway def1", "--push", "dhcp-option DNS 1.1.1.1", "--push", "dhcp-option DNS 1.0.0.1")
+	}
 	cmd.Dir = s.Dir
 	cmd.Stderr, cmd.Stdout = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}

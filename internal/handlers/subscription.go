@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/clientexport"
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"github.com/msVPNco/rovunet-panel/internal/safefile"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 )
@@ -41,6 +43,7 @@ type subFeed struct {
 }
 
 var subscriptionWriteMu sync.Mutex
+var openVPNDir = openvpn.StateDir
 
 func userSubscriptionItems(cfg *config.Config, u config.UserConfig) ([]subItem, error) {
 	return subscriptionItemsForClient(cfg, u, "")
@@ -92,7 +95,13 @@ func buildFeed(cfg *config.Config, u config.UserConfig) ([]byte, error) {
 }
 
 func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) ([]byte, error) {
-	items, err := feedItems(cfg, u, client)
+	return renderFeed(cfg, u, client, true)
+}
+
+// A rotation bridge or a federation snapshot must never inherit a private
+// client key, even if its source was a permitted local subscription.
+func renderFeed(cfg *config.Config, u config.UserConfig, client string, private bool) ([]byte, error) {
+	items, err := inventory(cfg, u, client, private)
 	if err != nil || len(items) == 0 {
 		return nil, err
 	}
@@ -102,6 +111,10 @@ func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) 
 // Use the very same inventory, including secondary addresses, in the
 // operator's redacted preview and the actual feed renderer.
 func feedItems(cfg *config.Config, u config.UserConfig, client string) ([]subItem, error) {
+	return inventory(cfg, u, client, true)
+}
+
+func inventory(cfg *config.Config, u config.UserConfig, client string, private bool) ([]subItem, error) {
 	if e := cfg.ValidateAddressIdentities(); e != nil {
 		return nil, e
 	}
@@ -109,12 +122,23 @@ func feedItems(cfg *config.Config, u config.UserConfig, client string) ([]subIte
 	if err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
+	if len(items) == 0 && !private {
 		return nil, nil
 	}
 	items, err = extraAddressItemsForClient(cfg, u, items, client)
 	if err != nil {
 		return nil, err
+	}
+	if private && (client == "" || client == "android" || client == "windows") && subscriptionHost(cfg) != "" {
+		store := openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}
+		if uri := store.SubscriptionLink(cfg, u); uri != "" {
+			for _, item := range items {
+				if item.ID == openvpn.SubscriptionID {
+					return nil, errors.New("reserved OpenVPN route ID is in use")
+				}
+			}
+			items = append(items, subItem{ID: openvpn.SubscriptionID, Link: uri})
+		}
 	}
 	if len(items) > 1000 {
 		return nil, errors.New("subscription exceeds the strict v1 reader's 1000-item limit; reduce extra addresses; previous feed retained")
@@ -139,7 +163,9 @@ func WriteSubscriptions(cfg *config.Config, out actions.OutputWriter) error {
 		if err := cfg.RefreshIfChanged(); err != nil {
 			return err
 		}
-		if cfg.Path()!=""&&config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
+		if cfg.Path() != "" && config.LegacyPartitionPending(cfg.Path()) {
+			return config.ErrLegacyPartitionPending
+		}
 		if err := resumeCarry(cfg); err != nil {
 			return err
 		}
@@ -182,7 +208,9 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	if err := cfg.RefreshIfChanged(); err != nil {
 		return fmt.Errorf("could not refresh current account state; previous subscription files retained: %w", err)
 	}
-	if cfg.Path()!=""&&config.LegacyPartitionPending(cfg.Path()){return config.ErrLegacyPartitionPending}
+	if cfg.Path() != "" && config.LegacyPartitionPending(cfg.Path()) {
+		return config.ErrLegacyPartitionPending
+	}
 	if err := cfg.ValidateSubscriptionTokens(); err != nil {
 		return err
 	}
@@ -215,7 +243,10 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 		}
 		allowed := map[string]bool{}
 		for _, u := range cfg.Users {
-			if u.SharedLegacyOperation!=""{allowed[u.SubToken+trustSuffix]=true;continue}
+			if u.SharedLegacyOperation != "" {
+				allowed[u.SubToken+trustSuffix] = true
+				continue
+			}
 			for i, ext := range aliasSuffixes {
 				if (i >= 2 && ext != trustSuffix) || rotationEligible(cfg, u) {
 					allowed[u.SubToken+ext] = true
@@ -236,6 +267,16 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 			return e
 		}
 		for _, f := range entries {
+			// Do not retain a private key on an unrelated render failure.
+			if allowed[f.Name()] && strings.HasSuffix(f.Name(), ".json") {
+				body, readErr := os.ReadFile(filepath.Join(dir, f.Name()))
+				if readErr != nil {
+					return errors.Join(renderErr, readErr)
+				}
+				if bytes.Contains(body, []byte("ovpn://")) {
+					allowed[f.Name()] = false
+				}
+			}
 			if !allowed[f.Name()] {
 				if e = os.Remove(filepath.Join(dir, f.Name())); e != nil {
 					return e
@@ -265,6 +306,15 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	} // in-memory fixture
 	return errors.Join(renderErr, cfg.WithCurrentFile(apply))
 }
+
+// Only the root-run HTTPS front may read the optional private app leaf.
+// Generation copies must preserve this even during rotation and rollback.
+func publicationMode(body []byte) os.FileMode {
+	if bytes.Contains(body, []byte("ovpn://")) {
+		return 0600
+	}
+	return 0644
+}
 func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string) error {
 	keep := map[string]bool{}
 	var firstErr error
@@ -274,7 +324,7 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 		if old, err := os.ReadFile(path); err == nil && string(old) == string(body) {
 			return
 		}
-		if err := safefile.Write(path, body, 0644); err != nil {
+		if err := safefile.Write(path, body, publicationMode(body)); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -304,7 +354,9 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 		}
 	}
 	for _, u := range cfg.Users {
-		if u.SharedLegacyOperation!=""{continue}
+		if u.SharedLegacyOperation != "" {
+			continue
+		}
 		status(u, "")
 	}
 	// A stopped user keeps the status file, so the app can say why, but not
@@ -317,7 +369,10 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 	for _, u := range cfg.Users {
 		// Keep existing trust, never regenerate the four shared resources
 		// as static per-node files.
-		if u.SharedLegacyOperation!=""{keep[u.SubToken+trustSuffix]=true;continue}
+		if u.SharedLegacyOperation != "" {
+			keep[u.SubToken+trustSuffix] = true
+			continue
+		}
 		if !keep[u.SubToken+statusSuffix] || !rotationEligible(cfg, u) {
 			continue
 		}

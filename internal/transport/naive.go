@@ -14,8 +14,10 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/protocols"
 	"github.com/msVPNco/rovunet-panel/internal/safefile"
 	"github.com/msVPNco/rovunet-panel/internal/service"
 	"github.com/msVPNco/rovunet-panel/internal/warp"
@@ -239,7 +241,7 @@ func naiveAuthLines(user, pass string, users []config.UserConfig) string {
 	// it is dropped when that user has since been given a traffic limit.
 	tunnelCredentialLimited := false
 	for _, u := range users {
-		if u.Username == user && u.MeteredOnly() {
+		if u.Username == user && !u.AllowsRoute(config.TransportNaive, protocols.Ordinary, time.Now()) {
 			tunnelCredentialLimited = true
 		}
 	}
@@ -247,7 +249,7 @@ func naiveAuthLines(user, pass string, users []config.UserConfig) string {
 		add(user, pass)
 	}
 	// A traffic-limited user is left out: this proxy does not count traffic.
-	for _, u := range config.UnmeteredUsers(users) {
+	for _, u := range config.RouteUsers(users, config.TransportNaive) {
 		add(u.Username, u.Password)
 	}
 	return b.String()

@@ -18,6 +18,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
 	"github.com/msVPNco/rovunet-panel/internal/coreplan"
+	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"golang.org/x/term"
 )
 
@@ -426,7 +427,11 @@ func reportCompleteProfiles(cfg *config.Config, out actions.OutputWriter) error 
 			problems = append(problems, err)
 			continue
 		}
-		out.Info(fmt.Sprintf("Subscription %s: Android=%d Windows=%d; existing URL retained", u.Username, len(android), len(windows)))
+		extra := 0
+		if subscriptionHost(cfg) != "" && (openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}).SubscriptionLink(cfg, u) != "" {
+			extra = 1
+		}
+		out.Info(fmt.Sprintf("Subscription %s: Android=%d Windows=%d; existing URL retained", u.Username, len(android)+extra, len(windows)+extra))
 		if u.MeteredOnly() {
 			out.Info("Traffic-limited account: restricted protocol set retained")
 			continue

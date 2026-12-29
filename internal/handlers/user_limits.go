@@ -181,6 +181,11 @@ func EnforceLimits(cfg *config.Config, out actions.OutputWriter, now time.Time) 
 	if err != nil {
 		out.Warning("traffic counting: " + err.Error() + "; the counts may be low")
 	}
+	if collectErr == nil && err == nil && hasPendingMeter(cfg) {
+		if e := retryRecordedMeters(cfg); e != nil {
+			out.Warning("SQLite migration pending; previous counters retained")
+		}
+	}
 	if e := ObserveUnlimitedAccounts(cfg); e != nil {
 		out.Warning("SQLite observation unavailable; recorded usage retained")
 	}
@@ -270,7 +275,7 @@ const ExpiryTimerName = "rovunet-user-expiry.timer"
 // EnsureExpiryTimer installs the 5-minute limits timer when some user has an
 // expiry or a traffic limit. It is idempotent.
 func EnsureExpiryTimer(cfg *config.Config) error {
-	if !HasLimitedUsers(cfg) && !hasSQLiteAccounts(cfg) {
+	if !HasLimitedUsers(cfg) && !hasSQLiteAccounts(cfg) && !hasPendingMeter(cfg) {
 		return nil
 	}
 	self, err := config.SelfPath()

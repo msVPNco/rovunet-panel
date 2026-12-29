@@ -102,5 +102,23 @@ func (s Store) LocalStatus(ctx context.Context) []string {
 	default:
 		state = "unknown"
 	}
-	return append(lines, managedUnit+": "+state, "Local checks only. Test a client separately for connectivity and routing.")
+	lines = append(lines, managedUnit+": "+state)
+	units := exec.CommandContext(child, "systemctl", "list-units", "--no-pager", "--no-legend", "--plain", "--all", "rovunet-openvpn-internet@*.service")
+	units.WaitDelay = 250 * time.Millisecond
+	if output, err := units.Output(); err == nil {
+		count := 0
+		for _, line := range strings.Split(string(output), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 4 && strings.HasPrefix(fields[0], "rovunet-openvpn-internet@") && strings.HasSuffix(fields[0], ".service") {
+				lines = append(lines, fields[0]+": "+fields[2])
+				count++
+			}
+		}
+		if count == 0 {
+			lines = append(lines, "OpenVPN IPv4 internet service: not loaded")
+		}
+	} else {
+		lines = append(lines, "OpenVPN IPv4 internet service: unknown")
+	}
+	return append(lines, "Local checks only. Test a client separately for connectivity and routing.")
 }

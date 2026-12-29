@@ -1051,7 +1051,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 	}
 
 	if binary.OfflineDir == "" {
-		if err := EnsureGeoTimer(); err != nil { out.Warning("Automatic country detection is pending; run rovunet geo-country --refresh") }
+		if err := EnsureGeoTimer(); err != nil {
+			out.Warning("Automatic country detection is pending; run rovunet geo-country --refresh")
+		}
 	}
 
 	// ── Step 7: Summary ────────────────────────────────────────────
@@ -1205,7 +1207,7 @@ func soarRecipients(cfg *config.Config) []config.UserConfig {
 	// A traffic-limited user is not given the shared, unmeasured Soar config.
 	var out []config.UserConfig
 	for _, u := range cfg.Users {
-		if !u.Expired(time.Now()) && protocols.Allowed("soar-direct", u.MeteredOnly(), u.ExpiresAt != "") {
+		if u.AllowsRoute("soar-direct", protocols.Ordinary, time.Now()) {
 			out = append(out, u)
 		}
 	}

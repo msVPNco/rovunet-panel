@@ -1,0 +1,42 @@
+#!/bin/bash
+# Called inside a fresh unshared network and mount namespace, never on a host.
+set -euo pipefail
+test -z "$(ip -4 route show default)"
+test "$(ip -o link |wc -l)" = 1
+mount --make-rprivate /
+mount -t tmpfs tmpfs /run
+ip link set lo up
+ip netns add openvpn-client
+ip netns add lab-peer
+d=$(mktemp -d)
+trap 'if [[ -n ${peer:-} ]]; then kill "$peer" 2>/dev/null || true; fi; ip netns del openvpn-client; ip netns del lab-peer; rm -rf "$d"' EXIT
+ip link add lab-in type veth peer name lab-client netns openvpn-client
+ip addr add 192.0.2.1/30 dev lab-in
+ip link set lab-in up
+nsenter --net=/run/netns/openvpn-client ip link set lo up
+nsenter --net=/run/netns/openvpn-client ip addr add 192.0.2.2/30 dev lab-client
+nsenter --net=/run/netns/openvpn-client ip link set lab-client up
+nsenter --net=/run/netns/openvpn-client ip route add default via 192.0.2.1
+ip link add lab-wan type veth peer name wan-peer netns lab-peer
+ip addr add 11.0.0.1/30 dev lab-wan
+ip link set lab-wan up
+nsenter --net=/run/netns/lab-peer ip addr add 11.0.0.2/30 dev wan-peer
+nsenter --net=/run/netns/lab-peer ip addr add 192.168.9.9/32 dev lo
+nsenter --net=/run/netns/lab-peer ip link set lo up
+nsenter --net=/run/netns/lab-peer ip link set wan-peer up
+nsenter --net=/run/netns/lab-peer ip route add default via 11.0.0.1
+ip route add 192.168.9.9/32 via 11.0.0.2
+sysctl -qw net.ipv4.ip_forward=1
+nft add table inet fixture
+nft 'add chain inet fixture forward { type filter hook forward priority -30; policy accept; }'
+nft add rule inet fixture forward iifname lab-in drop
+if nsenter --net=/run/netns/openvpn-client ping -q -c1 -W1 11.0.0.2; then exit 1; fi
+ping -q -c1 -W1 192.168.9.9
+export ROVUNET_TEST_PROBE="$(realpath "$(dirname "$0")/probe.py")"
+export ROVUNET_TEST_OPENVPN="$(command -v openvpn)" ROVUNET_TEST_PANEL="$1" ROVUNET_TEST_OVPN_WAN=lab-wan
+export LAB_DIR="$d"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=lab.invalid -addext subjectAltName=DNS:lab.invalid -keyout "$d/key" -out "$d/cert" 2>/dev/null
+nsenter --net=/run/netns/lab-peer python3 "$ROVUNET_TEST_PROBE" server &
+peer=$!
+"$2" -test.v -test.timeout=90s -test.run='^TestPrivateOpenVPNEgress$'
+nft list table inet fixture >/dev/null

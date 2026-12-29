@@ -68,7 +68,7 @@ func copyGeneration(from, to string) error {
 		if e != nil {
 			return e
 		}
-		if e = safefile.Write(filepath.Join(to, f.Name()), data, 0644); e != nil {
+		if e = safefile.Write(filepath.Join(to, f.Name()), data, publicationMode(data)); e != nil {
 			return e
 		}
 	}
@@ -210,7 +210,7 @@ func renderIntent(cfg *config.Config, u *config.UserConfig, j rotateIntent) erro
 			if i == 1 {
 				client = "windows"
 			}
-			body, e = buildFeedForClient(cfg, *u, client)
+			body, e = renderFeed(cfg, *u, client, false)
 			if e != nil {
 				return e
 			}

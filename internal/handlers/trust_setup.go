@@ -18,7 +18,7 @@ var trustCompleteSpecs = []completeCoreSpec{
 }
 
 func trustEligible(u config.UserConfig) bool {
-	return !u.Expired(time.Now()) && protocols.Allowed("trusttunnel", u.MeteredOnly(), u.ExpiresAt != "")
+	return u.AllowsRoute("trusttunnel", protocols.Ordinary, time.Now())
 }
 
 func productionTrustSetupOps(out actions.OutputWriter) completeSetupOps {

@@ -1,7 +1,7 @@
 name: OpenVPN engine preview
 on:
   push:
-    branches: ['feature/openvpn-integration', 'feature/panel-service-integration']
+    branches: ['feature/openvpn-integration', 'feature/panel-service-integration', 'feature/openvpn-subscription']
   pull_request:
     paths:
       - 'internal/openvpn/**'
@@ -26,7 +26,7 @@ jobs:
       - name: Install distribution OpenVPN for this disposable test runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openvpn iproute2 iputils-ping
+          sudo apt-get install -y --no-install-recommends openvpn iproute2 iputils-ping nftables
           openvpn --version
       - name: Exercise local TLS establishment and certificate rejection
         run: |
@@ -53,5 +53,11 @@ jobs:
             export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
             export ROVUNET_TEST_OPENVPN_TUN=1
             "$1" -test.v -test.timeout=2m -test.run="^TestOpenVPNEngineCertificates$/^bidirectional-tun$"
-          ' openvpn-test "${RUNNER_TEMP}/openvpn-fixture.test"
+            export ROVUNET_TEST_PANEL="$2"
+            "$1" -test.v -test.timeout=2m -test.run="^TestManagedTUN$"
+          ' openvpn-test "${RUNNER_TEMP}/openvpn-fixture.test" "$RUNNER_TEMP/rovunet-openvpn-fixture"
+      - name: Verify the enrolled private feed, TCP over TUN, DNS, IPv4 NAT, isolation and live revocation
+        run: |
+          go test -c ./internal/handlers -o "$RUNNER_TEMP/egress.test"
+          sudo unshare --mount --net --fork bash tools/openvpn/egress-lab "$RUNNER_TEMP/rovunet-openvpn-fixture" "$RUNNER_TEMP/egress.test"
       - run: go vet ./internal/openvpn ./internal/protocols

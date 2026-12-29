@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/msVPNco/rovunet-panel/internal/access"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 )
 
@@ -42,31 +43,9 @@ func VerifyPanelClient(configPath, name string) error {
 }
 
 func eligibleAccount(cfg *config.Config, name string) *config.UserConfig {
-	if cfg.RecoverySealed || !panelPrincipal.MatchString(name) {
+	if !panelPrincipal.MatchString(name) {
 		return nil
 	}
-	accountID, periodID := name[:32], name[32:]
-	var account *config.UserConfig
-	for i := range cfg.Users {
-		candidate := &cfg.Users[i]
-		if candidate.AccountID != accountID {
-			continue
-		}
-		if account != nil {
-			return nil
-		}
-		account = candidate
-	}
-	if account == nil || account.PeriodID != periodID || config.ValidateUsername(account.Username) != nil ||
-		account.QuotaGB != 0 || account.ExpiresAt != "" || account.Donation || account.SQLiteMeter != nil ||
-		account.FederationGrant != "" || account.SharedLegacyOperation != "" || cfg.HasCarryHold(account.Username) ||
-		config.FiniteUpgradePending(cfg.Path(), account.Username) || config.LegacyPartitionOnHold(cfg.Path(), account.Username) {
-		return nil
-	}
-	for _, archived := range cfg.Archived {
-		if archived.AccountID == accountID && archived.PeriodID == periodID {
-			return nil
-		}
-	}
+	account, _ := access.UnrestrictedLocal(cfg, name[:32], name[32:])
 	return account
 }

@@ -1,5 +1,9 @@
 # Rovunet Panel 2
 
+## 2.3.3 candidate (unreleased)
+
+See [account eligibility](docs/fa/access-233.md). Run `rovunet access-policy` for ceilings and `rovunet users --action routes --username alice` for provisioned IDs. The 31st route requires explicit private OpenVPN enrollment on an unrestricted local account. Android and desktop receive the same client identity. Public IPv4 egress requires separate setup.
+
 ## Panel 2.3.2
 
 Use **Maintenance → Update** from 2.3.1. See the [signed installation and upgrade checks](docs/releases/v2.3.2.md) and [four open qualification gates](docs/release-gates.json).
@@ -23,7 +27,7 @@ Self-hosted Linux access server with account management, signed updates, encrypt
 
 ## Complete installation
 
-A normal installation provisions **15 managed cores** and the base HTTPS, SSH and DNS services. An account receives **30 profiles when unlimited**, **29 when time limited**, and **6 when traffic limited**, with or without a time limit. These are configuration paths, not 30 separate protocols. Missing certificates, occupied ports or failed engines are reported; a partial setup is not reported as complete.
+A normal installation provisions **15 managed cores** and the base HTTPS, SSH and DNS services. An account receives **30 profiles when unlimited**, **27 when time limited**, and **6 when traffic limited**, with or without a time limit. These are configuration paths, not 30 separate protocols. Missing certificates, occupied ports or failed engines are reported; a partial setup is not reported as complete.
 
 Use a fresh Ubuntu 24.04 LTS server with root access and systemd. AMD64 and ARM64 binaries are supplied. ARM64 emulation and native AMD64 evidence are distinguished in the acceptance report. Other distributions need runtime qualification. Point the HTTPS hostname to the server and delegate DNS tunnel subdomains to its authoritative DNS listener. Cloud proxying must be disabled for UDP/raw protocol endpoints. Permit the required cloud-firewall ports.
 

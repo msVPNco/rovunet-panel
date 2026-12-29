@@ -21,7 +21,8 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/safefile"
 )
 
-// Keep private keys out of both the subscription tree and panel exports.
+// Keep CA and server keys private. Only an explicitly enrolled subscription leaf
+// may be delivered through its own private subscription.
 // Only an administrator can opt in. The server reads the leaf, not ca.key.
 const StateDir = "/var/lib/rovunet-openvpn"
 const serverName = "rovunet-openvpn"
@@ -165,6 +166,14 @@ func (s Store) authority() (*Authority, error) {
 // The private copy of each .ovpn is the single source of authorization.
 // Replacing it atomically rotates the permitted leaf. Removing it revokes it.
 func (s Store) Issue(username string) (string, error) {
+	return s.issue(username, false)
+}
+
+func (s Store) IssueSubscription(username string) (string, error) {
+	return s.issue(username, true)
+}
+
+func (s Store) issue(username string, enroll bool) (string, error) {
 	if config.ValidateUsername(username) != nil {
 		return "", errPanelClientDenied
 	}
@@ -207,6 +216,12 @@ func (s Store) Issue(username string) (string, error) {
 	if err = cfg.VerifyCurrentSnapshot(); err != nil {
 		return "", err
 	}
+	if enroll {
+		if !validSubscription(cfg, *u) {
+			return "", errPanelClientDenied
+		}
+		profile = append([]byte(marker(cfg, *u)), profile...)
+	}
 	path := s.file(username + ".ovpn")
 	if err = safefile.Write(path, profile, 0600); err != nil {
 		return "", err
@@ -234,6 +249,9 @@ func (s Store) authorized(cfg *config.Config, name, fingerprint string, now time
 	}
 	raw, err := s.read(u.Username + ".ovpn")
 	if err != nil {
+		return false
+	}
+	if bytes.HasPrefix(raw, []byte(subscriptionPrefix)) && (!validSubscription(cfg, *u) || !bytes.HasPrefix(raw, []byte(marker(cfg, *u)))) {
 		return false
 	}
 	_, rest, ok := bytes.Cut(raw, []byte("\n<cert>\n"))

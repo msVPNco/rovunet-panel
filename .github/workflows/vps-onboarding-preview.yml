@@ -2,7 +2,7 @@ name: VPS onboarding preview CI
 
 on:
   push:
-    branches: ['feature/v2.3.0-vps-onboarding', 'feature/panel-service-integration']
+    branches: ['feature/v2.3.0-vps-onboarding', 'feature/panel-service-integration', 'feature/openvpn-subscription']
     paths:
       - 'internal/clientcfg/**'
       - 'internal/clientexport/**'
@@ -141,7 +141,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
-      LAB_VERSION: ${{ github.ref == 'refs/heads/feature/panel-service-integration' && '2.3.1-integration' || '2.3.0' }}
+      LAB_VERSION: ${{ github.ref == 'refs/heads/feature/openvpn-subscription' && '2.3.3-integration' || github.ref == 'refs/heads/feature/panel-service-integration' && '2.3.1-integration' || '2.3.0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

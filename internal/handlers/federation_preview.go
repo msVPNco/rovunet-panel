@@ -31,7 +31,7 @@ func FederationAccount(cfg *config.Config, account, period string) (config.UserC
 func federationFeed(cfg *config.Config,u config.UserConfig,platform string)(federation.Feed,error) {
  client:=""
  switch platform {case "android":case "windows":client="windows";default:return federation.Feed{},fmt.Errorf("unknown platform")}
- data,e:=buildFeedForClient(cfg,u,client)
+ data,e:=renderFeed(cfg,u,client,false)
  if e!=nil{return federation.Feed{},fmt.Errorf("local subscription generation failed")}
  if len(data)==0{return federation.Feed{Version:1,Name:u.Username,Items:[]federation.Item{}},nil}
  return federation.DecodeFeed(data)

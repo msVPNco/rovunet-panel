@@ -122,7 +122,7 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 		if protocol == config.TransportSoar && t.Backend == config.BackendDirect {
 			protocol = "soar-direct"
 		}
-		if (user.SQLiteMeter != nil && user.QuotaGB > 0 && t.Transport != config.TransportVLESS) || !t.Enabled || !protocols.Allowed(protocol, user.MeteredOnly(), user.ExpiresAt != "") || (clientcfg.PlainSOCKS(&t) && !opts.All) {
+		if !t.Enabled || !user.AllowsRoute(protocol, protocols.Native, time.Now()) || (clientcfg.PlainSOCKS(&t) && !opts.All) {
 			continue
 		}
 		if t.Transport == config.TransportVLESS && user.Username == "" {
