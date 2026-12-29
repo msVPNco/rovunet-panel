@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/safefile"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,6 +80,9 @@ func RemoveOwnedSSHConfig() error {
 		return err
 	}
 	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	if err = safefile.SyncDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	for _, unit := range []string{"ssh.service", "sshd.service"} {

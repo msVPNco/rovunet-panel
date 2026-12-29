@@ -25,6 +25,7 @@ const (
 	SystemUsers        = "system.users"
 	SystemStats        = "system.stats"
 	SystemDiag         = "system.diag"
+	SystemDoctor       = "system.doctor"
 	SystemCertificates = "system.certificates"
 	SystemMTU          = "system.mtu"
 	SystemBackup       = "system.backup"

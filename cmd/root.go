@@ -12,6 +12,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/menu"
 	"github.com/msVPNco/rovunet-panel/internal/migrate"
 	"github.com/msVPNco/rovunet-panel/internal/version"
+	"github.com/msVPNco/rovunet-panel/internal/vpsbootstrap"
 	"github.com/spf13/cobra"
 
 	// Register all actions
@@ -45,6 +46,8 @@ var rootCmd = &cobra.Command{
 		}
 		// post-update runs the migration itself, with its own error policy.
 		if cmd.Name() != "post-update" && migrate.Needed() && os.Geteuid() == 0 {
+			release,e:=config.LockSharedFrontMaintenance(config.DefaultConfigFile,false)
+			if e!=nil{return e};defer release()
 			return migrate.Run(func(s string) { fmt.Println(s) })
 		}
 		return nil
@@ -58,13 +61,18 @@ func init() {
 
 	// Wire dispatcher for menu → handlers (breaks import cycle)
 	menu.Dispatcher = handlers.Dispatch
+	menu.VPSManager = sharedVPSMenuOperations(managerRoot)
 	rootCmd.AddCommand(&cobra.Command{Use: "update-compatibility", Hidden: true, Args: cobra.NoArgs, Run: func(cmd *cobra.Command, args []string) { cmd.Println(handlers.OnlineUpdateABI) }})
 
 	rootCmd.AddCommand(&cobra.Command{Use: "upgrade-installed TARGET", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return handlers.UpgradeInstalled(args[0])
 	}})
+	rootCmd.AddCommand(&cobra.Command{Use: "vps-check", Short: "Read-only VPS SSH readiness check (preview)", Args: cobra.NoArgs, PersistentPreRunE: func(cmd *cobra.Command,args []string) error { return nil }, RunE: func(cmd *cobra.Command,args []string) error { return vpsbootstrap.InteractiveCheck(cmd.Context()) }})
+	rootCmd.AddCommand(&cobra.Command{Use: "vps-prepare", Short: "Prepare only the signed VPS binary (preview; no enrollment)", Args: cobra.NoArgs, PersistentPreRunE: func(cmd *cobra.Command,args []string) error { return nil }, RunE: func(cmd *cobra.Command,args []string) error { return vpsbootstrap.InteractivePrepare(cmd.Context()) }})
+
 	// Register action-based subcommands
 	registerActionCommands()
+	registerReportCommands()
 
 	// Hidden internal command: called by 'update' after replacing the binary
 	// so that transport downloads and service regeneration use the new code.
@@ -125,6 +133,7 @@ func init() {
 					problems = append(problems, err)
 				}
 			}
+			if err := handlers.EnsureGeoTimer(); err != nil { fmt.Fprintln(os.Stderr, "Automatic country detection is pending; run rovunet geo-country --refresh") }
 			if len(problems) > 0 {
 				fmt.Fprintln(os.Stderr, "Update incomplete. Retry with the installed panel; recovery files are retained.")
 				if strict {
@@ -174,6 +183,7 @@ func registerActionCommands() {
 		actions.SystemUsers:        "users",
 		actions.SystemStats:        "stats",
 		actions.SystemDiag:         "diag",
+		actions.SystemDoctor:       "doctor",
 		actions.SystemCertificates: "certificates",
 		actions.SystemMTU:          "mtu",
 		actions.SystemBackup:       "backup",
@@ -247,5 +257,6 @@ func loadOrDefaultConfig() (*config.Config, error) {
 
 // Execute runs the root command.
 func Execute() error {
+	guardSharedFrontDirectCommands(rootCmd)
 	return rootCmd.Execute()
 }

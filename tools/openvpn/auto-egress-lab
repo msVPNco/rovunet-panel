@@ -1,0 +1,60 @@
+#!/bin/bash
+# Called inside a fresh unshared network and mount namespace, never on a host.
+set -euo pipefail
+test "$#" = 2
+test "${ROVUNET_TEST_AUTO_OVPN_CONTAINER:-}" = disposable
+panel="$(realpath "$1")"
+tests="$(realpath "$2")"
+fixture="$(realpath "$(dirname "$0")")"
+test -z "$(ip -4 route show default)"
+test "$(ip -o link |wc -l)" = 1
+mount --make-rprivate /
+for dir in /run /etc /var/lib /usr/local/bin; do
+    mount -t tmpfs tmpfs "$dir"
+done
+ip link set lo up
+ip netns add openvpn-client
+ip netns add lab-peer
+d=$(mktemp -d)
+trap 'if [[ -n ${peer:-} ]]; then kill "$peer" 2>/dev/null || true; fi; ip netns del openvpn-client; ip netns del lab-peer; rm -rf "$d"' EXIT
+ip link add lab-in type veth peer name lab-client netns openvpn-client
+ip addr add 192.0.2.1/30 dev lab-in
+ip link set lab-in up
+nsenter --net=/run/netns/openvpn-client ip link set lo up
+nsenter --net=/run/netns/openvpn-client ip addr add 192.0.2.2/30 dev lab-client
+nsenter --net=/run/netns/openvpn-client ip link set lab-client up
+nsenter --net=/run/netns/openvpn-client ip route add default via 192.0.2.1
+ip link add lab-wan type veth peer name wan-peer netns lab-peer
+ip addr add 11.0.0.1/30 dev lab-wan
+ip link set lab-wan up
+nsenter --net=/run/netns/lab-peer ip addr add 11.0.0.2/30 dev wan-peer
+nsenter --net=/run/netns/lab-peer ip addr add 192.168.9.9/32 dev lo
+nsenter --net=/run/netns/lab-peer ip link set lo up
+nsenter --net=/run/netns/lab-peer ip link set wan-peer up
+nsenter --net=/run/netns/lab-peer ip route add default via 11.0.0.1
+ip route add 192.168.9.9/32 via 11.0.0.2
+test "$(cat /proc/sys/net/ipv4/ip_forward)" = 0
+ip -4 route add default via 11.0.0.2 dev lab-wan
+if command -v iptables; then iptables -P FORWARD DROP; fi
+install -m 755 "$panel" /usr/local/bin/rovunet
+install -m 755 "$fixture/systemctl-fixture.py" /usr/local/bin/systemctl
+mkdir -p /etc/rovunet /etc/systemd/system
+export ROVUNET_TEST_AUTO_OVPN=isolated-egress-lab
+nft add table inet fixture
+nft 'add chain inet fixture forward { type filter hook forward priority -30; policy accept; }'
+nft add rule inet fixture forward iifname lab-in drop
+if nsenter --net=/run/netns/openvpn-client ping -q -c1 -W1 11.0.0.2; then exit 1; fi
+ping -q -c1 -W1 192.168.9.9
+export ROVUNET_TEST_PROBE="$fixture/probe.py"
+export ROVUNET_TEST_OPENVPN="$(command -v openvpn)" ROVUNET_TEST_PANEL="$panel" ROVUNET_TEST_OVPN_WAN=lab-wan
+export LAB_DIR="$d"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=lab.invalid -addext subjectAltName=DNS:lab.invalid -keyout "$d/key" -out "$d/cert" 2>/dev/null
+nsenter --net=/run/netns/lab-peer python3 "$ROVUNET_TEST_PROBE" server &
+peer=$!
+"$tests" -test.v -test.timeout=90s -test.run='^TestAutomaticOpenVPNHost$'
+nft list table inet fixture >/dev/null
+
+test "$(cat /proc/sys/net/ipv4/ip_forward)" = 0
+test "$(cat /proc/sys/net/ipv4/conf/lab-wan/forwarding)" = 0
+! ip link show rvovpn0
+! nft list table inet rovunet_ovpn

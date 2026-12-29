@@ -14,3 +14,22 @@ func TestShadowsocksVariantsNeverBypassTrafficQuotas(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreviewedOpenVPNNeverEntersAccountPolicy(t *testing.T) {
+	for _, protocol := range []string{"openvpn", "openvpn-tcp", "openvpn-udp"} {
+		if Metered(protocol) || QuotaEligible(protocol) {
+			t.Fatalf("unreviewed OpenVPN claimed accounting capability: %s", protocol)
+		}
+		for _, limited := range []bool{false, true} {
+			for _, timed := range []bool{false, true} {
+				if Allowed(protocol, limited, timed) {
+					t.Fatalf("unreviewed OpenVPN allowed: %s limited=%v timed=%v", protocol, limited, timed)
+				}
+			}
+		}
+	}
+	// Keep the already reviewed finite VLESS path and other policies unchanged.
+	if !Allowed("vless", true, true) || !Allowed("trojan", false, false) || Allowed("trojan", true, false) {
+		t.Fatal("reviewed protocol policy changed")
+	}
+}

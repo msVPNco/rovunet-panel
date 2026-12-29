@@ -345,44 +345,11 @@ func useResolvedUplink(path, stub, uplink string) error {
 	return dir.Sync()
 }
 
-// FreePort kills any process listening on the given port/protocol.
-// Uses fuser if available, falls back to lsof + kill.
+// FreePort is a compatibility name for a non-destructive availability check.
+// A listener owned by another program is never killed or adopted.
 func FreePort(port int, proto string) error {
-	if _, err := exec.LookPath("fuser"); err == nil {
-		// fuser -k sends SIGKILL to all processes using the port
-		protoFlag := fmt.Sprintf("%d/%s", port, proto)
-		_ = exec.Command("fuser", "-k", protoFlag).Run()
-		return nil
-	}
-
-	// Fallback: ss to find PIDs, then kill
-	// Match the requested protocol: "-tlnp" alone lists only TCP listeners,
-	// so freeing a UDP port used to miss the real holder and could instead
-	// kill an unrelated TCP service that happened to share the port number.
-	ssFlags := "-tlnp"
-	if proto == "udp" {
-		ssFlags = "-ulnp"
-	}
-	out, err := exec.Command("ss", ssFlags, fmt.Sprintf("sport = :%d", port)).Output()
-	if err != nil {
-		return nil // can't determine, skip
-	}
-	// Parse PIDs from ss output (format: pid=1234)
-	for _, line := range splitLines(string(out)) {
-		for _, field := range splitFields(line) {
-			if len(field) > 4 && field[:4] == "pid=" {
-				pid := field[4:]
-				// strip trailing comma or paren
-				for len(pid) > 0 && (pid[len(pid)-1] == ',' || pid[len(pid)-1] == ')') {
-					pid = pid[:len(pid)-1]
-				}
-				_ = exec.Command("kill", "-9", pid).Run()
-			}
-		}
-	}
-	return nil
+	return PortFree(port, proto)
 }
-
 func splitLines(s string) []string {
 	var lines []string
 	start := 0

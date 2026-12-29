@@ -304,6 +304,7 @@ func (s *Store) NewPeriod(ctx context.Context, k Key, limit int64) error {
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
+		if e=rejectLegacyPartition(ctx,c,k);e!=nil{return e}
 		_, e = c.ExecContext(ctx, "INSERT INTO periods VALUES(?,?,'active','finite',?,'none',NULL,0)", k.Account, k.Period, limit)
 		return e
 	})
@@ -423,6 +424,7 @@ func (s *Store) ImportOpening(ctx context.Context, p Checkpoint) error {
 	k := Key{p.Account, p.Period}
 	hash := sha256.Sum256([]byte(p.Proof))
 	return s.change(ctx, k, "opening", p.ID, p, func(ctx context.Context, c *sql.Conn) error {
+		if e := rejectLegacyPartition(ctx,c,k); e != nil { return e }
 		if _, e := active(ctx, c, k); e != nil {
 			return e
 		}

@@ -117,6 +117,7 @@ func limitSummary(u config.UserConfig) string {
 // removeUserFully removes a user from the system, the config and every
 // service that holds credentials. Some engines cannot close existing streams.
 func removeUserFully(cfg *config.Config, out actions.OutputWriter, username string) error {
+	if u:=cfg.GetUser(username);u!=nil&&u.SharedLegacyOperation!=""{return config.ErrSharedLegacyAuthority}
 	// A traffic-limited user has no SSH account, so there may be nothing to remove.
 	if err := revokeSSH(username); err != nil {
 		return fmt.Errorf("failed to remove SSH user: %w", err)
@@ -180,11 +181,17 @@ func EnforceLimits(cfg *config.Config, out actions.OutputWriter, now time.Time) 
 	if err != nil {
 		out.Warning("traffic counting: " + err.Error() + "; the counts may be low")
 	}
+	if collectErr == nil && err == nil && hasPendingMeter(cfg) {
+		if e := retryRecordedMeters(cfg); e != nil {
+			out.Warning("SQLite migration pending; previous counters retained")
+		}
+	}
 	if e := ObserveUnlimitedAccounts(cfg); e != nil {
 		out.Warning("SQLite observation unavailable; recorded usage retained")
 	}
 	var gone []string
 	for _, u := range append([]config.UserConfig(nil), cfg.Users...) {
+		if u.SharedLegacyOperation!=""{continue}
 		reason := ""
 		switch {
 		case u.Expired(now):
@@ -268,7 +275,7 @@ const ExpiryTimerName = "rovunet-user-expiry.timer"
 // EnsureExpiryTimer installs the 5-minute limits timer when some user has an
 // expiry or a traffic limit. It is idempotent.
 func EnsureExpiryTimer(cfg *config.Config) error {
-	if !HasLimitedUsers(cfg) && !hasSQLiteAccounts(cfg) {
+	if !HasLimitedUsers(cfg) && !hasSQLiteAccounts(cfg) && !hasPendingMeter(cfg) {
 		return nil
 	}
 	self, err := config.SelfPath()
@@ -324,7 +331,14 @@ func forgetArchived(cfg *config.Config, username string) bool {
 // renewedUser is a stopped user brought back: the same password, link and
 // account, a new period, and limits counted from now.
 func renewedUser(arch config.ArchivedUser, days, gb int, now time.Time) config.UserConfig {
+	if arch.Donation {
+		days, gb = 0, donationQuotaGB
+	}
 	u := newUser(arch.Username, arch.Password, days, gb, now) // a new PeriodID
+	if arch.Donation {
+		u.Donation = true
+		u.DonationCreatedAt = now.UTC().Format(time.RFC3339)
+	}
 	if arch.SubToken != "" {
 		u.SubToken = arch.SubToken // the same link works again
 	}
@@ -361,8 +375,21 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	if arch == nil {
 		return fmt.Errorf("%q is not a stopped user", username)
 	}
+	if arch.FederationGrant != "" || strings.HasPrefix(arch.Username, "rvf-") { return fmt.Errorf("federated accounts must be renewed by their coordinator") }
 	if cfg.GetUser(username) != nil {
 		return fmt.Errorf("user %q already exists", username)
+	}
+	if arch.Donation {
+		if strings.TrimSpace(daysArg) != "" || strings.TrimSpace(gbArg) != "" {
+			days, gb, err := askUserLimits(daysArg, gbArg)
+			if err != nil {
+				return err
+			}
+			if days != 0 || (strings.TrimSpace(gbArg) != "" && gb != donationQuotaGB) {
+				return fmt.Errorf("Free config renewal requires 50 GB and no expiry")
+			}
+		}
+		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
 	}
 	days, gb, err := askUserLimits(daysArg, gbArg)
 	if err != nil {
@@ -420,3 +447,4 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	out.Success(fmt.Sprintf("User %q renewed: %s. The same password and subscription link work again.", username, limitSummary(u)))
 	return nil
 }
+

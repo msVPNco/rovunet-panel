@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/clientexport"
 	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"github.com/msVPNco/rovunet-panel/internal/safefile"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 )
@@ -41,6 +43,7 @@ type subFeed struct {
 }
 
 var subscriptionWriteMu sync.Mutex
+var openVPNDir = openvpn.StateDir
 
 func userSubscriptionItems(cfg *config.Config, u config.UserConfig) ([]subItem, error) {
 	return subscriptionItemsForClient(cfg, u, "")
@@ -92,6 +95,26 @@ func buildFeed(cfg *config.Config, u config.UserConfig) ([]byte, error) {
 }
 
 func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) ([]byte, error) {
+	return renderFeed(cfg, u, client, true)
+}
+
+// A rotation bridge or a federation snapshot must never inherit a private
+// client key, even if its source was a permitted local subscription.
+func renderFeed(cfg *config.Config, u config.UserConfig, client string, private bool) ([]byte, error) {
+	items, err := inventory(cfg, u, client, private)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return json.MarshalIndent(subFeed{Version: 1, Name: u.Username, Items: items}, "", "  ")
+}
+
+// Use the very same inventory, including secondary addresses, in the
+// operator's redacted preview and the actual feed renderer.
+func feedItems(cfg *config.Config, u config.UserConfig, client string) ([]subItem, error) {
+	return inventory(cfg, u, client, true)
+}
+
+func inventory(cfg *config.Config, u config.UserConfig, client string, private bool) ([]subItem, error) {
 	if e := cfg.ValidateAddressIdentities(); e != nil {
 		return nil, e
 	}
@@ -99,17 +122,28 @@ func buildFeedForClient(cfg *config.Config, u config.UserConfig, client string) 
 	if err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
+	if len(items) == 0 && !private {
 		return nil, nil
 	}
 	items, err = extraAddressItemsForClient(cfg, u, items, client)
 	if err != nil {
 		return nil, err
 	}
+	if private && (client == "" || client == "android" || client == "windows") && subscriptionHost(cfg) != "" {
+		store := openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}
+		if uri := store.SubscriptionLink(cfg, u); uri != "" {
+			for _, item := range items {
+				if item.ID == openvpn.SubscriptionID {
+					return nil, errors.New("reserved OpenVPN route ID is in use")
+				}
+			}
+			items = append(items, subItem{ID: openvpn.SubscriptionID, Link: uri})
+		}
+	}
 	if len(items) > 1000 {
 		return nil, errors.New("subscription exceeds the strict v1 reader's 1000-item limit; reduce extra addresses; previous feed retained")
 	}
-	return json.MarshalIndent(subFeed{Version: 1, Name: u.Username, Items: items}, "", "  ")
+	return items, nil
 }
 
 // WriteSubscriptions brings the subscription files in line with the users:
@@ -128,6 +162,9 @@ func WriteSubscriptions(cfg *config.Config, out actions.OutputWriter) error {
 	return withPublicationLock(func() error {
 		if err := cfg.RefreshIfChanged(); err != nil {
 			return err
+		}
+		if cfg.Path() != "" && config.LegacyPartitionPending(cfg.Path()) {
+			return config.ErrLegacyPartitionPending
 		}
 		if err := resumeCarry(cfg); err != nil {
 			return err
@@ -171,6 +208,9 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	if err := cfg.RefreshIfChanged(); err != nil {
 		return fmt.Errorf("could not refresh current account state; previous subscription files retained: %w", err)
 	}
+	if cfg.Path() != "" && config.LegacyPartitionPending(cfg.Path()) {
+		return config.ErrLegacyPartitionPending
+	}
 	if err := cfg.ValidateSubscriptionTokens(); err != nil {
 		return err
 	}
@@ -181,6 +221,22 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 		if err := cfg.Save(); err != nil {
 			return fmt.Errorf("save subscription tokens: %w", err)
 		}
+	}
+	// Run only after host setup committed and only within the publication lock.
+	// Publication remains atomic if enrollment of one account fails.
+	store := openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}
+	var enrollmentErr error
+	if _, err := store.AutomaticInterface(); err == nil {
+		for i := range cfg.Users {
+			u := &cfg.Users[i]
+			if openVPNDeliveryEligible(cfg, u) {
+				if err := store.AutoEnroll(cfg, *u); err != nil {
+					enrollmentErr = errors.Join(enrollmentErr, fmt.Errorf("OpenVPN enrollment for %s: %w", u.Username, err))
+				}
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		enrollmentErr = fmt.Errorf("OpenVPN automatic setup state: %w", err)
 	}
 	// Stage a complete copy; status revisions are continued from that copy.
 	root := transport.SubscriptionDir
@@ -203,6 +259,10 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 		}
 		allowed := map[string]bool{}
 		for _, u := range cfg.Users {
+			if u.SharedLegacyOperation != "" {
+				allowed[u.SubToken+trustSuffix] = true
+				continue
+			}
 			for i, ext := range aliasSuffixes {
 				if (i >= 2 && ext != trustSuffix) || rotationEligible(cfg, u) {
 					allowed[u.SubToken+ext] = true
@@ -223,6 +283,16 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 			return e
 		}
 		for _, f := range entries {
+			// Do not retain a private key on an unrelated render failure.
+			if allowed[f.Name()] && strings.HasSuffix(f.Name(), ".json") {
+				body, readErr := os.ReadFile(filepath.Join(dir, f.Name()))
+				if readErr != nil {
+					return errors.Join(renderErr, readErr)
+				}
+				if bytes.Contains(body, []byte("ovpn://")) {
+					allowed[f.Name()] = false
+				}
+			}
 			if !allowed[f.Name()] {
 				if e = os.Remove(filepath.Join(dir, f.Name())); e != nil {
 					return e
@@ -250,7 +320,16 @@ func writeCurrentSubscriptions(cfg *config.Config, out actions.OutputWriter) err
 	if cfg.Path() == "" {
 		return errors.Join(renderErr, apply())
 	} // in-memory fixture
-	return errors.Join(renderErr, cfg.WithCurrentFile(apply))
+	return errors.Join(enrollmentErr, errors.Join(renderErr, cfg.WithCurrentFile(apply)))
+}
+
+// Only the root-run HTTPS front may read the optional private app leaf.
+// Generation copies must preserve this even during rotation and rollback.
+func publicationMode(body []byte) os.FileMode {
+	if bytes.Contains(body, []byte("ovpn://")) {
+		return 0600
+	}
+	return 0644
 }
 func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string) error {
 	keep := map[string]bool{}
@@ -261,47 +340,56 @@ func renderCurrentInto(cfg *config.Config, out actions.OutputWriter, dir string)
 		if old, err := os.ReadFile(path); err == nil && string(old) == string(body) {
 			return
 		}
-		if err := safefile.Write(path, body, 0644); err != nil {
+		if err := safefile.Write(path, body, publicationMode(body)); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			return
 		}
 	}
-	status := func(u config.UserConfig, reason string, in statusInput, suffix string) {
+	in := newStatusInput(cfg, time.Now())
+	status := func(u config.UserConfig, reason string) {
 		if u.SubToken == "" {
 			return
 		}
-		name := u.SubToken + suffix + statusSuffix
+		// Both clients must see one reading, even if traffic is in flight.
 		st := buildStatus(in, u, reason)
 		if u.SQLiteMeter != nil && st.UsedBytes == nil && st.Metering != meteringNone {
 			return
 		}
-		keep[name] = true
-		body, err := statusBody(st, filepath.Join(dir, name))
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+		for _, suffix := range []string{"", ".windows"} {
+			name := u.SubToken + suffix + statusSuffix
+			body, err := statusBody(st, filepath.Join(dir, name))
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				return
 			}
-			return
+			write(name, body)
 		}
-		write(name, body)
 	}
-	in := newStatusInput(cfg, time.Now())
 	for _, u := range cfg.Users {
-		status(u, "", in, "")
-		status(u, "", in, ".windows")
+		if u.SharedLegacyOperation != "" {
+			continue
+		}
+		status(u, "")
 	}
 	// A stopped user keeps the status file, so the app can say why, but not
 	// the subscription: those configs no longer work.
 	for _, a := range cfg.Archived {
 		if cfg.GetUser(a.Username) == nil {
-			status(a.UserConfig, a.Reason, in, "")
-			status(a.UserConfig, a.Reason, in, ".windows")
+			status(a.UserConfig, a.Reason)
 		}
 	}
 	for _, u := range cfg.Users {
-		if !rotationEligible(cfg, u) {
+		// Keep existing trust, never regenerate the four shared resources
+		// as static per-node files.
+		if u.SharedLegacyOperation != "" {
+			keep[u.SubToken+trustSuffix] = true
+			continue
+		}
+		if !keep[u.SubToken+statusSuffix] || !rotationEligible(cfg, u) {
 			continue
 		}
 		trust, e := buildSubscriptionTrust(cfg, u)

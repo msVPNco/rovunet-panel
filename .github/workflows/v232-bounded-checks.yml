@@ -1,0 +1,107 @@
+name: v2.3.2 signed runtime and recovery
+on:
+  push:
+    branches: ['release-acceptance/v2.3.2']
+    paths: ['.github/workflows/v232-bounded-checks.yml']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    if: github.repository == 'msVPNco/rovunet-panel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      PIN: ab285681d87fd4a9c536891324fc3f0d0a049937
+      ARCH: amd64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ env.PIN }}
+          path: .reviewed
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: go.sum
+      - name: Verify the tag, source, production signature, assets and installed version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .reviewed rev-parse HEAD)" = "$PIN"
+          test "$(go env GOARCH)" = "$ARCH"
+          tag=v2.3.2
+          test "$tag" = "v$(make -s print-version)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$PIN"
+          root="$RUNNER_TEMP/rv"
+          mkdir -p "$root"/{candidate,baseline,runtime,evidence}
+          echo "ROOT=$root" >> "$GITHUB_ENV"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$root/candidate"
+          printf '%s  %s\n' e3b397a41b7cf6d560b5faff1fdb4d34c5c62ef9aef7daf703a1968dba47c327 "$root/candidate/RELEASE-MANIFEST.json" | sha256sum -c -
+          printf '%s  %s\n' bb8a250161c1048952db5bee8adac034f056310ec298af5fdde416ff56272c21 "$root/candidate/RELEASE-MANIFEST.sig" | sha256sum -c -
+          python3 -B .reviewed/scripts/verify-release.py --assets "$root/candidate" --tag "$tag" --commit "$PIN"
+          chmod +x "$root/candidate/"*-linux-"$ARCH"
+          test "$("$root/candidate/rovunet-linux-$ARCH" --version 2>&1)" = "rovunet $tag ($PIN)"
+      - name: Validate authenticated Xray, account feeds and recovery contracts
+        working-directory: .reviewed
+        run: |
+          set -euo pipefail
+          go mod download
+          install -m 755 "$ROOT/candidate/xray-linux-amd64" "$ROOT/runtime/xray"
+          cmp "$ROOT/candidate/xray-linux-amd64" "$ROOT/runtime/xray"
+          go_bin=$(command -v go)
+          modcache=$(go env GOMODCACHE)
+          cache="$ROOT/isolated-go-cache"
+          mkdir -p "$cache"
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            env "PATH=$PATH" ROVUNET_REVIEW25_ISOLATED=github-ci CI=true \
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$PWD" \
+            bash -euc '
+              test "$$" -eq 1
+              mount --make-rprivate /
+              ip link set lo up
+              for d in /etc /var/lib /tmp /root /run /usr/local/bin; do mount -t tmpfs tmpfs "$d"; done
+              mkdir -p /etc/ssl /etc/systemd/system
+              # OpenSSH resolves the current uid before reading a private key.
+              # These are synthetic entries in the fresh tmpfs /etc, not host accounts.
+              printf "%s\n" "root:x:0:0:root:/root:/bin/bash" >/etc/passwd
+              printf "%s\n" "root:x:0:" >/etc/group
+              printf "%s\n" "passwd: files" "group: files" >/etc/nsswitch.conf
+              printf "%s\n" "[req]" "distinguished_name=dn" "[dn]" "CN=localhost" >/tmp/openssl.cnf
+              export OPENSSL_CONF=/tmp/openssl.cnf TMPDIR=/tmp
+              export GOCACHE="$3" GOMODCACHE="$2" GOPROXY=off GOTOOLCHAIN=local GOENV=off
+              export GOMAXPROCS=4 GOFLAGS=-p=4
+              export XRAY="$4"
+              "$1" test -count=1 -timeout=15m -json -run "^($5)$" ./internal/coreplan ./internal/coreinstall ./internal/handlers
+            ' runtime "$go_bin" "$modcache" "$cache" "$ROOT/runtime/xray" "$CASES" \
+            | tee "$ROOT/evidence/runtime.jsonl"
+          python3 -B - "$ROOT/evidence/runtime.jsonl" <<'PYTHON'
+          import json, os, runpy, sys
+          from pathlib import Path
+          raw = Path(sys.argv[1]).read_bytes()
+          print(runpy.run_path('scripts/prepare-v2.2.4-release.py')['runtime_results'](raw))
+          passed = set()
+          for line in raw.splitlines():
+              event = json.loads(line)
+              if event['Action'] in ('skip', 'fail'):
+                  sys.exit('Failed or skipped: ' + event.get('Test', event['Package']))
+              if event['Action'] == 'pass':
+                  passed.add(event.get('Test'))
+          missing = set(os.environ['CASES'].split('|')) - passed
+          if missing:
+              sys.exit('Missing test evidence: ' + str(sorted(missing)))
+          PYTHON
+        env:
+          CASES: 'TestGeneratedConfigWithXray|TestManagedProtocolsRuntime|TestShadowsocksUDPPayload|TestSealedRecoveryTarget|TestRecoveryAuthorityLossFailsClosed|TestCoherentForwardReconcile|TestV2ContractFixtures|TestGeneratedSubscriptionsKeepStrictV1Contract|TestTimedCompleteAccountUsesEligibleTwentyNineWithoutFalsePending|TestFreshCompleteSetupExportsThirtyWithFixedReplacementPorts|TestFinitePublicationLossAndRecovery'
+      - name: Exercise candidate boundaries and recovery
+        working-directory: .reviewed
+        run: |
+          set -euo pipefail
+          panel="$ROOT/candidate/rovunet-linux-amd64"
+          sudo python3 scripts/test-bootstrap.py --work "$ROOT/bootstrap"
+          sudo python3 scripts/test-subscription-boundary.py --panel "$panel" --work "$ROOT/subscription-boundary"
+          sudo python3 scripts/test-encrypted-backup-cli.py --panel "$panel" --work "$ROOT/encrypted-backup"
+          sudo python3 scripts/test-router-systemd.py --panel "$panel" --work "$ROOT/router-systemd"

@@ -33,6 +33,11 @@ func (c *Config) CommitQuiescedFile(work func(*Config) error) error {
 	if sha256.Sum256(old) != c.diskSHA {
 		return ErrConcurrentChange
 	}
+	if LegacyPartitionPending(c.path) { return ErrLegacyPartitionPending }
+	// The callback may mutate the database before saving. Until coordinated
+	// carry is implemented, reject it for a configuration with this authority.
+	for _,u := range c.Users { if u.SharedLegacyOperation!="" { return ErrSharedLegacyAuthority } }
+	if SharedFrontPublicationPending(c.path) { return ErrSharedFrontPending }
 	// Only affected users are fenced by the coordinator's same-user operation.
 	return c.quiesceNames([]string{c.carryUser()}, func() error {
 		if e = work(c); e != nil {

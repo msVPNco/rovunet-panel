@@ -1,0 +1,75 @@
+name: OpenVPN engine preview
+on:
+  push:
+    branches: ['feature/openvpn-integration', 'feature/panel-service-integration', 'feature/openvpn-subscription']
+  pull_request:
+    paths:
+      - 'internal/openvpn/**'
+      - '.github/workflows/openvpn-preview.yml'
+permissions:
+  contents: read
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Install distribution OpenVPN for this disposable test runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openvpn iproute2 iputils-ping nftables
+          openvpn --version
+      - name: Exercise local TLS establishment and certificate rejection
+        run: |
+          go build -o "$RUNNER_TEMP/rovunet-openvpn-fixture" .
+          export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
+          export ROVUNET_TEST_PANEL="$RUNNER_TEMP/rovunet-openvpn-fixture"
+          go test -race -v -count=1 -timeout 4m ./internal/openvpn ./internal/protocols
+      - name: Verify the embedded internet service with systemd
+        run: |
+          unit="$RUNNER_TEMP/rovunet-openvpn-internet@.service"
+          "$RUNNER_TEMP/rovunet-openvpn-fixture" openvpn internet-unit > "$unit"
+          cmp internal/openvpn/rovunet-openvpn-internet@.service "$unit"
+          sudo unshare --mount --fork bash -euo pipefail -c '
+            mount --make-rprivate /
+            mount -t tmpfs tmpfs /usr/local/bin
+            install -m 755 "$1" /usr/local/bin/rovunet
+            systemd-analyze verify "$2" 2>&1 | tee "$3"
+            ! grep -F "rovunet-openvpn-internet@.service:" "$3"
+          ' verify "$RUNNER_TEMP/rovunet-openvpn-fixture" "$unit" "$RUNNER_TEMP/unit-verification.log"
+      - name: Send traffic in both directions through isolated OpenVPN TUN interfaces
+        run: |
+          go test -c ./internal/openvpn -o "${RUNNER_TEMP}/openvpn-fixture.test"
+          sudo unshare --mount --net --fork bash -euc '
+            mount --make-rprivate /
+            trap "ip netns delete openvpn-client" EXIT
+            test -c /dev/net/tun
+            ip link set lo up
+            ip netns add openvpn-client
+            ip link add vpn-test-host type veth peer name vpn-test-peer
+            ip link set vpn-test-peer netns openvpn-client
+            ip addr add 192.0.2.1/30 dev vpn-test-host
+            ip link set vpn-test-host up
+            ip -n openvpn-client link set lo up
+            ip -n openvpn-client addr add 192.0.2.2/30 dev vpn-test-peer
+            ip -n openvpn-client link set vpn-test-peer up
+            export ROVUNET_TEST_OPENVPN="$(command -v openvpn)"
+            export ROVUNET_TEST_OPENVPN_TUN=1
+            "$1" -test.v -test.timeout=2m -test.run="^TestOpenVPNEngineCertificates$/^bidirectional-tun$"
+            export ROVUNET_TEST_PANEL="$2"
+            "$1" -test.v -test.timeout=2m -test.run="^TestManagedTUN$"
+          ' openvpn-test "${RUNNER_TEMP}/openvpn-fixture.test" "$RUNNER_TEMP/rovunet-openvpn-fixture"
+      - name: Verify the enrolled private feed, TCP over TUN, DNS, IPv4 NAT, isolation and live revocation
+        run: |
+          go test -c ./internal/handlers -o "$RUNNER_TEMP/egress.test"
+          sudo unshare --mount --net --fork bash tools/openvpn/egress-lab "$RUNNER_TEMP/rovunet-openvpn-fixture" "$RUNNER_TEMP/egress.test"
+      - run: go vet ./internal/openvpn ./internal/protocols

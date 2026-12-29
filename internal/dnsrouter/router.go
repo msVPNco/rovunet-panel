@@ -21,6 +21,7 @@ import (
 // Router is a pure Go DNS forwarder that routes queries by domain.
 type Router struct {
 	resourceBudget
+	verifyBudget verifyProtection
 	listenAddr   string
 	routes       map[string]string // domain → backend address (host:port)
 	verifyRoutes []verifyRoute     // HMAC verification routes

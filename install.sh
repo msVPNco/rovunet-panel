@@ -121,7 +121,10 @@ d=pathlib.Path(sys.argv[1]); selected=json.loads((d/'selected.json').read_text()
 p=d/'candidate'
 if p.stat().st_size!=selected['size']: sys.exit('Truncated or oversized release asset')
 with p.open('rb') as f:
-    if hashlib.file_digest(f,'sha256').hexdigest()!=selected['sha256']: sys.exit('Release asset digest mismatch')
+    digest=hashlib.sha256()
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        digest.update(chunk)
+    if digest.hexdigest()!=selected['sha256']: sys.exit('Release asset digest mismatch')
 with p.open('rb') as f: header=f.read(64)
 machine={'amd64':62,'arm64':183}[sys.argv[2]]
 if len(header)!=64 or header[:6]!=b'\x7fELF\x02\x01' or struct.unpack_from('<H',header,18)[0]!=machine or struct.unpack_from('<H',header,16)[0] not in [2,3]: sys.exit('ELF architecture mismatch')
@@ -185,6 +188,15 @@ if [[ ${1:-} == --no-run ]]; then
     exit 0
 fi
 info 'Starting setup. If interrupted, retry with: sudo rovunet install'
+# One-line install: the three setup answers can come from the environment, so
+# a fresh server needs no typed input. ROVUNET_PROFILE is full, fast, dns or
+# manual; ROVUNET_WAIT is how long to wait for DNS records to propagate.
+setup_args=()
+if [[ -n "${ROVUNET_PROFILE:-}" ]]; then setup_args+=(--profile "$ROVUNET_PROFILE"); fi
+if [[ -n "${ROVUNET_DOMAIN:-}" ]]; then setup_args+=(--domain "$ROVUNET_DOMAIN"); fi
+if [[ -n "${ROVUNET_USER:-}" ]]; then setup_args+=(--user "$ROVUNET_USER"); fi
+if [[ -n "${ROVUNET_WAIT:-}" ]]; then setup_args+=(--wait "$ROVUNET_WAIT"); fi
+if [[ "${ROVUNET_YES:-}" == 1 ]]; then setup_args+=(--yes); fi
 cleanup
 trap - EXIT
-exec "$INSTALL_DIR/rovunet" install < /dev/tty
+exec "$INSTALL_DIR/rovunet" install "${setup_args[@]}" < /dev/tty

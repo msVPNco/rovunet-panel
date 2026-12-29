@@ -5,7 +5,16 @@ func init() {
 		ID:       SystemInstall,
 		Name:     "Install",
 		Category: "system",
-		Inputs:   []InputField{{Key: "custom", Label: "Select a custom subset instead of the complete setup", Bool: true, CLIOnly: true}},
+		Inputs: []InputField{
+			{Key: "custom", Label: "Select a custom subset instead of the complete setup", Bool: true, CLIOnly: true},
+			{Key: "profile", Label: "Install profile: full, fast, dns or manual", CLIOnly: true},
+			{Key: "domain", Label: "Base domain every hostname is derived from", CLIOnly: true},
+			{Key: "user", Label: "Username of the first account", CLIOnly: true},
+			{Key: "password", Label: "Password of the first account (blank generates one)", CLIOnly: true},
+			{Key: "yes", Label: "Do not ask for confirmation or wait for answers", Bool: true, CLIOnly: true},
+			{Key: "print-plan", Label: "Print the plan and DNS records, then exit without installing", Bool: true, CLIOnly: true},
+			{Key: "wait", Label: "Seconds to wait for DNS records before continuing", CLIOnly: true},
+		},
 	})
 
 	Register(&Action{
@@ -33,7 +42,8 @@ func init() {
 		Inputs: []InputField{
 			{Key: "action", Label: "Action", Required: true, Options: []SelectOption{
 				{Value: "add", Label: "Add user"},
-				{Value: "donate", Label: "Free config (50 GB / 30 days)"},
+				{Value: "donate", Label: "Free config (50 GB, no expiry)"},
+				{Value: "donation-publish", Label: "Create and publish Free config (50 GB, no expiry)"},
 				{Value: "donation-export", Label: "Export Free config for review"},
 				{Value: "bulk_add", Label: "Add multiple users (random creds)"},
 				{Value: "edit_password", Label: "Edit user password"},
@@ -41,9 +51,15 @@ func init() {
 				{Value: "renew", Label: "Renew a stopped user (expired or traffic used up)"},
 				{Value: "remove", Label: "Remove user"},
 				{Value: "list", Label: "List users"},
+				{Value: "routes", Label: "Subscription routes by user (no passwords)"},
+				{Value: "openvpn-setup", Label: "OpenVPN TCP preview: initialize endpoint and private CA"},
+				{Value: "openvpn-status", Label: "OpenVPN TCP preview: check service, TUN and credentials"},
+				{Value: "openvpn-subscription", Label: "OpenVPN: enroll in private app subscription (includes client key)"},
+				{Value: "openvpn-issue", Label: "OpenVPN TCP preview: issue or replace a private .ovpn"},
+				{Value: "openvpn-revoke", Label: "OpenVPN TCP preview: revoke a private .ovpn"},
 				{Value: "configs", Label: "Show all configs (every tunnel and user)"},
 			}},
-			{Key: "username", Label: "Username", DependsOn: "action", DependsOnValues: []string{"add", "donate", "donation-export", "edit_password", "rotate_link", "remove", "renew"}},
+			{Key: "username", Label: "Username", DependsOn: "action", DependsOnValues: []string{"add", "donate", "donation-publish", "donation-export", "routes", "openvpn-issue", "openvpn-subscription", "openvpn-revoke", "edit_password", "rotate_link", "remove", "renew"}},
 			{Key: "password", Label: "New password (leave blank to generate)", DependsOn: "action", DependsOnValues: []string{"edit_password"}},
 			{Key: "count", Label: "How many users", DependsOn: "action", DependsOnValues: []string{"bulk_add"}},
 			{Key: "prefix", Label: "Username prefix", DependsOn: "action", DependsOnValues: []string{"bulk_add"}},
@@ -63,6 +79,14 @@ func init() {
 		ID:       SystemDiag,
 		Name:     "Diagnostics",
 		Category: "system",
+	})
+	Register(&Action{
+		ID:       SystemDoctor,
+		Name:     "Doctor: problems and safe fixes",
+		Category: "system",
+		Inputs: []InputField{
+			{Key: "fix", Label: "Apply the safe fixes without asking", Bool: true, CLIOnly: true},
+		},
 	})
 	Register(&Action{ID: SystemCertificates, Name: "Certificates: check / recover", Category: "system", Inputs: []InputField{
 		{Key: "mode", Label: "Certificate operation", Default: "check", Options: []SelectOption{{Value: "check", Label: "Check certificates"}, {Value: "recover", Label: "Recover an expired certificate"}}},

@@ -35,7 +35,8 @@ func handleSystemUsers(ctx *actions.Context) error {
 		var err error
 		action, err = prompt.Select("Action", []actions.SelectOption{
 			{Value: "add", Label: "Add user"},
-			{Value: "donate", Label: "Free config (50 GB / 30 days)"},
+			{Value: "donate", Label: "Free config (50 GB, no expiry)"},
+			{Value: "donation-publish", Label: "Create and publish Free config (50 GB, no expiry)"},
 			{Value: "donation-export", Label: "Export Free config for review"},
 			{Value: "bulk_add", Label: "Add multiple users (random creds)"},
 			{Value: "edit_password", Label: "Edit user password"},
@@ -43,6 +44,12 @@ func handleSystemUsers(ctx *actions.Context) error {
 			{Value: "renew", Label: "Renew a stopped user"},
 			{Value: "remove", Label: "Remove user"},
 			{Value: "list", Label: "List users & configs"},
+			{Value: "routes", Label: "Subscription routes by user (no passwords)"},
+			{Value: "openvpn-setup", Label: "OpenVPN TCP preview: initialize endpoint and private CA"},
+			{Value: "openvpn-status", Label: "OpenVPN TCP preview: check service, TUN and credentials"},
+			{Value: "openvpn-subscription", Label: "OpenVPN: enroll in private app subscription (includes client key)"},
+			{Value: "openvpn-issue", Label: "OpenVPN TCP preview: issue or replace a private .ovpn"},
+			{Value: "openvpn-revoke", Label: "OpenVPN TCP preview: revoke a private .ovpn"},
 			{Value: "configs", Label: "Show all configs (every tunnel and user)"},
 		})
 		if err != nil {
@@ -51,6 +58,10 @@ func handleSystemUsers(ctx *actions.Context) error {
 	}
 
 	switch action {
+	case "routes", "openvpn-setup", "openvpn-status", "openvpn-issue", "openvpn-subscription", "openvpn-revoke":
+		if err := userAccessAction(cfg, out, action, username); err != nil {
+			return actions.NewError(actions.SystemUsers, err.Error(), nil)
+		}
 	case "configs":
 		out.Print("")
 		if printClientConfigs(cfg, out, cfg.Tunnels) == 0 {
@@ -124,6 +135,26 @@ func handleSystemUsers(ctx *actions.Context) error {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
 
+	case "donation-publish":
+		if menuSelected && username == "" {
+			options := []actions.SelectOption{{Value: "", Label: "Create and publish a new Free account"}}
+			for _, user := range cfg.Users {
+				if user.Donation && user.ExpiresAt == "" {
+					options = append(options, actions.SelectOption{Value: user.Username, Label: "Publish " + user.Username})
+				}
+			}
+			if len(options) > 1 {
+				var err error
+				username, err = prompt.Select("Free account to publish", options)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if err := publishDonationUser(cfg, out, username); err != nil {
+			return actions.NewError(actions.SystemUsers, err.Error(), nil)
+		}
+
 	case "donation-export":
 		if username == "" {
 			var options []actions.SelectOption
@@ -133,7 +164,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 				}
 			}
 			if len(options) == 0 {
-				out.Info("No Free config accounts. Choose 'Free config (50 GB / 30 days)' to create one.")
+				out.Info("No Free config accounts. Choose 'Free config (50 GB, no expiry)' to create one.")
 				return nil
 			}
 			var err error
@@ -167,6 +198,9 @@ func handleSystemUsers(ctx *actions.Context) error {
 			if prefix == "" {
 				prefix = "user"
 			}
+		}
+		if strings.HasPrefix(prefix, "rvf-") {
+			return fmt.Errorf("reserved federated username prefix")
 		}
 		if err := config.ValidateTagName(prefix); err != nil {
 			// Usernames share the tag-name character set (lowercase letters,
@@ -249,6 +283,12 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 		if gb > 0 {
 			warnQuotaScope(cfg, out)
+		}
+		if err := automaticOpenVPN(cfg, out); err != nil {
+			out.Warning(err.Error())
+		}
+		if err := WriteSubscriptions(cfg, out); err != nil {
+			return fmt.Errorf("accounts saved; subscription publication pending: %w", err)
 		}
 		out.Success(fmt.Sprintf("Created %d users (%s)", len(created), limitSummary(newUser("", "", days, gb, time.Now()))))
 		out.Print("")
@@ -333,7 +373,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		password := strings.TrimSpace(ctx.GetArg("password"))
 		if password == "" {
 			var err error
-			password, err = prompt.String("New password (leave blank to generate)", "")
+			password, err = prompt.Password("New password (leave blank to generate)")
 			if err != nil {
 				return err
 			}
@@ -442,6 +482,9 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	if username == "" {
 		return fmt.Errorf("username is required")
 	}
+	if strings.HasPrefix(username, "rvf-") {
+		return fmt.Errorf("reserved federated username prefix")
+	}
 	if cfg.GetUser(username) != nil {
 		return fmt.Errorf("user %q already exists", username)
 	}
@@ -449,12 +492,12 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	var password string
 	var err error
 	if !donation {
-		password, err = prompt.String("Password (leave blank to generate)", "")
+		password, err = prompt.Password("Password (leave blank to generate)")
 		if err != nil {
 			return err
 		}
 	} else {
-		daysArg, gbArg = strconv.Itoa(donationDays), strconv.Itoa(donationQuotaGB)
+		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
 	}
 	if password == "" {
 		password = system.GeneratePassword(16)
@@ -468,8 +511,12 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 		return err
 	}
 
-	nu := newUser(username, password, days, gb, time.Now())
+	now := time.Now()
+	nu := newUser(username, password, days, gb, now)
 	nu.Donation = donation
+	if donation {
+		nu.DonationCreatedAt = now.UTC().Format(time.RFC3339)
+	}
 	if err := rememberNewPeriod(cfg, nu); err != nil {
 		return err
 	}
@@ -500,6 +547,17 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	syncNaive(cfg, out)
 	if err := coreinstall.Sync(cfg.Users); err != nil {
 		return fmt.Errorf("account saved; core synchronization pending (run core-sync-users): %w", err)
+	}
+	// The first eligible account after opt-in may need the new listeners.
+	// A missing optional prerequisite must not lose the already saved account
+	// or prevent publication of its existing usable profiles.
+	if trustEligible(nu) {
+		if err := EnsureAdmittedTrustSetup(cfg, out); err != nil {
+			out.Warning("TrustTunnel setup pending: " + err.Error())
+		}
+	}
+	if err := automaticOpenVPN(cfg, out); err != nil {
+		out.Warning(err.Error())
 	}
 	if err := WriteSubscriptions(cfg, out); err != nil {
 		return fmt.Errorf("account saved; subscription publication pending (run subscriptions-refresh): %w", err)

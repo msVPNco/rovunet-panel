@@ -16,6 +16,9 @@ func GeneratePortableURI(t *config.TunnelConfig, b *config.BackendConfig, cfg *c
 	if t == nil {
 		return "", fmt.Errorf("missing tunnel")
 	}
+	if t.Transport == config.TransportSlipstream {
+		return "", fmt.Errorf("Slipstream client exports are retired")
+	}
 	if t.Transport == config.TransportVLESS && t.VLESS == nil {
 		return "", fmt.Errorf("missing VLESS settings")
 	}

@@ -32,6 +32,10 @@ if action=='show':
     else:print('Id='+name+'\nActiveState='+value+'\nUnitFileState=enabled\nMainPID='+(pidfile.read_text() if pidfile.exists() else '0'))
     sys.exit(0)
 if action in ('daemon-reload','enable','disable','reset-failed'):sys.exit(0)
+if action=='restart':
+    subprocess.run([sys.argv[0],'stop',name],check=True)
+    subprocess.run([sys.argv[0],'start',name],check=True)
+    sys.exit(0)
 if action=='start':
     if name.endswith('.timer') or active():sys.exit(0)
     unit=pathlib.Path('/etc/systemd/system')/name
@@ -217,13 +221,13 @@ def child(a):
                 old_owners[key]={'owners':{'core:'+name:True},'preexisting':False}
         (old.parent/'firewall-owners.json').write_text(json.dumps(old_owners))
         run('/usr/local/bin/rovunet','subscriptions-refresh')
-        before=feeds();assert len(before['android'][1]['items'])==21 and len(before['windows'][1]['items'])==21
+        before=feeds();assert len(before['android'][1]['items'])==19 and len(before['windows'][1]['items'])==19
         old_files=snapshot(old)
         config_before=pathlib.Path('/etc/rovunet/config.json').read_bytes()
         output=run('/usr/local/bin/rovunet','complete-setup').stdout.decode()
         (work/'first-setup.log').write_text(output)
         after=feeds()
-        assert len(after['android'][1]['items'])==30 and len(after['windows'][1]['items'])==30
+        assert len(after['android'][1]['items'])==28 and len(after['windows'][1]['items'])==28
         for platform in before:
             assert before[platform][0]==after[platform][0]
             links={item['id']:item['link'] for item in after[platform][1]['items']}
@@ -266,7 +270,7 @@ def child(a):
                 assert len(stops)>=2 and min(stops)<started<max(stops)
             else:assert 'stop rovunet-core-'+name+'.service' not in calls
         print(json.dumps({'actual_panel_cli':True,'actual_xray_and_awg_processes':True,'systemd':'simulated','host_modified':False,
-            'android_profiles':30,'windows_profiles':30,'subscription_urls_accounts':'preserved',
+            'android_profiles':28,'windows_profiles':28,'subscription_urls_accounts':'preserved',
             'unrelated_profiles_credentials_core_files':'preserved','replacements':evidence,
             'incompatible_legacy_runtime_and_unrelated_processes':'preserved','private_backup_validation':'PASS','idempotent_retry':'PASS'},indent=2))
     finally:

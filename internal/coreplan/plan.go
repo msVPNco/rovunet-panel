@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+ "path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -259,17 +260,25 @@ func Validate(o *Options) error {
 		return fmt.Errorf("invalid host")
 	}
 	switch o.Protocol {
-	case "reality", "xhttp", "hysteria2", "wireguard", "ss2022", "ss2022-aes128", "ss-aead-chacha20", "trojan", "vlessenc", "amneziawg", "tlsvision", "xhttp-reality", "anytls", "tuic", "mieru-tcp", "mieru-udp":
+	case "reality", "xhttp", "hysteria2", "wireguard", "ss2022", "ss2022-aes128", "ss-aead-chacha20", "trojan", "vlessenc", "amneziawg", "tlsvision", "xhttp-reality", "anytls", "tuic", "mieru-tcp", "mieru-udp", "trusttunnel", "trusttunnel-quic":
 	default:
 		return fmt.Errorf("unsupported protocol")
 	}
 	if o.SNI == "" {
 		o.SNI = o.Host
 	}
-	if (o.Protocol == "xhttp" || o.Protocol == "hysteria2" || o.Protocol == "trojan" || o.Protocol == "tlsvision" || o.Protocol == "anytls" || o.Protocol == "tuic") && (o.Cert == "" || o.Key == "") {
+	if (o.Protocol == "xhttp" || o.Protocol == "hysteria2" || o.Protocol == "trojan" || o.Protocol == "tlsvision" || o.Protocol == "anytls" || o.Protocol == "tuic" || protocols.IsTrustTunnel(o.Protocol)) && (o.Cert == "" || o.Key == "") {
 		return fmt.Errorf("TLS certificate and key paths required")
 	}
-	if o.Protocol == "reality" || o.Protocol == "xhttp-reality" {
+	if protocols.IsTrustTunnel(o.Protocol) {
+  for _,p := range []string{o.Cert,o.Key}{
+   if !TrustTLSPath(p){return fmt.Errorf("TrustTunnel requires a canonical absolute certificate/key path with safe characters")}
+  }
+ }
+ if protocols.IsTrustTunnel(o.Protocol) && o.QuotaBridge != nil {
+  return fmt.Errorf("TrustTunnel is not eligible for shared or finite quota")
+ }
+ if o.Protocol == "reality" || o.Protocol == "xhttp-reality" {
 		th, tp, err := net.SplitHostPort(o.RealityTarget)
 		if err != nil || !validHost(th) {
 			return fmt.Errorf("REALITY target %q must be a domain and port such as www.example.com:443", o.RealityTarget)
@@ -526,3 +535,10 @@ func GenerateFor(o Options, st *State, clients []Client) (Bundle, error) {
 	return Bundle{Server: server, Clients: profiles, Extension: extension}, err
 }
 func mustDecode(s string) []byte { b, _ := base64.StdEncoding.DecodeString(s); return b }
+
+
+// TrustTLSPath admits exact administrator-selected file paths to Mihomo's
+// SAFE_PATHS. No whitespace, environment expansion, list separators or traversal.
+func TrustTLSPath(p string) bool{
+ return filepath.IsAbs(p) && p!="/" && filepath.Clean(p)==p && regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`).MatchString(p) 
+}

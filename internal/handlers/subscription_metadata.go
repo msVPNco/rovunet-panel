@@ -21,6 +21,7 @@ type SubscriptionSnapshot struct {
 	Generated                       string
 	Body                            []byte
 	Title                           string
+	TrustEnvelope, TrustSignature   string
 	LimitKind, ExpiryKind           string
 	Limit, Expiry, Upload, Download *int64
 }
@@ -97,6 +98,10 @@ func SubscriptionMetadataHandler(resolve func(context.Context, string, string) (
 		}
 		if utf8.ValidString(s.Title) && len(s.Title) > 0 && len(s.Title) <= 256 && !strings.ContainsAny(s.Title, "\r\n") {
 			w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(s.Title)))
+		}
+		if format == "trust.json" && s.TrustEnvelope != "" && s.TrustSignature != "" {
+			w.Header().Set("Rovunet-Trust-Envelope", s.TrustEnvelope)
+			w.Header().Set("Rovunet-Trust-Signature", s.TrustSignature)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == "GET" {

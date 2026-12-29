@@ -56,6 +56,8 @@ type Config struct {
 	ServerID       string             `json:"server_id,omitempty"`
 	V2Authority    *RevisionAuthority `json:"subscription_v2_authority,omitempty"`
 	SubscriptionV2 bool               `json:"subscription_v2,omitempty"`
+	// Explicit existing TLS front for the private shared-quota route. Off by default.
+	SharedSubscriptionFront string `json:"shared_subscription_front,omitempty"`
 	// Preserve the known private preview's identity metadata during config
 	// writes. This field does not enable or implement its signed-trust format.
 	SubscriptionTrustKeyID string       `json:"subscription_trust_key_id,omitempty"`
@@ -72,6 +74,9 @@ type SQLiteBinding struct {
 }
 
 type UserConfig struct {
+	// FederationGrant binds a finite escrow account to its central grant.
+	FederationGrant string `json:"federation_grant,omitempty"`
+	SharedLegacyOperation string `json:"shared_legacy_operation,omitempty"`
 	SQLiteMeter *SQLiteBinding `json:"sqlite_meter,omitempty"`
 	Username    string         `json:"username"`
 	Password    string         `json:"password"`
@@ -79,9 +84,10 @@ type UserConfig struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 	// QuotaGB is the traffic limit in GB; 0 means unlimited.
 	QuotaGB int `json:"quota_gb,omitempty"`
-	// Donation marks a dedicated Free config account. Its shared 50 GiB quota
-	// and 30-day lifetime use the ordinary server-side finite-account policy.
+	// Donation marks a dedicated Free config account with a shared finite quota.
 	Donation bool `json:"donation,omitempty"`
+	// DonationCreatedAt is the creation time used in a quota-only export.
+	DonationCreatedAt string `json:"donation_created_at,omitempty"`
 	// SubToken is the unguessable name of the user's subscription file. It is
 	// replaced when the password changes, which retires the old link.
 	SubToken string `json:"sub_token,omitempty"`
@@ -432,3 +438,4 @@ type RevisionAuthority struct {
 	Server string `json:"server"`
 	State  string `json:"state"`
 }
+

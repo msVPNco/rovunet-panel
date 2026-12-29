@@ -14,6 +14,7 @@ func (s *Store) Renew(ctx context.Context, k Key, op, next string, limit int64) 
 		return ErrConflict
 	}
 	return s.change(ctx, k, "renew", op, []any{next, limit}, func(ctx context.Context, c *sql.Conn) error {
+		if e := rejectLegacyPartition(ctx,c,k); e != nil { return e }
 		r, e := c.ExecContext(ctx, "UPDATE periods SET status='closed' WHERE account=? AND period=? AND status='active'", k.Account, k.Period)
 		if e != nil {
 			return e
@@ -34,6 +35,7 @@ func (s *Store) Observe(ctx context.Context, k Key, op, source, epoch, dir strin
 		return ErrConflict
 	}
 	return s.change(ctx, k, "observe", op, []any{source, epoch, dir, baseline, absolute, stamp, gap}, func(ctx context.Context, c *sql.Conn) error {
+		if e := rejectLegacyPartition(ctx,c,k); e != nil { return e }
 		if _, e := active(ctx, c, k); e != nil {
 			return e
 		}

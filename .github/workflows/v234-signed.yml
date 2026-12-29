@@ -1,0 +1,79 @@
+name: Verify signed v2.3.4 on ARM64 and stage its assets
+on:
+  push:
+    branches: ['release-acceptance/v2.3.4']
+    paths: ['.github/workflows/v234-signed.yml', 'tools/acceptance-v234/**']
+permissions:
+  contents: read
+concurrency: rovunet-v234-draft
+jobs:
+  verify-and-stage:
+    if: github.repository == 'msVPNco/rovunet-panel' && github.ref == 'refs/heads/release-acceptance/v2.3.4'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    permissions:
+      contents: write
+    env:
+      PIN: 1092695e7c0284419405a68bb1714d9b89c8d98c
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOENV: 'off'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Pin reviewed sources and obtain public, signed baseline assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(go env GOVERSION)" = go1.27.5
+          root="$RUNNER_TEMP/rv234"
+          mkdir -p "$root"/{candidate,baseline,runtime,case}
+          echo "ROOT=$root" >> "$GITHUB_ENV"
+          git worktree add --detach "$root/source" "$PIN"
+          test "$(git -C "$root/source" rev-parse HEAD)" = "$PIN"
+          gh release download v2.3.3 --repo "$GITHUB_REPOSITORY" -D "$root/baseline"
+          gh release download v2.0.2 --repo "$GITHUB_REPOSITORY" -D "$root/runtime" -p 'RELEASE-MANIFEST.*'
+      - name: Require exact signed Linux bytes for both architectures and verify all metadata
+        run: |
+          set -euo pipefail
+          cd "$ROOT/source"
+          export GOOS=linux CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0
+          for arch in arm64 amd64; do
+            GOARCH="$arch" go build -mod=readonly -buildvcs=false -trimpath \
+              -ldflags "-s -w -X github.com/msVPNco/rovunet-panel/internal/version.Commit=$PIN" \
+              -o "$ROOT/candidate/rovunet-linux-$arch" .
+          done
+          python3 -B "$GITHUB_WORKSPACE/tools/acceptance-v234/materialize.py" "$ROOT/source" "$ROOT/baseline" "$ROOT/candidate"
+          test "$("$ROOT/candidate/rovunet-linux-arm64" --version 2>&1)" = "rovunet v2.3.4 ($PIN)"
+      - name: Exercise signed bootstrap, real menu update, existing OpenVPN and rejection cases
+        run: |
+          set -euo pipefail
+          tools="$GITHUB_WORKSPACE/tools/acceptance-v234"
+          cp "$tools"/case/* "$ROOT/case/"
+          cp "$ROOT/source"/scripts/{test-complete-setup.py,test-signed-v232-update.py} "$ROOT/case/"
+          (cd "$ROOT/case" && patch -p1 --fuzz=0 < v234.patch)
+          docker build -t rv234-arm:local - < "$tools/Dockerfile"
+          test -c /dev/net/tun || sudo modprobe tun
+          for phase in fresh upgrade adopt; do
+            docker run --rm --privileged --network none --device /dev/net/tun \
+              -v "$ROOT/case:/case:ro" -v "$ROOT/candidate:/candidate:ro" -v "$ROOT/baseline:/baseline:ro" \
+              -v "$ROOT/runtime:/runtime:ro" -v "$ROOT/source/tools/openvpn:/review:ro" \
+              rv234-arm:local bash /case/start "$phase" | tee "$ROOT/$phase.log"
+            grep -q "^$phase PASS" "$ROOT/$phase.log"
+            grep -Fq '"arch":"arm64"' "$ROOT/$phase.log"
+          done
+      - name: Stage and compare all 40 digests in draft 502626971 without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$ROOT/source"
+          python3 -B "$GITHUB_WORKSPACE/tools/acceptance-v234/stage-only.py" "$ROOT/candidate"

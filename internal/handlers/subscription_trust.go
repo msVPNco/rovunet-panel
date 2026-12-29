@@ -12,15 +12,14 @@ import (
 	"os"
 	"time"
 
-	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 )
 
 const trustSuffix = ".trust.json"
 
 // Trust is an optional companion resource. The strict v1 feed stays unchanged.
-// It is authenticated by the same HTTPS origin and subscription capability;
-// it is not an independently signed certificate-rotation authorization.
+// Legacy routes authenticate this document by HTTPS and the subscription capability.
+// The v2 renderer can additionally sign its exact response bytes for enrolled clients.
 type subscriptionTrust struct {
 	Version int                     `json:"version"`
 	Server  string                  `json:"server_id"`
@@ -61,36 +60,12 @@ func publicSlipCertificate(path string, now time.Time) (subscriptionTrustItem, e
 }
 
 func buildSubscriptionTrust(cfg *config.Config, u config.UserConfig) ([]byte, error) {
-	items, err := subscriptionItemsForClient(cfg, u, "")
-	if err != nil {
+	// The Slipstream family has been retired from exports. Return an explicit
+	// empty, account-bound trust document, not a stale certificate or 404.
+	// Keep the existing identity/signature contract and propagate feed errors.
+	if _, err := subscriptionItemsForClient(cfg, u, ""); err != nil {
 		return nil, err
 	}
-	allowed := map[string]bool{}
-	for _, item := range items {
-		allowed[item.ID] = true
-	}
 	v := subscriptionTrust{Version: 1, Server: cfg.ServerID, Account: u.AccountID, Period: u.PeriodID, Items: []subscriptionTrustItem{}}
-	for _, t := range cfg.Tunnels {
-		if !t.Enabled || t.Transport != config.TransportSlipstream || t.Slipstream == nil {
-			continue
-		}
-		var cert *subscriptionTrustItem
-		for _, variant := range clientcfg.Variants(&t) {
-			if !allowed[variant.Tag] {
-				continue
-			}
-			if cert == nil {
-				c, e := publicSlipCertificate(t.Slipstream.Cert, time.Now())
-				if e != nil {
-					return nil, e
-				}
-				cert = &c
-			}
-			item := *cert
-			item.Profile = variant.Tag
-			item.Domain = t.Domain
-			v.Items = append(v.Items, item)
-		}
-	}
 	return json.MarshalIndent(v, "", "  ")
 }

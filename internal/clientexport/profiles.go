@@ -12,6 +12,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/clientcfg"
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
+	"github.com/msVPNco/rovunet-panel/internal/geocountry"
 	"github.com/msVPNco/rovunet-panel/internal/protocols"
 )
 
@@ -86,7 +87,7 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 					}
 					link = u.String()
 				}
-			} else if opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
+			} else if protocols.IsTrustTunnel(p.Protocol) || opts.CompatibleSubscription && (p.Protocol == "anytls" || p.Protocol == "tuic" || p.Protocol == "mieru-tcp" || p.Protocol == "mieru-udp") {
 				// Standard URIs let older clients skip unsupported families without invalidating the old feed.
 				u, parseErr := url.Parse(link)
 				if parseErr != nil {
@@ -112,11 +113,16 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 		}
 	}
 	for _, t := range tunnels {
+		// Retired at the owner's request: never advertise either Slipstream backend,
+		// including custom tags and explicit --all exports.
+		if t.Transport == config.TransportSlipstream {
+			continue
+		}
 		protocol := t.Transport
 		if protocol == config.TransportSoar && t.Backend == config.BackendDirect {
 			protocol = "soar-direct"
 		}
-		if (user.SQLiteMeter != nil && user.QuotaGB > 0 && t.Transport != config.TransportVLESS) || !t.Enabled || !protocols.Allowed(protocol, user.MeteredOnly(), user.ExpiresAt != "") || (clientcfg.PlainSOCKS(&t) && !opts.All) {
+		if !t.Enabled || !user.AllowsRoute(protocol, protocols.Native, time.Now()) || (clientcfg.PlainSOCKS(&t) && !opts.All) {
 			continue
 		}
 		if t.Transport == config.TransportVLESS && user.Username == "" {
@@ -157,6 +163,13 @@ func Build(cfg *config.Config, user config.UserConfig, tunnels []config.TunnelCo
 				}
 				profiles = append(profiles, Profile{ID: id, Protocol: protocol, Link: link, Standard: standard, NoLogin: noLogin, Rank: clientcfg.TunnelRank(t.Transport)})
 			}
+		}
+	}
+	if country := geocountry.Current(cfg.Path(), cfg.ServerID, time.Now()); country != "" {
+		for i := range profiles {
+			p := &profiles[i]
+			p.Link = labelCountry(p.Link, country, p.ID)
+			p.Standard = labelCountry(p.Standard, country, p.ID)
 		}
 	}
 	profiles = clientcfg.SortByRank(profiles, func(p Profile) int { return p.Rank })

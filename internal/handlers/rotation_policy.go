@@ -10,7 +10,7 @@ import (
 )
 
 func rotationEligible(cfg *config.Config, u config.UserConfig) bool {
-	if cfg.RecoverySealed || cfg.HasCarryHold(u.Username) {
+	if cfg.RecoverySealed || cfg.HasCarryHold(u.Username) || u.SharedLegacyOperation!="" {
 		return false
 	}
 	if u.ExpiresAt != "" {

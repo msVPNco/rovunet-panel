@@ -19,6 +19,7 @@ func (s *Store) CarryPeriodWithExpiry(ctx context.Context, k Key, op, next strin
 		return ErrConflict
 	}
 	return s.change(ctx, k, "carry-period", op, []any{next, expires}, func(ctx context.Context, c *sql.Conn) error {
+		if e := rejectLegacyPartition(ctx,c,k); e != nil { return e }
 		limit, e := active(ctx, c, k)
 		if e != nil {
 			return e

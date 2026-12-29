@@ -18,6 +18,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreinstall"
 	"github.com/msVPNco/rovunet-panel/internal/coreplan"
+	"github.com/msVPNco/rovunet-panel/internal/openvpn"
 	"golang.org/x/term"
 )
 
@@ -46,9 +47,9 @@ var completeCoreSpecs = []completeCoreSpec{
 	{"managed-xhttp-reality", "xhttp-reality", []int{37444, 37445, 37446}},
 }
 
-// No plain public SOCKS5 listener is needed for the 30-profile setup.
+// No plain public SOCKS5 listener is needed for the 28-profile setup.
 func completeTransports() []string {
-	return []string{config.TransportDNSTT, config.TransportSlipstream, config.TransportVayDNS,
+	return []string{config.TransportDNSTT, config.TransportVayDNS,
 		config.TransportSoar, config.TransportNaive, config.TransportStunTLS, config.TransportVLESS, config.TransportSSH}
 }
 
@@ -110,6 +111,9 @@ func HandleCompleteSetup(ctx *actions.Context) error {
 	if err := finishInstallationAccounting(ctx.Config.(*config.Config), nil); err != nil {
 		return err
 	}
+	if err := automaticOpenVPN(ctx.Config.(*config.Config), ctx.Output); err != nil {
+		return err
+	}
 	return CompleteBootstrap()
 }
 
@@ -121,6 +125,7 @@ type completeSetupOps struct {
 	cert            func(string) (string, string, bool)
 	backup          func(*config.Config) (string, error)
 	reality         func(*coreplan.Options, string) error
+	trustReady      func() (bool, error)
 }
 
 // The same replacement operation is used by a full setup and by a coherent
@@ -171,6 +176,12 @@ func completeCoherentCoreSetup(cfg *config.Config, out actions.OutputWriter) err
 }
 
 func ensureCompleteSetupMode(cfg *config.Config, out actions.OutputWriter, preservePartial bool) error {
+	return withCompleteSetupLock(cfg, func() error {
+		return ensureCompleteSetupLocked(cfg, out, preservePartial)
+	})
+}
+
+func withCompleteSetupLock(cfg *config.Config, work func() error) error {
 	// The lock belongs to the shared core installation, including when the
 	// caller loaded a configuration from a custom path.
 	lockDir := filepath.Dir(coreinstall.Root)
@@ -190,12 +201,19 @@ func ensureCompleteSetupMode(cfg *config.Config, out actions.OutputWriter, prese
 	if err := cfg.Reload(); err != nil {
 		return err
 	}
+	return work()
+}
+
+func ensureCompleteSetupLocked(cfg *config.Config, out actions.OutputWriter, preservePartial bool) error {
 	if preservePartial && !completeBaseTunnels(cfg) {
 		// Updating an existing partial installation replaces only the selected
 		// old defaults. It does not create an unrelated full preset or prompt
 		// for new domains. Completed replacements still need current feeds.
 		_, err := replaceDefaultsAndPublish(cfg, out, replaceSetupDefaults)
-		return err
+		if err != nil {
+			return err
+		}
+		return ensureTrustSetupWith(cfg, out, productionTrustSetupOps(out))
 	}
 	if err := MigrateFiniteAccounting(cfg, out); err != nil {
 		return err
@@ -213,7 +231,8 @@ func ensureCompleteSetupMode(cfg *config.Config, out actions.OutputWriter, prese
 			}
 			return crt, key, true
 		},
-		backup: setupBackup,
+		backup:     setupBackup,
+		trustReady: coreinstall.TrustAutomaticReady,
 		reality: func(o *coreplan.Options, avoid string) error {
 			if avoid != "" {
 				_, err := coreplan.AutoRealityOther(o, avoid)
@@ -386,6 +405,9 @@ func ensureCompleteSetupWith(cfg *config.Config, out actions.OutputWriter, ops c
 	if err := WriteSubscriptions(cfg, out); err != nil {
 		problems = append(problems, err)
 	}
+	if err := ensureTrustSetupWith(cfg, out, ops); err != nil {
+		problems = append(problems, err)
+	}
 	if err := reportCompleteProfiles(cfg, out); err != nil {
 		problems = append(problems, err)
 	}
@@ -408,12 +430,16 @@ func reportCompleteProfiles(cfg *config.Config, out actions.OutputWriter) error 
 			problems = append(problems, err)
 			continue
 		}
-		out.Info(fmt.Sprintf("Subscription %s: Android=%d Windows=%d; existing URL retained", u.Username, len(android), len(windows)))
+		extra := 0
+		if subscriptionHost(cfg) != "" && (openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}).SubscriptionLink(cfg, u) != "" {
+			extra = 1
+		}
+		out.Info(fmt.Sprintf("Subscription %s: Android=%d Windows=%d; existing URL retained", u.Username, len(android)+extra, len(windows)+extra))
 		if u.MeteredOnly() {
 			out.Info("Traffic-limited account: restricted protocol set retained")
 			continue
 		}
-		required := 30
+		required := 28
 		if u.ExpiresAt != "" {
 			required--
 		} // shared-key Soar Direct is excluded for timed accounts

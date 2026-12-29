@@ -37,7 +37,7 @@ func init() {
 		return os.WriteFile(filepath.Join(directory, "README.txt"), []byte(note), 0600)
 	}}
 	f := c.Flags()
-	f.StringVar(&o.Protocol, "protocol", "", "reality, xhttp, hysteria2, amneziawg, ss2022, ss2022-aes128, ss-aead-chacha20, trojan, vlessenc, tlsvision, xhttp-reality, anytls, mieru-tcp, mieru-udp; legacy manual protocols: wireguard, tuic")
+	f.StringVar(&o.Protocol, "protocol", "", "reality, xhttp, hysteria2, amneziawg, ss2022, ss2022-aes128, ss-aead-chacha20, trojan, vlessenc, tlsvision, xhttp-reality, anytls, mieru-tcp, mieru-udp, trusttunnel, trusttunnel-quic; legacy manual protocols: wireguard, tuic")
 	f.StringVar(&o.Subnet, "subnet", "", "AmneziaWG: IPv4 /24 subnet")
 	f.StringVar(&o.Egress, "egress", "", "AmneziaWG: Internet interface")
 	f.StringVar(&o.Host, "host", "", "Public endpoint hostname or IP")

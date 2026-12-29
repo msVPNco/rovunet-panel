@@ -23,6 +23,10 @@ func handleTunnelShare(ctx *actions.Context) error {
 			"Run 'rovunet tunnel status' to see available tunnels", nil)
 	}
 
+	if tunnel.Transport == config.TransportSlipstream {
+		return actions.NewError(actions.TunnelShare, "Slipstream client exports are retired", nil)
+	}
+
 	// Direct-backend Soar has no login: one config serves everyone
 	if tunnel.Transport == config.TransportSoar && tunnel.Backend == config.BackendDirect {
 		// No login needed, but the app groups configs by user: print one per

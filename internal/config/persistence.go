@@ -45,9 +45,14 @@ func (c *Config) saveObserved(path string, explicit bool, observe func(string) e
 	} else if err == nil && !explicit {
 		return errors.New("existing configuration was not loaded; refusing to overwrite it")
 	}
+	if LegacyPartitionPending(path) { return ErrLegacyPartitionPending }
+	if SharedFrontPublicationPending(path) {
+		return ErrSharedFrontPending
+	}
 	if _, e := os.Lstat(path + ".carry.pending"); e == nil || !os.IsNotExist(e) {
 		return ErrCoordinatedRecovery
 	}
+	if err := checkLegacyAuthorityChange(old,c); err != nil { return err }
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -77,6 +82,7 @@ func (c *Config) replaceLocked(f *Config) {
 	c.ExtraAddresses = f.ExtraAddresses
 	c.ServerID = f.ServerID
 	c.SubscriptionV2 = f.SubscriptionV2
+	c.SharedSubscriptionFront = f.SharedSubscriptionFront
 	c.SubscriptionTrustKeyID = f.SubscriptionTrustKeyID
 	c.V2Authority = f.V2Authority
 	c.InstanceID = f.InstanceID

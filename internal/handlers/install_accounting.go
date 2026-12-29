@@ -18,7 +18,7 @@ import (
 // the private database and publishing its binding reopens the original period.
 func installAccounting(cfg *config.Config, fresh map[string]bool) error {
 	path := cfg.Path()
-	if err := cfg.ValidateSubscriptionTokens(); err != nil {
+	if err := validateAccountingIdentities(cfg); err != nil {
 		return err
 	}
 	if cfg.RecoverySealed || cfg.HasCarryHold("") {
@@ -39,6 +39,9 @@ func installAccounting(cfg *config.Config, fresh map[string]bool) error {
 			return err
 		}
 		return cfg.WithCurrentFile(func() error {
+			if err := validateAccountingIdentities(cfg); err != nil {
+				return err
+			}
 			if cfg.RecoverySealed || config.AccountOnHold(path, "") {
 				return config.ErrCoordinatedRecovery
 			}
@@ -65,7 +68,7 @@ func installAccounting(cfg *config.Config, fresh map[string]bool) error {
 					}
 					continue
 				}
-				if u.QuotaGB != 0 {
+				if u.QuotaGB != 0 || u.SharedLegacyOperation != "" || u.FederationGrant != "" || u.Donation {
 					continue
 				}
 				if config.AccountOnHold(path, u.Username) {

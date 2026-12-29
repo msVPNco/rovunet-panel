@@ -111,7 +111,10 @@ func runStrictPostUpdate(path string, tx *binary.UpdateTransaction) error {
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("new panel is installed but setup is pending; run rovunet update to resume; recovery snapshot: %s (previous binary retained, do not replay old migration code)", tx.Recovery)
 	}
-	return tx.SavePhase("complete")
+	if err := tx.SavePhase("complete"); err != nil {
+		return err
+	}
+	return completeBootstrapAt(path)
 }
 
 // CompleteBootstrap clears only a matching installer receipt after setup has
@@ -121,6 +124,10 @@ func CompleteBootstrap() error {
 	if err != nil {
 		return err
 	}
+	return completeBootstrapAt(path)
+}
+
+func completeBootstrapAt(path string) error {
 	state := filepath.Join(filepath.Dir(path), ".rovunet-install-state.json")
 	b, err := os.ReadFile(state)
 	if os.IsNotExist(err) {
@@ -141,7 +148,20 @@ func CompleteBootstrap() error {
 		return err
 	}
 	if current != receipt.SHA256 {
-		return errors.New("bootstrap receipt belongs to a different executable; retain it for inspection")
+		tx, e := binary.ReadUpdateTransaction(path)
+		if e != nil || tx == nil || tx.Phase != "complete" || tx.InstalledSHA256 != current || tx.PreviousSHA256 != receipt.SHA256 {
+			return errors.New("bootstrap receipt is not bound to this completed update; finish verified forward recovery")
+		}
+		info, e := os.Lstat(tx.Recovery)
+		if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return errors.New("bootstrap retirement needs private update recovery")
+		}
+		if e = safefile.Copy(state, filepath.Join(tx.Recovery, "bootstrap-receipt-retired.json"), 0600); e != nil {
+			return e
+		}
+		if e = safefile.SyncDir(tx.Recovery); e != nil {
+			return e
+		}
 	}
 	if err := os.Remove(state); err != nil {
 		return err

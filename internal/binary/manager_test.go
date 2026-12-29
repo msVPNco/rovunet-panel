@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,11 @@ func TestDownloadNotFound(t *testing.T) {
 // wrong so callers can test rejection.
 func sumsServer(t *testing.T, assetName, content string, wrongDigest bool) *httptest.Server {
 	t.Helper()
+	return sumsServerArch(t, assetName, runtime.GOARCH, content, wrongDigest)
+}
+
+func sumsServerArch(t *testing.T, assetName, arch, content string, wrongDigest bool) *httptest.Server {
+	t.Helper()
 	sum := sha256.Sum256([]byte(content))
 	digest := hex.EncodeToString(sum[:])
 	if wrongDigest {
@@ -70,7 +76,7 @@ func sumsServer(t *testing.T, assetName, content string, wrongDigest bool) *http
 	old := releaseVerifier
 	releaseVerifier = func() (*releaseauth.Verifier, error) { return v, nil }
 	t.Cleanup(func() { releaseVerifier = old })
-	m := releaseauth.Manifest{Schema: 1, Environment: "test", KeyID: keyID, Repository: version.Repo, Tag: "v1.21.2", SourceCommit: strings.Repeat("a", 40), Assets: []releaseauth.Asset{{Name: assetName, OS: "linux", Arch: "amd64", Kind: "executable", Size: int64(len(content)), SHA256: digest, Source: "https://github.com/" + version.Repo, SourceCommit: strings.Repeat("a", 40), License: "MIT"}}}
+	m := releaseauth.Manifest{Schema: 1, Environment: "test", KeyID: keyID, Repository: version.Repo, Tag: "v1.21.2", SourceCommit: strings.Repeat("a", 40), Assets: []releaseauth.Asset{{Name: assetName, OS: "linux", Arch: arch, Kind: "executable", Size: int64(len(content)), SHA256: digest, Source: "https://github.com/" + version.Repo, SourceCommit: strings.Repeat("a", 40), License: "MIT"}}}
 	body, _ := json.Marshal(m)
 	signature := ed25519.Sign(priv, body)
 
@@ -95,7 +101,7 @@ func sumsServer(t *testing.T, assetName, content string, wrongDigest bool) *http
 // without any checksum verification despite SHA256SUMS being published
 // alongside every release.
 func TestDownloadVerifiesChecksum(t *testing.T) {
-	const asset = "rovunet-linux-amd64"
+	asset := "rovunet-linux-" + runtime.GOARCH
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +135,7 @@ func TestDownloadVerifiesChecksum(t *testing.T) {
 // warning — the whole point is that Download never hands back an
 // unverified binary.
 func TestDownloadRejectsChecksumMismatch(t *testing.T) {
-	const asset = "rovunet-linux-amd64"
+	asset := "rovunet-linux-" + runtime.GOARCH
 	srv := sumsServer(t, asset, "fake binary content", true)
 	defer srv.Close()
 
@@ -140,28 +146,58 @@ func TestDownloadRejectsChecksumMismatch(t *testing.T) {
 		t.Fatal("expected Download to reject a checksum mismatch, got no error")
 	}
 
+	if !strings.Contains(err.Error(), "authenticated checksum mismatch") {
+		t.Fatalf("expected authenticated checksum rejection, got %v", err)
+	}
 	entries, _ := os.ReadDir(destDir)
 	if len(entries) != 0 {
 		t.Errorf("expected no leftover temp file after a rejected download, found %v", entries)
 	}
 }
 
-// TestDownloadRejectsMissingSHA256Sums confirms Download fails closed when
-// SHA256SUMS itself can't be fetched, rather than skipping verification.
+// Even a validly signed manifest for the other supported architecture must
+// not be accepted. This guards the production architecture check independently
+// of the host-specific success and checksum-mismatch cases.
+func TestDownloadRejectsOtherArchitecture(t *testing.T) {
+	other := "arm64"
+	if runtime.GOARCH == "arm64" {
+		other = "amd64"
+	}
+	asset := "rovunet-linux-" + other
+	srv := sumsServerArch(t, asset, other, "fixture", false)
+	defer srv.Close()
+	destDir := t.TempDir()
+	path, err := Download(srv.URL+"/"+asset, destDir)
+	if err == nil {
+		os.Remove(path)
+		t.Fatal("foreign architecture accepted")
+	}
+	if !strings.Contains(err.Error(), "release asset architecture does not match this host") {
+		t.Fatalf("expected architecture rejection, got %v", err)
+	}
+	entries, err := os.ReadDir(destDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("foreign architecture left staged files: %v, %v", entries, err)
+	}
+}
+
+// TestDownloadRejectsMissingManifest confirms Download fails closed when
+// signed release metadata is absent, rather than skipping verification.
 func TestDownloadRejectsMissingManifest(t *testing.T) {
-	trust := sumsServer(t, "rovunet-linux-amd64", "fixture", false)
+	asset := "rovunet-linux-" + runtime.GOARCH
+	trust := sumsServer(t, asset, "fixture", false)
 	defer trust.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/rovunet-linux-amd64" {
+		if r.URL.Path == "/"+asset {
 			io.WriteString(w, "fake binary content")
 			return
 		}
-		http.NotFound(w, r) // no SHA256SUMS on this server
+		http.NotFound(w, r) // no signed release manifest on this server
 	}))
 	defer srv.Close()
 
 	destDir := t.TempDir()
-	if _, err := Download(srv.URL+"/rovunet-linux-amd64", destDir); err == nil {
-		t.Fatal("expected Download to fail when SHA256SUMS is unavailable, got no error")
+	if _, err := Download(srv.URL+"/"+asset, destDir); err == nil {
+		t.Fatal("expected Download to fail when signed release metadata is unavailable, got no error")
 	}
 }

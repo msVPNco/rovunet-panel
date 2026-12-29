@@ -131,6 +131,10 @@ func readLine(prompt string) (string, error) {
 			refresh(buf, pos)
 
 		default:
+			if b >= 0x80 {
+				write("\r\n")
+				return "", fmt.Errorf("this field requires ASCII input; non-ASCII input was rejected, not modified")
+			}
 			if b >= 0x20 && b < 0x7F {
 				buf = append(buf, 0)
 				copy(buf[pos+1:], buf[pos:])

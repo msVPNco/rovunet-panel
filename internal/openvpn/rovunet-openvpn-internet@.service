@@ -1,0 +1,27 @@
+[Unit]
+Description=Rovunet OpenVPN public IPv4 via %i
+Wants=network-online.target
+After=network-online.target
+Conflicts=rovunet-openvpn-preview.service
+ConditionPathExists=/var/lib/rovunet-openvpn/endpoint.json
+ConditionPathExists=/dev/net/tun
+ConditionFileIsExecutable=/usr/sbin/openvpn
+ConditionFileIsExecutable=/usr/sbin/nft
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/rovunet openvpn serve-internet --interface %i
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rovunet-openvpn -/var/lib/rovunet-quota
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target

@@ -157,6 +157,14 @@ func TestFiniteInFlightGate(t *testing.T) {
 					return nil
 				}
 			})
+			// Finish all native handlers (including the renewed period and Bob)
+			// before closing SQLite or removing its temporary WAL directory.
+			// Closing a client socket alone does not join asynchronous settlement.
+			defer func() {
+				release()
+				env.stop()
+				signal16(t, env.done)
+			}()
 			open := func(name, pw string, port uint16, ok bool) *testWSClient {
 				cl, _ := dialWS(t, env, testWSPath, "")
 				need16(t, cl.writeFrame(2, buildVLESSRequest(env.userID(name, pw), vlessCmdTCP, host, port)))

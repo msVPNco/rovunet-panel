@@ -5,7 +5,6 @@ package actions
 // TransportOptions is the full list shown in `tunnel add`.
 var TransportOptions = []SelectOption{
 	{Value: "dnstt", Label: "DNSTT / NoizDNS — DNS tunnel"},
-	{Value: "slipstream", Label: "Slipstream — QUIC DNS tunnel"},
 	{Value: "vaydns", Label: "VayDNS — KCP DNS tunnel"},
 	{Value: "soar", Label: "Soar — multipath DNS tunnel (soar-client compatible)"},
 	{Value: "naive", Label: "NaiveProxy — HTTPS proxy with Caddy"},
@@ -24,7 +23,6 @@ var TransportOptions = []SelectOption{
 // wouldn't exist yet during initial setup.
 var QuickTransportOptions = []SelectOption{
 	{Value: "dnstt", Label: "DNSTT / NoizDNS — DNS tunnel"},
-	{Value: "slipstream", Label: "Slipstream — QUIC DNS tunnel"},
 	{Value: "vaydns", Label: "VayDNS — KCP DNS tunnel"},
 	{Value: "soar", Label: "Soar — multipath DNS tunnel (soar-client compatible)"},
 	{Value: "naive", Label: "NaiveProxy — HTTPS proxy with Caddy"},
@@ -38,7 +36,6 @@ var QuickTransportOptions = []SelectOption{
 // its domain.
 var InstallTransportOptions = []SelectOption{
 	{Value: "dnstt", Label: "DNSTT / NoizDNS — DNS tunnel"},
-	{Value: "slipstream", Label: "Slipstream — QUIC DNS tunnel"},
 	{Value: "vaydns", Label: "VayDNS — KCP DNS tunnel"},
 	{Value: "soar", Label: "Soar — multipath DNS tunnel (soar-client compatible)"},
 	{Value: "naive", Label: "NaiveProxy — HTTPS proxy with Caddy"},

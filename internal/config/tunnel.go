@@ -73,8 +73,12 @@ type VayDNSConfig struct {
 	RecordType    string `json:"record_type,omitempty"`    // txt, cname, a, aaaa, mx, ns, srv, null, caa
 }
 
+// VayDNSRecordTypeTXT is the default record type: every resolver that can
+// carry the tunnel answers it, and it needs no extra zone setup.
+const VayDNSRecordTypeTXT = "txt"
+
 // ValidVayDNSRecordTypes lists the valid DNS record types for VayDNS.
-var ValidVayDNSRecordTypes = []string{"txt", "cname", "a", "aaaa", "mx", "ns", "srv", "null", "caa"}
+var ValidVayDNSRecordTypes = []string{VayDNSRecordTypeTXT, "cname", "a", "aaaa", "mx", "ns", "srv", "null", "caa"}
 
 // ResolvedIdleTimeout returns the idle-timeout value, applying defaults.
 func (v *VayDNSConfig) ResolvedIdleTimeout() string {
@@ -179,6 +183,8 @@ type VLESSConfig struct {
 	// VLESS path on its own port (443) with its real Let's Encrypt
 	// certificate. The VLESS server then listens on localhost only.
 	Front string `json:"front,omitempty"`
+ // FederationPool pins a dedicated strict native listener even before its first grant.
+ FederationPool *SQLiteBinding `json:"federation_pool,omitempty"`
 }
 
 // Fronted reports whether the tunnel is served through a NaiveProxy Caddy.

@@ -1,4 +1,8 @@
-VERSION ?= 2.1.0
+# Keep ordinary Go builds, make and the published-asset check on one version.
+VERSION ?= $(shell awk -F'"' '/^[[:space:]]*Version[[:space:]]*=/ {print $$2}' internal/version/version.go)
+ifeq ($(strip $(VERSION)),)
+$(error missing panel version in internal/version/version.go)
+endif
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS  = -X github.com/msVPNco/rovunet-panel/internal/version.Version=$(VERSION) \
            -X github.com/msVPNco/rovunet-panel/internal/version.Commit=$(COMMIT) \

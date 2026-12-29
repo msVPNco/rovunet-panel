@@ -5,12 +5,13 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/config"
 	"github.com/msVPNco/rovunet-panel/internal/coreplan"
 	"github.com/msVPNco/rovunet-panel/internal/keys"
+	"github.com/msVPNco/rovunet-panel/internal/protocols"
 	"time"
 )
 
 func bridgeEligible(o coreplan.Options, u config.UserConfig) bool {
 	b := o.QuotaBridge
-	return b != nil && coreplan.BridgeProtocol(o.Protocol) && u.QuotaGB > 0 && u.SQLiteMeter != nil && b.Directory == u.SQLiteMeter.Directory && b.Store == u.SQLiteMeter.Store && !u.Expired(time.Now())
+	return b != nil && u.AllowsRoute(o.Protocol, protocols.BoundBridge, time.Now()) && u.SQLiteMeter != nil && b.Directory == u.SQLiteMeter.Directory && b.Store == u.SQLiteMeter.Store
 }
 
 func UsesQuotaBridge(name string) bool {

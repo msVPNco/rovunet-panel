@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "tag": "v2.2.0",
+  "profile": "owner-authorized-functional-update",
+  "authorization_date": "2026-11-29",
+  "authorization": "Owner explicitly asked for the next release to be a new version of the published v2.1.0, reachable by the normal signed Update path, not a fork from an older base.",
+  "full_qualification": "not-certified; physical-client/ISP, external custody and complete fresh-target/provider recovery gates remain open",
+  "source_base": "eba8286f2aeb68792090332dd3f7a535ab95b99a",
+  "runtime_release": "v2.0.2",
+  "requirements": [
+    "Start from the published v2.1.0 source and keep its Shadowsocks 2022 AES-128 and ChaCha20-Poly1305 defaults, retained AES-256 and AmneziaWG cores, and Free config menu",
+    "Replace no core when updating 2.1.0 to 2.2.0: keep core files, saved ports, TCP/UDP firewall ownership and replacement records",
+    "Preserve account IDs, passwords, periods, known usage, subscription tokens, URLs and unrelated profile links",
+    "Three-question guided install with --print-plan that never prompts and --yes that chooses a free default account",
+    "Cloudflare record list printed at the end of the install and saved to setup-report.txt and dns-plan.json",
+    "Recreate a tunnel row left by an interrupted install instead of treating it as installed",
+    "Status dashboard, four-section menu, doctor with safe repairs and a Persian interface through ROVUNET_LANG=fa",
+    "Runtime version independent of panel version, pinned to authenticated unchanged v2.0.2 assets and provenance",
+    "Exact source CI, actual runtime/system tests and final production-signed fresh-installer staging plus an actual 2.1.0 to 2.2.0 menu-update acceptance in isolated Linux namespaces with simulated systemd",
+    "Windows-local existing production signing identity; exact signed bytes and expected previous Latest lease of v2.1.0; no key rotation"
+  ],
+  "excluded": [
+    "app Free catalog release or activation",
+    "physical Android/macOS/Windows or every ISP reachability certification",
+    "diagnosis of the owner's live certificate/connection failures without client evidence",
+    "physical ARM64 certification; emulation is identified",
+    "independent off-site signing-key custody certification",
+    "complete fresh-target restoration of all runtimes, Caddy, firewall and provider state",
+    "WARP provider registration guarantee",
+    "exact simultaneous device limit",
+    "bit-identical independent toolchain rebuild certification"
+  ],
+  "unchanged_files_sha256": {
+    "internal/coreinstall/reviewed-release-runtime-pins.json": "e47bf4f15c8335765b79baf6e4f97261f257f8a813e64019dfd27aa01c899d5a",
+    "internal/binary/transport-catalog.json": "5520392179408881a4c21d217244714b2ac2be9d91bdedf776fe80ef021b4960",
+    "internal/coreinstall/reviewed-go-runtime-pins.json": "568c381ccb245ac197068fde6b5c6284b18ef475d12eed4c8c9fbfa58847b68b",
+    "internal/releaseauth/production-keys.json": "c0082e9fe3b41333a71ba5a5a3cc8b3a7428fb5ad6c6f2278b1ca7959a6a17a1"
+  },
+  "policy_change": "None. Protocol eligibility, quota policy and the finite-account ledger are unchanged from v2.1.0.",
+  "final_exact_byte_acceptance_required": true,
+  "publication_status": "Do not publish until exact source/runtime/preparation CI and the final signed fresh-installer staging and 2.1.0 to 2.2.0 menu-update acceptance pass.",
+  "client_contract": "docs/contracts/panel-integration-v1.md"
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=Rovunet managed OpenVPN TCP preview
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/rovunet-openvpn/endpoint.json
+ConditionPathExists=/dev/net/tun
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/rovunet openvpn serve
+Restart=on-failure
+RestartSec=3s
+KillMode=control-group
+TimeoutStopSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rovunet-openvpn
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target

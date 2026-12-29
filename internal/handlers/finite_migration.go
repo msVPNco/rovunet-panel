@@ -26,7 +26,7 @@ func BindFiniteAccounting(cfg *config.Config) error {
 	if cfg.RecoverySealed || cfg.HasCarryHold("") {
 		return config.ErrCoordinatedRecovery
 	}
-	if err := cfg.ValidateSubscriptionTokens(); err != nil {
+	if err := validateAccountingIdentities(cfg); err != nil {
 		return err
 	}
 	return withPublicationLock(func() error {
@@ -34,6 +34,9 @@ func BindFiniteAccounting(cfg *config.Config) error {
 			return e
 		}
 		e := cfg.WithCurrentFile(func() error {
+			if err := validateAccountingIdentities(cfg); err != nil {
+				return err
+			}
 			return cfg.Quiesce(func() error {
 				var native *config.TunnelConfig
 				for i := range cfg.Tunnels {

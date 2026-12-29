@@ -6,7 +6,9 @@ func Warnings(protocol string) []string {
 		return []string{sessions, "The pinned Xray deprecates Shadowsocks, citing lack of Forward Secrecy and possible future removal. This is an optional compatibility protocol."}
 	}
 	switch protocol {
-	case "trojan":
+	case "trusttunnel", "trusttunnel-quic":
+  return []string{"Experimental Mihomo runtime; only unlimited non-expiring managed accounts. No finite or timed account support."}
+ case "trojan":
 		return []string{sessions, "The pinned Xray deprecates Trojan without Flow and recommends VLESS with Flow & Seed. A successful connection does not guarantee future engine support."}
 	case "vlessenc":
 		return []string{sessions}

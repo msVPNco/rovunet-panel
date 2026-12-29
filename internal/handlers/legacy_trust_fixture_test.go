@@ -1,10 +1,7 @@
 package handlers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,12 +13,7 @@ import (
 )
 
 func TestLegacyTrustBothSlipstreamBackendsWithoutV2(t *testing.T) {
-	c, certPath, certificate := trustFixture25(t)
-	block, _ := pem.Decode(certificate)
-	if block == nil {
-		t.Fatal("synthetic certificate is not PEM")
-	}
-	derHash := sha256.Sum256(block.Bytes)
+	c, certPath, _ := trustFixture25(t)
 	c.SubscriptionV2 = false
 	u := c.Users[0]
 	c.Tunnels = append(c.Tunnels, config.TunnelConfig{
@@ -35,18 +27,16 @@ func TestLegacyTrustBothSlipstreamBackendsWithoutV2(t *testing.T) {
 	ok16(t, err)
 	var trust subscriptionTrust
 	ok16(t, json.Unmarshal(body, &trust))
-	if trust.Version != 1 || trust.Server != c.ServerID || trust.Account != u.AccountID || trust.Period != u.PeriodID || len(trust.Items) != 2 {
-		t.Fatal("account binding or backend coverage changed")
+	if trust.Version != 1 || trust.Server != c.ServerID || trust.Account != u.AccountID || trust.Period != u.PeriodID || trust.Items == nil || len(trust.Items) != 0 {
+		t.Fatal("account binding changed or retired backends advertised")
 	}
-	want := map[string]string{"slipstream-socks": "slip.example.test", "slipstream-ssh": "ssh-slip.example.test"}
-	for _, item := range trust.Items {
-		if item.Domain != want[item.Profile] || item.Transport != "slipstream" || item.SHA256 != hex.EncodeToString(derHash[:]) || item.Certificate != string(certificate) {
-			t.Fatal("profile/domain/certificate binding changed")
-		}
-		delete(want, item.Profile)
+	if strings.Contains(string(body), "PRIVATE KEY") || strings.Contains(string(body), "DO-NOT-READ") {
+		t.Fatal("private material exported")
 	}
-	if len(want) != 0 || strings.Contains(string(body), "PRIVATE KEY") || strings.Contains(string(body), "DO-NOT-READ") {
-		t.Fatal("missing backend or private material exported")
+	var feed subFeed
+	ok16(t, json.Unmarshal(before, &feed))
+	for _, item := range feed.Items {
+		if item.ID == "slipstream-socks" || item.ID == "slipstream-ssh" { t.Fatal("retired backend still in legacy feed") }
 	}
 	after, err := buildFeed(c, u)
 	ok16(t, err)

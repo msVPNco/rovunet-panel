@@ -114,6 +114,13 @@ func V2UnitContent(cfg *config.Config) (string, error) {
 			seen[dir] = true
 		}
 	}
+	// ExecStart must name a binary that exists on the machine this unit is
+	// written on; hard-coding the installed path broke the renderer whenever the
+	// panel was started from an uninstalled copy.
+	self, err := config.SelfPath()
+	if err != nil {
+		return "", err
+	}
 	content := `[Unit]
 Description=Rovunet private subscription v2 renderer
 After=local-fs.target
@@ -122,7 +129,7 @@ Type=simple
 User=root
 Group=root
 SupplementaryGroups=rovunet
-ExecStart=/usr/local/bin/rovunet subscription-v2 serve
+ExecStart=` + self + ` subscription-v2 serve
 Restart=on-failure
 RestartSec=1
 UMask=0077

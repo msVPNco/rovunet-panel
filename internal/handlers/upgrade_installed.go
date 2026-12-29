@@ -36,14 +36,17 @@ func UpgradeInstalled(target string) error {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	tx, resume, err := binary.ResumeUpdate(target)
+	tx, err := binary.ReadUpdateTransaction(target)
 	if err != nil {
 		return err
 	}
-	if resume {
-		if err = runStrictPostUpdate(target, tx); err != nil {
-			return err
-		}
+	pending := tx != nil && tx.Phase != "complete" && tx.Phase != "aborted-before-install"
+	oldHash, err := binary.FileSHA256(target)
+	if err != nil {
+		return err
+	}
+	if pending && oldHash != tx.InstalledSHA256 && oldHash != tx.PreviousSHA256 {
+		return errors.New("pending target is unrelated; recovery retained")
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -52,26 +55,29 @@ func UpgradeInstalled(target string) error {
 	if cfg.RecoverySealed {
 		return config.ErrCoordinatedRecovery
 	}
-	previous, err := exec.Command(target, "--version").CombinedOutput()
-	if err != nil {
-		return err
+	previousVersion := binary.TransactionCurrentVersion(tx, oldHash)
+	if previousVersion == "" {
+		if pending {
+			return errors.New("pending executable version is not independently bound; keep recovery files")
+		}
+		previous, e := exec.Command(target, "--version").CombinedOutput()
+		if e != nil {
+			return e
+		}
+		words := strings.Fields(string(previous))
+		if len(words) < 2 || words[0] != "rovunet" {
+			return errors.New("unrecognized installed version")
+		}
+		previousVersion = words[1]
 	}
-	words := strings.Fields(string(previous))
-	if len(words) < 2 || words[0] != "rovunet" {
-		return errors.New("unrecognized installed version")
-	}
-	if err = binary.CheckUpgradeOrder(words[1], version.Version); err != nil {
-		return err
-	}
-	oldHash, err := binary.FileSHA256(target)
-	if err != nil {
+	if err = binary.CheckUpgradeOrder(previousVersion, version.Version); err != nil {
 		return err
 	}
 	newHash, err := binary.FileSHA256(src)
 	if err != nil {
 		return err
 	}
-	if oldHash == newHash {
+	if oldHash == newHash && !pending {
 		if _, e := os.Stat(filepath.Join(filepath.Dir(target), ".rovunet-install-state.json")); e == nil {
 			return errors.New("verified bootstrap pending: run rovunet install to finish setup")
 		} else if !os.IsNotExist(e) {
@@ -83,7 +89,12 @@ func UpgradeInstalled(target string) error {
 	if err != nil {
 		return err
 	}
-	tx, err = binary.BeginUpdate(target, src, recovery)
+	if pending {
+		if err = binary.SupersedePendingUpdate(target, recovery, version.Version); err != nil {
+			return err
+		}
+	}
+	tx, err = binary.BeginUpdate(target, src, recovery, previousVersion, version.Version)
 	if err != nil {
 		return err
 	}

@@ -147,3 +147,38 @@ func TestPlainSOCKSHiddenByDefault(t *testing.T) {
 		t.Fatalf("with ROVUNET_ALL_CONFIGS=1:\n%s", strings.Join(out.lines, "\n"))
 	}
 }
+
+// TestIncompleteTunnel: a row an interrupted install left behind is recognised,
+// so a retry recreates it instead of failing on "missing … settings". A row
+// that has its settings is never touched.
+func TestIncompleteTunnel(t *testing.T) {
+	incomplete := []config.TunnelConfig{
+		{Tag: "naive", Transport: config.TransportNaive},
+		{Tag: "slip", Transport: config.TransportSlipstream},
+		{Tag: "vay", Transport: config.TransportVayDNS},
+		{Tag: "soar", Transport: config.TransportSoar},
+		{Tag: "stun", Transport: config.TransportStunTLS},
+		{Tag: "vless", Transport: config.TransportVLESS},
+	}
+	for _, tc := range incomplete {
+		if !incompleteTunnel(&tc) {
+			t.Errorf("%s without settings should count as incomplete", tc.Transport)
+		}
+	}
+
+	complete := []config.TunnelConfig{
+		{Tag: "naive", Transport: config.TransportNaive, Naive: &config.NaiveConfig{Email: "a@example.com", DecoyURL: "https://example.com", Port: 443}},
+		{Tag: "slip", Transport: config.TransportSlipstream, Slipstream: &config.SlipstreamConfig{}},
+		{Tag: "vay", Transport: config.TransportVayDNS, VayDNS: &config.VayDNSConfig{}},
+		{Tag: "soar", Transport: config.TransportSoar, Soar: &config.SoarConfig{PublicKey: "k"}},
+		{Tag: "stun", Transport: config.TransportStunTLS, StunTLS: &config.StunTLSConfig{}},
+		{Tag: "vless", Transport: config.TransportVLESS, VLESS: &config.VLESSConfig{}},
+		{Tag: "dnstt", Transport: config.TransportDNSTT},
+		{Tag: "ssh", Transport: config.TransportSSH},
+	}
+	for _, tc := range complete {
+		if incompleteTunnel(&tc) {
+			t.Errorf("%s with settings should be left alone", tc.Transport)
+		}
+	}
+}

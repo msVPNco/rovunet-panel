@@ -182,17 +182,14 @@ func handleSystemRestore(ctx *actions.Context) error {
 		_, statErr = os.Stat(config.DefaultConfigFile)
 	}
 
-	// Download first: if that fails, nothing on the server has changed.
-	for _, bin := range neededBinaries(incoming) {
-		out.Info(fmt.Sprintf("Installing %s...", bin))
-		if err := binary.EnsureInstalled(bin); err != nil {
-			return actions.NewError(actions.SystemRestore, fmt.Sprintf("failed to install %s; nothing was changed", bin), err)
-		}
-	}
-
+	// Retain a complete current setup before installing even runtime binaries.
+	// Cleanup must wait until both backup and required runtime checks succeed.
 	if replacing {
 		path := defaultBackupPath("rovunet-pre-restore")
-		text, _, err := encodeBackup(current)
+		text, skipped, err := encodeBackup(current)
+		if err == nil && len(skipped) != 0 {
+			return actions.NewError(actions.SystemRestore, "current setup backup would omit files; restore refused before cleanup", nil)
+		}
 		if err == nil {
 			err = writePrivateFile(path, text)
 		}
@@ -200,12 +197,20 @@ func handleSystemRestore(ctx *actions.Context) error {
 			return actions.NewError(actions.SystemRestore, "failed to save the current setup; nothing was changed", err)
 		}
 		out.Info("Current setup saved to " + path)
-		clearSetup(current, incoming, out)
 	} else if statErr == nil {
 		// Nothing to replace, but the file may be one that failed to load.
 		if err := copyFile(config.DefaultConfigFile, config.DefaultConfigFile+".pre-restore"); err != nil {
 			return actions.NewError(actions.SystemRestore, "failed to retain the existing configuration; restore not started", err)
 		}
+	}
+	for _, bin := range neededBinaries(incoming) {
+		out.Info(fmt.Sprintf("Installing %s...", bin))
+		if err := binary.EnsureInstalled(bin); err != nil {
+			return actions.NewError(actions.SystemRestore, fmt.Sprintf("failed to install %s; current configuration and retained recovery backup were not removed", bin), err)
+		}
+	}
+	if replacing {
+		clearSetup(current, incoming, out)
 	}
 
 	if err := system.EnsureUser(); err != nil {
@@ -274,7 +279,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 	for i := range cfg.Tunnels {
 		t := &cfg.Tunnels[i]
 		if t.HasManagedService() && t.Port > 0 {
-			network.FreePort(t.Port, "udp")
+			if err := network.ServicePort(t.Port, "udp", service.TunnelServiceName(t.Tag)); err != nil {
+				return err
+			}
 		}
 		if err := transport.CreateService(t, cfg); err != nil {
 			out.Warning(fmt.Sprintf("Failed to start %s: %v", t.Tag, err))
@@ -287,7 +294,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 
 	// Also when the backup needs none: an existing proxy must drop the old users.
 	if needsSOCKS(cfg) || service.Exists("rovunet-socks5") {
-		network.FreePort(1080, "tcp")
+		if err := network.ServicePort(1080, "tcp", "rovunet-socks5"); err != nil {
+			return err
+		}
 		if err := setupSOCKS(cfg); err != nil {
 			out.Warning("Failed to set up SOCKS5 proxy: " + err.Error())
 		}
@@ -298,7 +307,9 @@ func handleSystemRestore(ctx *actions.Context) error {
 		hasDNS = hasDNS || t.IsDNSTunnel()
 	}
 	if hasDNS {
-		network.FreePort(53, "udp")
+		if err := network.ServicePort(53, "udp", "rovunet-dnsrouter"); err != nil {
+			return err
+		}
 		if err := dnsrouter.CreateRouterService(); err != nil {
 			out.Warning("Failed to create DNS router service: " + err.Error())
 		} else if err := dnsrouter.RestartRouterService(); err != nil {

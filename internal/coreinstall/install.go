@@ -46,7 +46,7 @@ func Proto(protocol string) string {
 	switch protocol {
 	case "ss2022", "ss2022-aes128", "ss-aead-chacha20":
 		return "tcp,udp"
-	case "hysteria2", "wireguard", "amneziawg", "tuic", "mieru-udp":
+	case "hysteria2", "wireguard", "amneziawg", "tuic", "mieru-udp", "trusttunnel-quic":
 		return "udp"
 	}
 	return "tcp"
@@ -208,6 +208,9 @@ func TestConfig(path string) error {
 // Install generates, validates and starts a new core. On any failure after
 // the directory is created, everything it created is removed again.
 func Install(name string, o coreplan.Options) (dir string, err error) {
+ if coreplan.SupplementalRuntime(o.Protocol) == "mihomo" {
+  return "", fmt.Errorf("TrustTunnel requires managed accounts")
+ }
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}

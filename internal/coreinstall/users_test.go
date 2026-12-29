@@ -122,3 +122,37 @@ func TestProfilesCannotManufactureUnprovisionedOrUncountedCredentials(t *testing
 		t.Fatal("export manufactured a credential for an unprovisioned user")
 	}
 }
+
+func TestTrustTunnelOldAndNewAccountsRetainCredentials(t *testing.T) {
+	oldRoot := Root
+	Root = t.TempDir()
+	t.Cleanup(func() { Root = oldRoot })
+	alice := config.UserConfig{Username: "alice", Password: "alice-fixture"}
+	bob := config.UserConfig{Username: "bob", Password: "bob-fixture"}
+	timed := config.UserConfig{Username: "timed", Password: "timed-fixture", ExpiresAt: "2099-01-01T00:00:00Z"}
+	finite := config.UserConfig{Username: "finite", Password: "finite-fixture", QuotaGB: 50}
+	for i, protocol := range []string{"trusttunnel", "trusttunnel-quic"} {
+		o := coreplan.Options{Protocol: protocol, Host: "example.test", SNI: "example.test", Port: 38444+i, Cert: "/etc/ssl/fixture.crt", Key: "/etc/ssl/fixture.key"}
+		newUserCore(t, protocol, o, []config.UserConfig{alice,timed,finite})
+	}
+	before, err := Profiles(alice)
+	if err != nil || len(before) != 2 { t.Fatalf("old account paths=%d err=%v",len(before),err) }
+	for _, protocol := range []string{"trusttunnel", "trusttunnel-quic"} {
+		o, st, ok, err := loadUserCore(protocol)
+		if err != nil || !ok {t.Fatalf("load %s: %v",protocol,err)}
+		if _, err := writeUserCore(filepath.Join(Root,protocol),o,&st,[]config.UserConfig{alice,bob,timed,finite}); err != nil {t.Fatal(err)}
+		for _, u := range []config.UserConfig{timed,finite} {
+			if _,err:=os.Stat(filepath.Join(Root,protocol,"clients",u.Username+".txt")); !os.IsNotExist(err){t.Fatalf("ineligible credential persisted for %s",u.Username)}
+		}
+	}
+	after, err := Profiles(alice)
+	if err != nil || len(after) != 2 {t.Fatalf("old account paths=%d err=%v",len(after),err)}
+	newProfiles, err := Profiles(bob)
+	if err != nil || len(newProfiles)!=2 {t.Fatalf("new account paths=%d err=%v",len(newProfiles),err)}
+	for i := range before {
+		if before[i].Link!=after[i].Link || before[i].Link==newProfiles[i].Link {t.Fatal("existing credential changed or reused by new user")}
+	}
+	for _, u := range []config.UserConfig{timed,finite} {
+		if p,err:=Profiles(u);err!=nil||len(p)!=0 {t.Fatalf("ineligible user exported: %s",u.Username)}
+	}
+}

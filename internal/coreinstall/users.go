@@ -42,11 +42,9 @@ func usersFor(protocol string, users []config.UserConfig) []config.UserConfig {
 	var allowed []config.UserConfig
 	totals, _ := usage.TotalsChecked()
 	for _, u := range users {
-		if u.SQLiteMeter != nil && u.QuotaGB > 0 {
-			continue
-		} // finite native TCP is the only admitted SQL domain
+
 		spent := u.QuotaGB > 0 && totals[u.Username] >= u.UsageBase+u.QuotaBytes()
-		if !spent && !u.Expired(time.Now()) && protocols.Allowed(protocol, u.MeteredOnly(), u.ExpiresAt != "") {
+		if !spent && u.AllowsRoute(protocol, protocols.Ordinary, time.Now()) {
 			allowed = append(allowed, u)
 		}
 	}
@@ -343,7 +341,11 @@ func saveState(dir string, st *coreplan.State) error {
 // applyOnce validates the new configuration and makes the core run it. retry
 // is false when trying again cannot help (Xray rejected the file).
 func applyOnce(name, serverPath string, start bool) (retry bool, err error) {
-	if xrayInstalled() {
+	if m, e := ReadMeta(name); e == nil && coreplan.SupplementalRuntime(m.Protocol) == "mihomo" {
+		if err := testSupplemental(serverPath, m.Protocol); err != nil {
+			return false, err
+		}
+	} else if xrayInstalled() {
 		if err := testXray(serverPath); err != nil {
 			return false, err
 		}
@@ -527,7 +529,7 @@ func Profiles(user config.UserConfig) ([]Profile, error) {
 		if !ok {
 			continue
 		}
-		if (user.SQLiteMeter != nil && user.QuotaGB > 0 && !bridgeEligible(o, user)) || (!protocols.Allowed(o.Protocol, user.MeteredOnly(), user.ExpiresAt != "") && !bridgeEligible(o, user)) || st.Paused || st.Disabled || (st.Revocation != "" && !liveUserProtocol(o.Protocol) && o.Protocol != "amneziawg") {
+		if (!user.AllowsRoute(o.Protocol, protocols.Ordinary, time.Now()) && !bridgeEligible(o, user)) || st.Paused || st.Disabled || (st.Revocation != "" && !liveUserProtocol(o.Protocol) && o.Protocol != "amneziawg") {
 			continue
 		}
 		// Generate for this user alone: credentials depend only on the user,

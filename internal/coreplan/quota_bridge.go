@@ -2,6 +2,7 @@ package coreplan
 
 import (
 	"fmt"
+	"github.com/msVPNco/rovunet-panel/internal/protocols"
 	"sort"
 )
 
@@ -16,7 +17,7 @@ type NativeQuotaBridge struct {
 }
 
 func BridgeProtocol(p string) bool {
-	return p == "reality" || p == "xhttp" || p == "tlsvision" || p == "xhttp-reality"
+	return protocols.BridgeProtocol(p)
 }
 func applyQuotaBridge(root object, o Options) error {
 	if o.QuotaBridge == nil {

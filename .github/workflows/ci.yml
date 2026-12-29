@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*']
+    branches: [main, 'release/v2.0.2-*', 'release/v2.1.0-*', 'release/v2.2.0-*', 'release/v2.2.1-*', 'release/v2.2.2-*', 'release/v2.2.3-*', 'release/v2.2.4-*', 'rv-panel-geo20-test', 'rv-panel-nodes20-test', 'rv-panel-federation21-test', 'rv-panel-modern22-test', 'feature/panel-service-integration', 'feature/openvpn-subscription']
   pull_request:
   release:
     types: [published]
@@ -22,6 +22,20 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.5'
+      - name: Country detection and subscription label regression
+        run: go test ./internal/geocountry ./internal/clientexport -run "Test(LookupCountry|StateScope|CountryLabel|BuildCountry)" -count=1 -v
+      - name: TrustTunnel exact runtime (HTTP/2 and HTTP/3)
+        if: github.ref == 'refs/heads/feature/openvpn-subscription' || github.ref == 'refs/heads/feature/panel-service-integration' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate' || github.ref == 'refs/heads/release/v2.2.3-candidate' || github.ref == 'refs/heads/release/v2.2.4-candidate'
+        run: |
+          archive="$RUNNER_TEMP/mihomo-v1.19.35.gz"
+          curl --proto '=https' --tlsv1.2 --fail --location --retry 2 --max-time 120 --output "$archive" https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
+          printf '%s  %s\n' 9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb "$archive" | sha256sum --check -
+          go build -o "$RUNNER_TEMP/rvpanel" .
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
+            mount --make-rprivate /
+            mount -t tmpfs tmpfs /var/lib
+            python3 scripts/test-trusttunnel-preview.py "$1" "$2"
+          ' ci "$RUNNER_TEMP/rvpanel" "$archive"
       - name: Install pinned review tools
         run: |
           mkdir -p "$RUNNER_TEMP/review-tools"
@@ -38,6 +52,13 @@ jobs:
           bash scripts/check-shell.sh
           python3 scripts/test-release-auth.py
           python3 scripts/test-prepare-v2.1.0-release.py
+          python3 scripts/test-prepare-v2.2.1-release.py
+          python3 scripts/test-prepare-v2.2.2-release.py
+          python3 scripts/test-prepare-v2.2.3-release.py
+          if test -f scripts/test-prepare-v2.2.4-release.py; then
+            python3 scripts/test-prepare-v2.2.4-release.py
+          fi
+          python3 scripts/check-functional-release.py --tag "v$(make -s print-version)"
           python3 scripts/check-release-gates.py --report-only
           govulncheck ./...
       - name: Vet
@@ -67,11 +88,19 @@ jobs:
               ip link set lo up
               for d in /etc /var/lib /tmp /root /run /usr/local/bin; do mount -t tmpfs tmpfs "$d"; done
               mkdir -p /etc/ssl /etc/systemd/system
+              # OpenSSH resolves the current uid before reading a private key.
+              # These are synthetic entries in the fresh tmpfs /etc, not host accounts.
+              printf "%s\n" "root:x:0:0:root:/root:/bin/bash" >/etc/passwd
+              printf "%s\n" "root:x:0:" >/etc/group
+              printf "%s\n" "passwd: files" "group: files" >/etc/nsswitch.conf
               printf "%s\n" "[req]" "distinguished_name=dn" "[dn]" "CN=localhost" >/tmp/openssl.cnf
               export OPENSSL_CONF=/tmp/openssl.cnf TMPDIR=/tmp
               export GOCACHE="$3" GOMODCACHE="$2" GOPROXY=off GOTOOLCHAIN=local GOENV=off
               export GOMAXPROCS=4 GOFLAGS=-p=4
               unset XRAY ROVUNET_REVIEWED_XRAY
+              if test "$4" = unit; then
+                "$1" test ./internal/federation ./internal/sharedquota ./internal/quota ./internal/handlers ./cmd -run "Test(SignedNode|MultiNode|Federation|SharedQuota)" -count=1 -v
+              fi
               if test "$4" = race; then
                 "$1" test -race ./...
               else
@@ -80,7 +109,9 @@ jobs:
             ' ci-isolated "$go_bin" "$modcache" "$cache" "$suite"
           done
       - name: Build
-        run: make build-linux
+        run: |
+          make build-linux COMMIT="$GITHUB_SHA"
+          test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
 
       - name: Isolated bootstrap, subscription containment and service restart
         run: |
@@ -90,6 +121,38 @@ jobs:
           sudo python3 scripts/test-encrypted-backup-cli.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/encrypted-backup"
           sudo python3 scripts/test-router-systemd.py --panel "$RUNNER_TEMP/review-panel" --work "$RUNNER_TEMP/router-systemd"
 
+      - name: Retain exact-source unsigned CI binaries
+        if: github.ref == 'refs/heads/release/v2.2.4-candidate' && github.event_name == 'push'
+        run: |
+          test "$(make -s print-version)" = "2.2.4"
+          test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v2.2.4 ($GITHUB_SHA)"
+          mkdir -p "$RUNNER_TEMP/v224-ci"
+          cp rovunet-linux-amd64 rovunet-linux-arm64 "$RUNNER_TEMP/v224-ci/"
+          cd "$RUNNER_TEMP/v224-ci"
+          printf '%s\n' "$GITHUB_SHA" > SOURCE-COMMIT.txt
+          sha256sum rovunet-linux-amd64 rovunet-linux-arm64 > SHA256SUMS
+          printf '%s\n' 'Unsigned CI binaries only; NOT the production signing package. Use the separate reviewed preparation workflow.' > README.txt
+      - name: Upload unsigned CI binaries
+        if: github.ref == 'refs/heads/release/v2.2.4-candidate' && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rovunet-panel-v2.2.4-ci-unsigned
+          path: ${{ runner.temp }}/v224-ci/*
+          if-no-files-found: error
+          retention-days: 14
+
+  geo-live:
+    if: github.event_name != 'release' && (github.ref == 'refs/heads/rv-panel-nodes20-test' || github.ref == 'refs/heads/feature/openvpn-subscription' || github.ref == 'refs/heads/feature/panel-service-integration' || github.ref == 'refs/heads/rv-panel-modern22-test' || github.ref == 'refs/heads/release/v2.2.2-candidate' || github.ref == 'refs/heads/release/v2.2.3-candidate' || github.ref == 'refs/heads/release/v2.2.4-candidate')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Real public address and DB-IP lookup
+        run: ROVUNET_GEO_LIVE=1 go test ./internal/geocountry -run '^TestLiveDBIPCountry$' -count=1 -v
 
   published-runtime-acceptance:
     # Pre-publication exact-byte VM acceptance is performed by the local signer.

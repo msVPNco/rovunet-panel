@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "tag": "v2.3.2",
+  "profile": "owner-authorized-functional-update",
+  "authorization_date": "2026-12-29",
+  "authorization": "Owner authorized stable in-panel Update conditional on all signed package and bounded functional checks passing, with all four full qualification gates explicitly open.",
+  "full_qualification": "not-certified. Independent custody, upstream provenance, full recovery and physical clients remain open.",
+  "source_commit": "ab285681d87fd4a9c536891324fc3f0d0a049937",
+  "manifest_sha256": "e3b397a41b7cf6d560b5faff1fdb4d34c5c62ef9aef7daf703a1968dba47c327",
+  "signature_sha256": "bb8a250161c1048952db5bee8adac034f056310ec298af5fdde416ff56272c21",
+  "baseline": "v2.3.1",
+  "requirements": [
+    "Verify exact-source CI, isolated OpenVPN, coordinator, Telegram and VPS integration checks.",
+    "Use the existing production authority and unchanged signed assets. Verify all digests, pinned tag, installer and embedded versions.",
+    "Verify signed baseline and exercise Xray, Shadowsocks, AWG, automatic setup, system boundaries and recovery in isolation.",
+    "Pass signed fresh installation and v2.3.1 Maintenance > Update on Linux AMD64 and ARM64, including tamper rejection, account and TLS preservation, new account and retry.",
+    "Keep the production qualification inventory open and disclose limitations in the public release."
+  ],
+  "excluded": [
+    "Independent offline recovery-key custody and independent key ID distribution",
+    "Independent reproduction and external audit of all third-party toolchains and runtimes",
+    "Complete blank-host, Caddy, firewall and provider recovery",
+    "Physical client and ISP certification, live production VPS, live Telegram or CDN acceptance",
+    "Automatic OpenVPN, Telegram, Free catalog activation or client release"
+  ],
+  "unchanged_files_sha256": {
+    "internal/coreinstall/reviewed-release-runtime-pins.json": "e47bf4f15c8335765b79baf6e4f97261f257f8a813e64019dfd27aa01c899d5a",
+    "internal/binary/transport-catalog.json": "5520392179408881a4c21d217244714b2ac2be9d91bdedf776fe80ef021b4960",
+    "internal/coreinstall/reviewed-go-runtime-pins.json": "568c381ccb245ac197068fde6b5c6284b18ef475d12eed4c8c9fbfa58847b68b",
+    "internal/releaseauth/production-keys.json": "c0082e9fe3b41333a71ba5a5a3cc8b3a7428fb5ad6c6f2278b1ca7959a6a17a1"
+  },
+  "final_exact_byte_acceptance_required": true,
+  "client_contract": "docs/contracts/panel-integration-v1.md",
+  "receipt_sha256": {
+    "signed-v232-amd64.json": "0cd207a81d8be5203f95f4b7235c0115bd64e79bb15eed88e84a0a94b413a28b",
+    "signed-v232-arm64.json": "419108c4093c101b743212a71ddf3a23681d200c3bec0edcbf58f6906c44101f"
+  }
+}

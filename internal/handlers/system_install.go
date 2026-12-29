@@ -24,6 +24,8 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/prompt"
 	"github.com/msVPNco/rovunet-panel/internal/protocols"
 	"github.com/msVPNco/rovunet-panel/internal/proxy"
+	"github.com/msVPNco/rovunet-panel/internal/service"
+	"github.com/msVPNco/rovunet-panel/internal/setup"
 	"github.com/msVPNco/rovunet-panel/internal/system"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 	"github.com/msVPNco/rovunet-panel/internal/warp"
@@ -46,20 +48,51 @@ func handleSystemInstall(ctx *actions.Context) error {
 	}
 
 	// ── Step 1: Select transports ──────────────────────────────────
-	out.Print("")
-	out.Print("  Which transports do you want to install?")
+	// A profile answers the whole question list up front: which transports,
+	// which backends, which hostnames and every transport setting. The
+	// manual profile (and the historical --custom flag) keeps the old
+	// one-question-per-value wizard.
+	plan, err := collectPlan(ctx, out)
+	if errors.Is(err, setup.ErrCancelled) {
+		out.Info("Setup cancelled; nothing was changed.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if plan != nil && ctx.GetArg("print-plan") == "true" {
+		printPlanRecords(plan, out)
+		return nil
+	}
 
-	complete := ctx.GetArg("custom") != "true"
+	complete := false
 	transports := completeTransports()
-	var err error
-	if complete {
-		out.Info("Complete setup: both DNS backends and all 15 protocol cores (30 Android / 30 Windows profiles for an unrestricted account)")
-	} else {
+	switch {
+	case plan != nil && plan.Profile == setup.ProfileFull:
+		complete = true
+		out.Print("")
+		out.Info("Complete setup: both DNS backends and all 15 protocol cores (28 Android / 28 Windows profiles for an unrestricted account)")
+	case plan != nil:
+		transports = plan.TransportList()
+		out.Print("")
+		out.Info(fmt.Sprintf("%s: %d tunnels", plan.Profile.Title(), plan.TunnelCount()))
+	default:
+		out.Print("")
+		out.Print("  Which transports do you want to install?")
 		transports, err = prompt.MultiSelect("Transports", actions.InstallTransportOptions)
 		if err != nil {
 			return err
 		}
 	}
+	if plan != nil {
+		if err := preflightDNS(ctx, plan, out); errors.Is(err, setup.ErrCancelled) {
+			out.Info("Setup cancelled; nothing was changed.")
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+
 	// Xray cores are not tunnels: they are installed after the users exist,
 	// so every user gets a configuration on them (see installCores).
 	var cores []string
@@ -72,6 +105,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 		}
 	}
 	transports = tunnels
+	if plan != nil {
+		cores = append([]string(nil), plan.Cores...)
+	}
 	if len(transports) == 0 && len(cores) == 0 {
 		return actions.NewError(actions.SystemInstall, "no transports selected", nil)
 	}
@@ -225,7 +261,7 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 		var err error
 		backend = "both"
-		if !complete {
+		if !complete && plan == nil {
 			backend, err = prompt.Select("Backend", actions.BackendOptions)
 			if err != nil {
 				return err
@@ -250,6 +286,20 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 		// Running install again on a configured server keeps what is there:
 		// a second tunnel of the same kind would clash on its domain or port.
+		// A row left behind by an interrupted install has no settings and no
+		// service, so it is dropped here instead of blocking the retry.
+		if existing := tunnelTagsOf(cfg, selectedTransport); len(existing) > 0 {
+			kept := make([]string, 0, len(existing))
+			for _, tag := range existing {
+				if t := cfg.GetTunnel(tag); t != nil && incompleteTunnel(t) {
+					out.Warning(fmt.Sprintf("%q was left unfinished by an interrupted install; creating it again", tag))
+					cfg.RemoveTunnel(tag)
+					continue
+				}
+				kept = append(kept, tag)
+			}
+			existing = kept
+		}
 		if existing := tunnelTagsOf(cfg, selectedTransport); len(existing) > 0 {
 			out.Info(fmt.Sprintf("Already installed (%s), kept as is; add another with 'rovunet tunnel add'", strings.Join(existing, ", ")))
 			if knownParent == "" {
@@ -297,13 +347,22 @@ func handleSystemInstall(ctx *actions.Context) error {
 						break
 					}
 				}
-				portStr, err := prompt.String("TLS listen port", defaultPort)
-				if err != nil {
-					return err
-				}
 				tlsPort := 443
-				if n, e := fmt.Sscanf(portStr, "%d", &tlsPort); n != 1 || e != nil {
-					tlsPort = 443
+				if plan != nil {
+					// The plan defaults to the same collision-free choice.
+					if plan.StunTLSPort > 0 {
+						tlsPort = plan.StunTLSPort
+					} else if n, e := fmt.Sscanf(defaultPort, "%d", &tlsPort); n != 1 || e != nil {
+						tlsPort = 443
+					}
+				} else {
+					portStr, err := prompt.String("TLS listen port", defaultPort)
+					if err != nil {
+						return err
+					}
+					if n, e := fmt.Sscanf(portStr, "%d", &tlsPort); n != 1 || e != nil {
+						tlsPort = 443
+					}
 				}
 				tunnel.StunTLS = &config.StunTLSConfig{
 					Cert: certPath,
@@ -326,21 +385,23 @@ func handleSystemInstall(ctx *actions.Context) error {
 			continue
 		}
 
-		// VLESS behind Cloudflare: only the domain is asked for; the rest is
-		// the usual setup, so the user has working links when install ends.
+		// VLESS gets a standalone endpoint when no NaiveProxy front is created.
 		if selectedTransport == config.TransportVLESS {
 			hint, def := "cdn.example.com", ""
 			if knownParent != "" {
 				hint, def = "cdn."+knownParent, "cdn."+knownParent
 			}
 			if containsTransport(transports, config.TransportNaive) {
-				out.Info("VLESS will be served by NaiveProxy on 443 with a real certificate; this hostname is only a Cloudflare fallback")
+				out.Info("VLESS will use the NaiveProxy hostname when both tunnels are created. Check the final DNS plan for the required records.")
 			} else {
 				out.Info("The hostname needs an A record to this server, proxied by Cloudflare (orange cloud)")
 			}
-			domain, err := prompt.String(fmt.Sprintf("Domain for VLESS (e.g. %s)", hint), def)
-			if err != nil {
-				return err
+			domain := plan.DomainForTransport(config.TransportVLESS)
+			if plan == nil {
+				domain, err = prompt.String(fmt.Sprintf("Domain for VLESS (e.g. %s)", hint), def)
+				if err != nil {
+					return err
+				}
 			}
 			if domain == "" {
 				out.Warning("Skipping VLESS (no domain)")
@@ -423,9 +484,14 @@ func handleSystemInstall(ctx *actions.Context) error {
 				}
 			}
 		}
-		domain, err := prompt.String(fmt.Sprintf("Domain for %s (e.g. %s)", displayName, domainHint), domainDefault)
-		if err != nil {
-			return err
+		domain := ""
+		if plan != nil {
+			domain = plan.DomainForTransport(selectedTransport)
+		} else {
+			domain, err = prompt.String(fmt.Sprintf("Domain for %s (e.g. %s)", displayName, domainHint), domainDefault)
+			if err != nil {
+				return err
+			}
 		}
 		if domain == "" {
 			out.Warning(fmt.Sprintf("Skipping %s (no domain)", displayName))
@@ -437,7 +503,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 		// Ask for MTU for DNS tunnels
 		mtu := config.DefaultMTU
-		if selectedTransport == config.TransportDNSTT || selectedTransport == config.TransportVayDNS {
+		if plan != nil {
+			mtu = plan.MTU
+		} else if selectedTransport == config.TransportDNSTT || selectedTransport == config.TransportVayDNS {
 			mtuStr, err := prompt.String("MTU", fmt.Sprintf("%d", config.DefaultMTU))
 			if err != nil {
 				return err
@@ -451,7 +519,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 		var sharedDNSTTKey string // reuse same keypair for both backends
 		var sharedRecordType string
 
-		if selectedTransport == config.TransportVayDNS {
+		if plan != nil {
+			sharedRecordType = plan.RecordType
+		} else if selectedTransport == config.TransportVayDNS {
 			rtOpts := make([]actions.SelectOption, len(config.ValidVayDNSRecordTypes))
 			for i, rt := range config.ValidVayDNSRecordTypes {
 				label := rt
@@ -470,26 +540,35 @@ func handleSystemInstall(ctx *actions.Context) error {
 		// Soar has its own backends: direct (no login) and/or SSH (per-user logins)
 		soarAllowPorts := ""
 		tunnelBackends := backends
+		if plan != nil {
+			if planned := plan.BackendsFor(selectedTransport); len(planned) > 0 {
+				tunnelBackends = planned
+			}
+		}
 		if selectedTransport == config.TransportSoar {
-			soarBackend := "both"
-			if !complete {
-				var err error
-				soarBackend, err = prompt.Select("Backend", actions.SoarBackendOptions)
-				if err != nil {
-					return err
+			if plan != nil {
+				soarAllowPorts = plan.SoarAllowPorts
+			} else {
+				soarBackend := "both"
+				if !complete {
+					var err error
+					soarBackend, err = prompt.Select("Backend", actions.SoarBackendOptions)
+					if err != nil {
+						return err
+					}
 				}
-			}
-			tunnelBackends = []string{soarBackend}
-			if soarBackend == "both" {
-				tunnelBackends = []string{config.BackendDirect, config.BackendSSH}
-			}
-			if tunnelBackends[0] == config.BackendDirect {
-				soarAllowPorts, err = prompt.String(`Allowed destination ports (comma-separated, or "any")`, config.DefaultSoarAllowPorts)
-				if err != nil {
-					return err
+				tunnelBackends = []string{soarBackend}
+				if soarBackend == "both" {
+					tunnelBackends = []string{config.BackendDirect, config.BackendSSH}
 				}
-				if soarAllowPorts == config.DefaultSoarAllowPorts {
-					soarAllowPorts = ""
+				if tunnelBackends[0] == config.BackendDirect {
+					soarAllowPorts, err = prompt.String(`Allowed destination ports (comma-separated, or "any")`, config.DefaultSoarAllowPorts)
+					if err != nil {
+						return err
+					}
+					if soarAllowPorts == config.DefaultSoarAllowPorts {
+						soarAllowPorts = ""
+					}
 				}
 			}
 		}
@@ -520,11 +599,15 @@ func handleSystemInstall(ctx *actions.Context) error {
 					} else if selectedTransport == config.TransportSoar {
 						sshHint = "rs." + parentDomain
 					}
-					sshDomain, err := prompt.String(fmt.Sprintf("Domain for %s", tag), sshHint)
-					if err != nil {
-						return err
+					if plan != nil {
+						tunnelDomain = plan.DomainFor(selectedTransport, config.BackendSSH)
+					} else {
+						sshDomain, err := prompt.String(fmt.Sprintf("Domain for %s", tag), sshHint)
+						if err != nil {
+							return err
+						}
+						tunnelDomain = sshDomain
 					}
-					tunnelDomain = sshDomain
 				}
 			}
 
@@ -638,15 +721,19 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 			case config.TransportNaive:
 				if bIdx == 0 {
-					email, err := prompt.String("Email (for Let's Encrypt)", "admin@"+domain)
-					if err != nil {
-						return err
+					if plan != nil {
+						sharedNaive = &config.NaiveConfig{Email: plan.NaiveEmail, DecoyURL: plan.DecoyURL, Port: 443}
+					} else {
+						email, err := prompt.String("Email (for Let's Encrypt)", "admin@"+domain)
+						if err != nil {
+							return err
+						}
+						decoyURL, err := prompt.String("Decoy URL", config.RandomDecoyURL())
+						if err != nil {
+							return err
+						}
+						sharedNaive = &config.NaiveConfig{Email: email, DecoyURL: decoyURL, Port: 443}
 					}
-					decoyURL, err := prompt.String("Decoy URL", config.RandomDecoyURL())
-					if err != nil {
-						return err
-					}
-					sharedNaive = &config.NaiveConfig{Email: email, DecoyURL: decoyURL, Port: 443}
 				}
 				tunnel.Naive = &config.NaiveConfig{
 					Email:    sharedNaive.Email,
@@ -713,9 +800,11 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 	// Create and start systemd services
 	for i := range allTunnels {
-		// Free the port in case a stale process is holding it
+		// Preserve foreign listeners and require exact ownership for reuse.
 		if allTunnels[i].IsDNSTunnel() && allTunnels[i].Port > 0 {
-			network.FreePort(allTunnels[i].Port, "udp")
+			if err := network.ServicePort(allTunnels[i].Port, "udp", service.TunnelServiceName(allTunnels[i].Tag)); err != nil {
+				return err
+			}
 		}
 		out.Info(fmt.Sprintf("Creating service for %q...", allTunnels[i].Tag))
 		if err := transport.CreateService(&allTunnels[i], cfg); err != nil {
@@ -727,7 +816,9 @@ func handleSystemInstall(ctx *actions.Context) error {
 
 	// Start DNS router to forward port 53 to internal tunnel ports.
 	if dnsTunnelCount > 0 {
-		network.FreePort(53, "udp")
+		if err := network.ServicePort(53, "udp", "rovunet-dnsrouter"); err != nil {
+			return err
+		}
 		out.Info("Starting DNS router...")
 		if err := dnsrouter.CreateRouterService(); err != nil {
 			out.Warning("Failed to create DNS router service: " + err.Error())
@@ -741,7 +832,7 @@ func handleSystemInstall(ctx *actions.Context) error {
 	// ── Step 6b: WARP outbound (default off) ──────────────────────
 	out.Print("")
 	enableWarp := cfg.Warp.Enabled
-	if !enableWarp {
+	if !enableWarp && plan == nil {
 		var err error
 		enableWarp, err = prompt.Confirm("Enable WARP outbound (Cloudflare)?")
 		if err != nil {
@@ -797,9 +888,11 @@ func handleSystemInstall(ctx *actions.Context) error {
 		}
 	}
 
-	// Kill anything holding port 1080 before starting our SOCKS5 proxy
+	// Refuse foreign listeners; restarting our known unit remains allowed.
 	if setupSOCKS {
-		network.FreePort(1080, "tcp")
+		if err := network.ServicePort(1080, "tcp", "rovunet-socks5"); err != nil {
+			return err
+		}
 	}
 	if setupSOCKS {
 		if directSOCKS {
@@ -841,7 +934,11 @@ func handleSystemInstall(ctx *actions.Context) error {
 	fresh := map[string]bool{}
 	createUser := false
 
-	if needsUser && len(cfg.Users) == 0 {
+	if plan != nil {
+		// The plan already decided this, with the credentials collected
+		// before the tunnels were created.
+		createUser = plan.CreateUser && cfg.GetUser(plan.Username) == nil
+	} else if needsUser && len(cfg.Users) == 0 {
 		out.Print("")
 		out.Print("  ── User Setup ──────────────────────────────────────")
 		out.Print("")
@@ -857,19 +954,25 @@ func handleSystemInstall(ctx *actions.Context) error {
 		if err := cfg.RefreshIfChanged(); err != nil {
 			return err
 		}
-		username, err := askAvailableInstallUsername(cfg, out)
-		if err != nil {
-			return err
-		}
-		password, err := prompt.String("Password (leave blank to generate)", "")
-		if err != nil {
-			return err
-		}
-		if password == "" {
-			password = system.GeneratePassword(16)
-			out.Info(fmt.Sprintf("Generated password: %s", password))
-		} else if err := config.ValidatePassword(password); err != nil {
-			return actions.NewError(actions.SystemInstall, err.Error(), nil)
+		username, password := "", ""
+		if plan != nil {
+			username, password = plan.Username, plan.Password
+		} else {
+			var err error
+			username, err = askAvailableInstallUsername(cfg, out)
+			if err != nil {
+				return err
+			}
+			password, err = prompt.Password("Password (leave blank to generate)")
+			if err != nil {
+				return err
+			}
+			if password == "" {
+				password = system.GeneratePassword(16)
+				out.Info(fmt.Sprintf("Generated password: %s", password))
+			} else if err := config.ValidatePassword(password); err != nil {
+				return actions.NewError(actions.SystemInstall, err.Error(), nil)
+			}
 		}
 
 		if cfg.GetUser(username) != nil {
@@ -946,6 +1049,15 @@ func handleSystemInstall(ctx *actions.Context) error {
 	if err := finishInstallationAccounting(cfg, fresh); err != nil {
 		return err
 	}
+	if err := automaticOpenVPN(cfg, out); err != nil {
+		return err
+	}
+
+	if binary.OfflineDir == "" {
+		if err := EnsureGeoTimer(); err != nil {
+			out.Warning("Automatic country detection is pending; run rovunet geo-country --refresh")
+		}
+	}
 
 	// ── Step 7: Summary ────────────────────────────────────────────
 	out.Print("")
@@ -974,41 +1086,20 @@ func handleSystemInstall(ctx *actions.Context) error {
 		out.Print(fmt.Sprintf("    MTU       : %d", allTunnels[0].VayDNS.MTU))
 	}
 
-	out.Print("")
-	out.Print("    DNS Records Required:")
-	shownRecords := make(map[string]bool)
-	for _, t := range summary {
-		// Skip direct transports (SSH/SOCKS5) and any tunnel without a
-		// domain (e.g. stuntls) — those don't need DNS records at all.
-		if t.IsDirectTransport() || t.Domain == "" {
-			continue
-		}
-		if t.Transport == config.TransportVLESS && t.VLESS.Fronted() {
-			continue
-		}
-		if t.Transport == config.TransportVLESS {
-			rec := fmt.Sprintf("A:%s", t.Domain)
-			if !shownRecords[rec] {
-				shownRecords[rec] = true
-				out.Print(fmt.Sprintf("      A  record: %s → your server IP, Proxied (orange cloud)", t.Domain))
-			}
-		} else if t.Transport == config.TransportNaive {
-			rec := fmt.Sprintf("A:%s", t.Domain)
-			if !shownRecords[rec] {
-				shownRecords[rec] = true
-				out.Print(fmt.Sprintf("      A  record: %s → your server IP", t.Domain))
-			}
+	// One Cloudflare card replaces the old per-tunnel record lines: the table,
+	// the proxy rules and the same content saved for later.
+	serverIP := ""
+	if ip, public := clientcfg.ServerAddress(cfg); public {
+		serverIP = ip
+	}
+	records := setup.RecordsFromConfig(cfg, serverIP)
+	if len(records) > 0 {
+		out.Print("")
+		out.Print(setup.RenderDNSPlan(records))
+		if reportPath, jsonPath, err := setup.WriteReports(records, serverIP, config.DefaultConfigDir); err != nil {
+			out.Warning("DNS plan was not saved: " + err.Error())
 		} else {
-			aRec := fmt.Sprintf("A:ns.%s", baseDomain(t.Domain))
-			if !shownRecords[aRec] {
-				shownRecords[aRec] = true
-				out.Print(fmt.Sprintf("      A  record: ns.%s → your server IP", baseDomain(t.Domain)))
-			}
-			nsRec := fmt.Sprintf("NS:%s", t.Domain)
-			if !shownRecords[nsRec] {
-				shownRecords[nsRec] = true
-				out.Print(fmt.Sprintf("      NS record: %s → ns.%s", t.Domain, baseDomain(t.Domain)))
-			}
+			out.Info("DNS plan saved: " + reportPath + " and " + jsonPath)
 		}
 	}
 	out.Print("")
@@ -1027,7 +1118,10 @@ func handleSystemInstall(ctx *actions.Context) error {
 	out.Print("  ══════════════════════════════════════════════════════")
 	out.Print("")
 	out.Print("  Next steps:")
-	out.Print("    - Set up DNS records above with your domain registrar")
+	if len(records) > 0 {
+		out.Print("    - Create the DNS records above using the proxy status shown for each record")
+		out.Print("    - Show the current DNS plan: sudo rovunet dns-plan")
+	}
 	out.Print("    - Import the rovunet:// or standard vless:// config into Rovunet")
 	out.Print("    - Add more tunnels: sudo rovunet tunnel add")
 	out.Print("    - Add more users:   sudo rovunet users")
@@ -1116,7 +1210,7 @@ func soarRecipients(cfg *config.Config) []config.UserConfig {
 	// A traffic-limited user is not given the shared, unmeasured Soar config.
 	var out []config.UserConfig
 	for _, u := range cfg.Users {
-		if !u.Expired(time.Now()) && protocols.Allowed("soar-direct", u.MeteredOnly(), u.ExpiresAt != "") {
+		if u.AllowsRoute("soar-direct", protocols.Ordinary, time.Now()) {
 			out = append(out, u)
 		}
 	}
@@ -1195,6 +1289,28 @@ func tunnelTagsOf(cfg *config.Config, transport string) []string {
 		}
 	}
 	return tags
+}
+
+// incompleteTunnel reports whether a stored tunnel is the leftover of an
+// interrupted install: the row exists but the settings its transport needs
+// were never written. Such a row has no service and no keys behind it, so
+// keeping it only blocks the retry with a confusing "missing settings" error.
+func incompleteTunnel(t *config.TunnelConfig) bool {
+	switch t.Transport {
+	case config.TransportNaive:
+		return t.Naive == nil
+	case config.TransportSlipstream:
+		return t.Slipstream == nil
+	case config.TransportVayDNS:
+		return t.VayDNS == nil
+	case config.TransportSoar:
+		return t.Soar == nil
+	case config.TransportStunTLS:
+		return t.StunTLS == nil
+	case config.TransportVLESS:
+		return t.VLESS == nil
+	}
+	return false
 }
 
 func containsTag(tunnels []config.TunnelConfig, tag string) bool {

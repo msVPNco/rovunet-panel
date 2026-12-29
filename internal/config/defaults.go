@@ -69,17 +69,20 @@ var TransportBinaries = map[string]string{
 	TransportNaive:      "caddy-naive",
 }
 
-// SelfPath is the panel binary that systemd units should run. Usually the
-// running executable; but a pre-rename updater runs the new binary from the
-// old command's path, which the migration then removes, so a unit written
-// from that path would fail to start (203/EXEC). The installed binary is
-// used whenever the running path is gone or is the old command.
+// SelfPath is the panel binary that systemd units should run. The installed
+// path wins whenever it exists: a unit written from wherever the operator
+// happened to start an uninstalled copy (for example /root/rovunet-linux-amd64)
+// breaks as soon as that file is moved, and dies with 203/EXEC when it is gone.
+// The running executable stays the fallback for an uninstalled tree.
 func SelfPath() (string, error) {
 	p, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
 	installed := filepath.Join(DefaultBinDir, "rovunet")
+	if info, statErr := os.Stat(installed); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		return installed, nil
+	}
 	if _, statErr := os.Stat(p); statErr != nil || filepath.Base(p) == "slip"+"gate" {
 		if _, err := os.Stat(installed); err == nil {
 			return installed, nil

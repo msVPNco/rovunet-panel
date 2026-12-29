@@ -70,6 +70,18 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if c.SharedSubscriptionFront != "" {
+		first := ""
+		for _, t := range c.Tunnels {
+			if t.Transport == TransportNaive && t.Enabled && t.Domain != "" && t.Naive != nil {
+				first = t.Tag
+				break
+			}
+		}
+		if first != c.SharedSubscriptionFront || c.SubscriptionV2 {
+			return fmt.Errorf("shared subscription front must be the existing enabled legacy TLS authority")
+		}
+	}
 	if c.Route.Mode != "" && c.Route.Mode != "single" && c.Route.Mode != "multi" {
 		return fmt.Errorf("invalid route mode: %s", c.Route.Mode)
 	}

@@ -34,6 +34,9 @@ func handleTunnelAdd(ctx *actions.Context) error {
 			return err
 		}
 	}
+	if transport_ == config.TransportSlipstream {
+		return fmt.Errorf("Slipstream provisioning is retired; existing tunnels are retained for recovery")
+	}
 	if strings.HasPrefix(transport_, "xray-") {
 		protocol := strings.TrimPrefix(transport_, "xray-")
 		installCores(cfg, out, []string{protocol})

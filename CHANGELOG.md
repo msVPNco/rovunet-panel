@@ -2,16 +2,70 @@
 
 Changes in Rovunet Panel. Each release's notes come from its section here.
 
-## v2.1.0
+## v2.3.4
 
-Released **2026-11-22 (UTC)** as [v2.1.0](https://github.com/msVPNco/rovunet-panel/releases/tag/v2.1.0), from source [`eba8286f2aeb68792090332dd3f7a535ab95b99a`](https://github.com/msVPNco/rovunet-panel/commit/eba8286f2aeb68792090332dd3f7a535ab95b99a).
+- Provision OpenVPN TCP during installation and update, and add it to eligible private subscriptions without rotating valid client credentials or changing URLs.
+- Check listener and TUN readiness before enrollment. Persist unit enablement and reuse the configured endpoint on retry.
+- Apply IPv4 forwarding and NAT for the tunnel, preserve explicit revocations, and label OpenVPN routes with the server country.
+
+## v2.3.2
+
+- Check local OpenVPN TCP prerequisites and server identity before profile issuance. Preview access is limited to unrestricted local accounts.
+- Show eligible routes per user, distinguish CDN configurations, retry rotation during HTTPS startup and validate both metered status files against a shared usage snapshot.
+- Respect Telegram retry intervals and reject duplicate bindings in the optional companion.
+- See [upgrade evidence and limits](docs/releases/v2.3.2.md) before updating from v2.3.1.
+
+## v2.2.4
+
+- Export country labels for actual Mieru and TrustTunnel URI schemes, consistently in both Android and Windows feeds.
+- Add explicitly admitted automatic TrustTunnel HTTP/2 and HTTP/3 setup with pinned official runtime download, TLS and port validation, backup, retries, and additive subscriptions for existing and new eligible accounts. Retain all existing credentials, URLs, IDs and quota policy; timed/metered accounts remain ineligible.
+
+## v2.2.3
+
+- Retain the reviewed functional changes in the unpublished v2.2.2 draft; correct signed release qualification to use the official v2.2.1 Maintenance > Update menu (4 → 1). Validate that route on the original baseline before signing, and require matching final evidence. No account/runtime policy change.
+
+## v2.2.2 (unpublished draft)
+
+- Integrate reviewed country detection and cross-client labels, opt-in federated nodes/shared quota, and opt-in TrustTunnel preview onto official v2.2.1.
+- Preserve v2.2.1 account, subscription trust, donation export, SSH and recovery safeguards.
+- Require real new-account provisioning and preservation in the production-signed menu-update acceptance.
+- Publication remains gated by exact source, original production key and signed acceptance.
+
+## v2.2.1
+
+- Fix the panel-binary path that service units are written from. An install
+  started from an uninstalled copy (for example `sudo ./rovunet-linux-amd64
+  install` in `/root`) produced units whose `ExecStartPre` named
+  `/usr/local/bin/rovunet`, which did not exist; `rovunet-naive.service` then
+  failed at boot with `status=203/EXEC` and the install stopped before the
+  Xray cores step. `internal/selfinstall` now places the verified running
+  binary at the installed path before any unit is written (0755, temp+rename,
+  never overwriting an existing file) and returns a clear error instead of a
+  broken unit, `naive` and the subscription-v2 renderer resolve their path
+  through `config.SelfPath()`, and `SelfPath()` prefers the installed copy
+  whenever it exists.
+- Everything shipped by v2.2.0 is unchanged: the guided install, `doctor`,
+  the 15 managed cores, the subscription feeds and the Slipstream
+  trust-companion route.
+
+## v2.2.0
+
+- Start from the published v2.1.0 (commit `eba8286`) and keep everything it shipped: the Shadowsocks 2022 AES-128 and ChaCha20-Poly1305 defaults on the former WireGuard/TUIC ports, the retained AES-256 and AmneziaWG cores, and **Users → Free config (50 GB / 30 days)** with its private review export.
+- Add the guided install: `rovunet install` asks a profile, a domain and an account, and derives every other name. `--print-plan` prints the plan without prompting; `--yes` picks the first free default account instead of waiting for input.
+- Print the Cloudflare record list at the end of the install and save it to `setup-report.txt` and `dns-plan.json`; each name is asked once.
+- Add `rovunet doctor` with safe repairs, a status dashboard, a four-section menu, and a Persian interface through `ROVUNET_LANG=fa`.
+- Fix the naive tunnel branch that skipped its assignment behind a `break` and aborted the install with "naive config is nil"; a row left by an interrupted install is now recognised and recreated instead of being treated as installed.
+- Include the review-28 hardening from the same branch: DNS verification budgets, account ownership checks, recoverable certificate pairs with a retained restore backup, and forward update recovery.
+- Managed runtime downloads stay pinned to authenticated v2.0.2 engine assets, independently of the panel version. Version 2.2.0 sorts above 2.1.0 so the ordinary signed update path selects it.
+- See [scope and release acceptance](docs/releases/v2.2.0.md).
+
+## v2.1.0
 
 - Build from the public v2.0.2 source. Replace the default WireGuard and TUIC cores with Shadowsocks 2022 AES-128 and classic AEAD ChaCha20-Poly1305, using the old saved ports and a private per-core recovery journal. Retain stopped choices, AmneziaWG, the existing AES-256 core and unrelated profiles.
 - Keep the original ordered fixed port choices for fresh setup. Both new Shadowsocks methods use TCP and UDP without a TLS certificate. Preserve account IDs, periods, consumption and saved subscription URLs; refresh that same subscription for the replacement profiles.
 - Add **Users → Free config (50 GB / 30 days)** and a private review export, enforcing the existing finite-account ledger and protocol policy. This panel feature does not release or activate the separate app Free catalog.
 - Pin managed runtime downloads to authenticated v2.0.2 engine assets independently of panel version. Preserve the v2.0.2 Slipstream trust-companion route, TLS verification and original production signing root.
-- Exact-source CI and preparation passed, including configuration, TCP and UDP checks with the authenticated Xray runtime, complete setup and migration/recovery checks. The owner's existing production identity signed the manifest. [Final signed acceptance and publication run 45076586381](https://github.com/msVPNco/rovunet-panel/actions/runs/45076586381) passed all four final gates: signed fresh-installer staging, the official v2.0.2 menu update, account identity and usage preservation, and TLS/trust preservation.
-- Final signed acceptance ran on Linux amd64 in private namespaces with simulated systemd. Fresh installation was checked with `--no-run`; the update fixture retained its recorded SQLite usage and TLS/trust files. ARM64 bytes were authenticated but not executed in that lane. This does not certify a physical VM, an upgrade from private v2.0.3, or live Caddy/Slipstream payload traffic over an ISP. See [scope and release acceptance](docs/releases/v2.1.0.md).
+- See [scope and release acceptance](docs/releases/v2.1.0.md). Public availability requires exact source/runtime tests, the owner's original manifest signature and final signed install/update acceptance.
 
 ## v2.0.1
 
