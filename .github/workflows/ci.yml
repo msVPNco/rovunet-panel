@@ -7,6 +7,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      source_candidate:
+        description: Test an unpublished candidate and retain its exact unsigned binaries
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,6 +118,34 @@ jobs:
           make build-linux COMMIT="$GITHUB_SHA"
           test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
 
+      - name: Free, Telegram and panel menu regressions
+        run: |
+          /usr/bin/python3 -B -m unittest discover -s tools/telegram -p 'test_bot.py'
+          /usr/bin/python3 -B -m unittest discover -s internal/handlers/freepublisher -p 'test_publish_from_panel.py'
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
+            test "$$" -eq 1
+            mount --make-rprivate /
+            for d in /etc /var/lib /run; do mount -t tmpfs tmpfs "$d"; done
+            mkdir -p /etc/rovunet
+            mount -t tmpfs tmpfs /etc/rovunet
+            /usr/bin/python3 -B "$1" --panel "$2" --config-dir /etc/rovunet
+          ' smoke "$PWD/scripts/test-operations-menu.py" "$PWD/rovunet-linux-amd64"
+
+      - name: Record exact candidate binaries
+        if: github.event_name == 'workflow_dispatch' && inputs.source_candidate
+        run: sha256sum rovunet-linux-amd64 rovunet-linux-arm64 > CANDIDATE-SHA256SUMS
+      - name: Retain unsigned candidate binaries
+        if: github.event_name == 'workflow_dispatch' && inputs.source_candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: panel-candidate-${{ github.sha }}
+          path: |
+            rovunet-linux-amd64
+            rovunet-linux-arm64
+            CANDIDATE-SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Isolated bootstrap, subscription containment and service restart
         run: |
           go build -o "$RUNNER_TEMP/review-panel" .
@@ -154,11 +187,36 @@ jobs:
       - name: Real public address and DB-IP lookup
         run: ROVUNET_GEO_LIVE=1 go test ./internal/geocountry -run '^TestLiveDBIPCountry$' -count=1 -v
 
+  candidate-arm64:
+    if: github.event_name == 'workflow_dispatch' && inputs.source_candidate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - name: Build and verify the native ARM64 candidate
+        run: |
+          test "$(uname -m)" = aarch64
+          make build-linux COMMIT="$GITHUB_SHA"
+          test "$(./rovunet-linux-arm64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
+            test "$$" -eq 1
+            mount --make-rprivate /
+            for d in /etc /var/lib /run; do mount -t tmpfs tmpfs "$d"; done
+            mkdir -p /etc/rovunet
+            mount -t tmpfs tmpfs /etc/rovunet
+            /usr/bin/python3 -B "$1" --panel "$2" --config-dir /etc/rovunet
+          ' smoke "$PWD/scripts/test-operations-menu.py" "$PWD/rovunet-linux-arm64"
+
   published-runtime-acceptance:
     # Pre-publication exact-byte VM acceptance is performed by the local signer.
     # This read-only job replays runtime integration against the published bytes;
     # source CI never rebuilds different legacy engines or requires a CI key.
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && !inputs.source_candidate)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
