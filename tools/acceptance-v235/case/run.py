@@ -79,14 +79,10 @@ try:
         if phase=='adopt':
             def initialized(work,calls,release):
                 files,before,trust,hashes=original(work,calls,release)
-                calls.run('baseline-forwarding','sysctl','-w','net.ipv4.ip_forward=1')
-                calls.run('baseline-preview-init',expected,'openvpn','init','--host','11.17.34.10','--port','1194')
-                unit_template=Path('/etc/systemd/system/rovunet-openvpn-internet@.service')
-                unit_template.write_bytes(calls.run('baseline-unit-template',expected,'openvpn','internet-unit'))
-                unit_template.chmod(0o644)
-                calls.run('baseline-start-openvpn','systemctl','start',unit)
-                calls.run('baseline-enroll',expected,'users','--action','openvpn-subscription','--username',m.USER)
-                before=m.account_snapshot(calls,'before-adopt')
+                # The official v2.3.4 post-update fixture provisions OpenVPN automatically.
+                # Verify that pre-existing server and client identity before updating it.
+                calls.run('baseline-openvpn-active','systemctl','is-active',unit)
+                calls.run('baseline-openvpn-enabled','systemctl','is-enabled',unit)
                 baseline_credential['ca']=Path('/var/lib/rovunet-openvpn/ca.pem').read_bytes()
                 baseline_credential['client']=openvpn(before['users'][0]).split('#')[0]
                 return files,before,trust,hashes
