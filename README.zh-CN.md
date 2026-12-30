@@ -1,8 +1,10 @@
-# Rovunet 面板 2.3.4
+# Rovunet 面板 2.3.5
 
 [English](README.md) · [فارسی](README.fa.md) · [Русский](README.ru.md) · **简体中文**
 
-在 Linux 服务器上管理用户、流量配额和多协议订阅。[最新稳定版](https://github.com/msVPNco/rovunet-panel/releases/latest) · [版本说明和测试](docs/releases/v2.3.4.md) · [本版源码](https://github.com/msVPNco/rovunet-panel/tree/v2.3.4)
+在 Linux 服务器上管理用户、流量配额和多协议订阅。[最新稳定版](https://github.com/msVPNco/rovunet-panel/releases/latest) · [版本说明和测试](docs/releases/v2.3.5.md) · [本版源码](https://github.com/msVPNco/rovunet-panel/tree/v2.3.5)
+
+**v2.3.5** 将捐赠创建和签名发布整合到 **Users → Donate a Free connection**，操作前需要确认。可在 **Maintenance → Telegram bot** 配置可选机器人、检查连接和关联账户。符合条件的账户会自动获得 OpenVPN 配置。
 
 ## 升级现有服务器
 
@@ -21,9 +23,9 @@
 建议使用 Ubuntu 24.04 LTS、systemd、Linux AMD64 或 ARM64、Python 3、OpenSSL 和 curl。需要管理员权限。请将 HTTPS 域名指向服务器，使用 DNS 隧道时还需委派相应子域。请通过独立渠道核对安装脚本的校验值。安装脚本会验证 Ed25519 签名。
 
 ```bash
-curl -fLSs --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/msVPNco/rovunet-panel/1092695e7c0284419405a68bb1714d9b89c8d98c/install.sh -o rovunet-install.sh &&
+curl -fLSs --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/msVPNco/rovunet-panel/69d2e8fb6e9714380f07aea175d26b9c840e4ea1/install.sh -o rovunet-install.sh &&
 printf '%s  %s\n' 9df86fa26933dd4c92e0f44ad634d70b7ad5adde7582c3d1fbc13b7148528040 rovunet-install.sh | sha256sum -c - &&
-sudo env ROVUNET_RELEASE_TAG=v2.3.4 bash rovunet-install.sh
+sudo env ROVUNET_RELEASE_TAG=v2.3.5 bash rovunet-install.sh
 ```
 
 ## 账户与订阅

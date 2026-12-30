@@ -1,8 +1,10 @@
-# Панель Rovunet 2.3.4
+# Панель Rovunet 2.3.5
 
 [English](README.md) · [فارسی](README.fa.md) · **Русский** · [简体中文](README.zh-CN.md)
 
-Управление пользователями, лимитами и подписками на сервере Linux. [Стабильный выпуск](https://github.com/msVPNco/rovunet-panel/releases/latest) · [Изменения и проверки](docs/releases/v2.3.4.md) · [Исходный код версии](https://github.com/msVPNco/rovunet-panel/tree/v2.3.4)
+Управление пользователями, лимитами и подписками на сервере Linux. [Стабильный выпуск](https://github.com/msVPNco/rovunet-panel/releases/latest) · [Изменения и проверки](docs/releases/v2.3.5.md) · [Исходный код версии](https://github.com/msVPNco/rovunet-panel/tree/v2.3.5)
+
+В **v2.3.5** пункт **Users → Donate a Free connection** объединяет создание и подписанную публикацию пожертвования после подтверждения. Настройка бота, проверка связи и привязка учётных записей доступны в **Maintenance → Telegram bot**. Профили OpenVPN для подходящих учётных записей создаются автоматически.
 
 ## Обновление
 
@@ -21,9 +23,9 @@
 Рекомендуются Ubuntu 24.04 LTS, systemd, Linux AMD64 или ARM64, Python 3, OpenSSL, curl и права администратора. Настройте DNS домена HTTPS, а для туннелей DNS делегируйте поддомены. Сверьте хеш установщика через независимый канал. Установщик проверяет подпись Ed25519.
 
 ```bash
-curl -fLSs --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/msVPNco/rovunet-panel/1092695e7c0284419405a68bb1714d9b89c8d98c/install.sh -o rovunet-install.sh &&
+curl -fLSs --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/msVPNco/rovunet-panel/69d2e8fb6e9714380f07aea175d26b9c840e4ea1/install.sh -o rovunet-install.sh &&
 printf '%s  %s\n' 9df86fa26933dd4c92e0f44ad634d70b7ad5adde7582c3d1fbc13b7148528040 rovunet-install.sh | sha256sum -c - &&
-sudo env ROVUNET_RELEASE_TAG=v2.3.4 bash rovunet-install.sh
+sudo env ROVUNET_RELEASE_TAG=v2.3.5 bash rovunet-install.sh
 ```
 
 ## Подписки
