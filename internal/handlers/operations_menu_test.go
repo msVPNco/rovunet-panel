@@ -1,85 +1,20 @@
 package handlers
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/msVPNco/rovunet-panel/internal/config"
 )
 
-func TestUserMenuShowsOneDonationAndNoOpenVPNManagement(t *testing.T) {
-	count := 0
+func TestUserMenuOmitsRetiredFreeAndManualOpenVPN(t *testing.T) {
 	for _, option := range userMenuOptions() {
-		if strings.HasPrefix(option.Value, "donat") {
-			count++
+		if strings.HasPrefix(option.Value, "donat") || strings.HasPrefix(option.Value, "openvpn") {
+			t.Fatalf("obsolete option leaked into Users: %s", option.Value)
 		}
-		if strings.HasPrefix(option.Value, "openvpn") {
-			t.Fatalf("manual OpenVPN option leaked into Users: %s", option.Value)
-		}
-	}
-	if count != 1 {
-		t.Fatalf("expected one donation option, got %d", count)
-	}
-}
-
-func TestQueuedDonationReusesAccountAfterFailure(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "free-donation")
-	accounts := map[string]bool{}
-	prepared := []string{}
-	prepare := func(name string) error {
-		prepared = append(prepared, name)
-		accounts[name] = true
-		return nil
-	}
-	err := finishQueuedDonation(dir, prepare, func(string) error {
-		return errors.New("synthetic transport outage")
-	})
-	if err == nil {
-		t.Fatal("expected a pending donation")
-	}
-	if err := finishQueuedDonation(dir, prepare, func(name string) error {
-		if !accounts[name] {
-			t.Fatal("publisher did not use the prepared account")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(prepared) != 2 || prepared[0] != prepared[1] || len(accounts) != 1 {
-		t.Fatalf("retry created another account: %v", prepared)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "pending")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("pending file remained after confirmation")
-	}
-	if err := finishQueuedDonation(dir, prepare, func(string) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if len(accounts) != 2 {
-		t.Fatal("a separate confirmed request did not create its own donation")
-	}
-}
-
-func TestQueuedDonationRefusesUnsafeState(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "pending")
-	if err := os.Symlink(filepath.Join(dir, "missing"), path); err != nil {
-		t.Fatal(err)
-	}
-	unexpected := func(string) error {
-		t.Fatal("unsafe state must not reach accounting or publication")
-		return nil
-	}
-	if err := finishQueuedDonation(dir, unexpected, unexpected); err == nil {
-		t.Fatal("accepted a symlink")
 	}
 }
 

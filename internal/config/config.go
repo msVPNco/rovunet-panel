@@ -84,9 +84,9 @@ type UserConfig struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 	// QuotaGB is the traffic limit in GB; 0 means unlimited.
 	QuotaGB int `json:"quota_gb,omitempty"`
-	// Donation marks a dedicated Free config account with a shared finite quota.
+	// Donation identifies a legacy public Free account for retirement.
 	Donation bool `json:"donation,omitempty"`
-	// DonationCreatedAt is the creation time used in a quota-only export.
+	// DonationCreatedAt preserves the creation time in historical records.
 	DonationCreatedAt string `json:"donation_created_at,omitempty"`
 	// SubToken is the unguessable name of the user's subscription file. It is
 	// replaced when the password changes, which retires the old link.

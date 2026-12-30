@@ -8,7 +8,7 @@ import (
 // AllowsRoute is the shared projection of both pre-migration users and users
 // bound to SQLite. Never infer a finite limit simply from a ledger binding.
 func (u UserConfig) AllowsRoute(protocol string, path protocols.Path, now time.Time) bool {
-	if u.QuotaGB < 0 || (u.Donation || u.FederationGrant != "" || u.SharedLegacyOperation != "") && u.QuotaGB == 0 {
+	if u.Donation || u.QuotaGB < 0 || (u.FederationGrant != "" || u.SharedLegacyOperation != "") && u.QuotaGB == 0 {
 		return false
 	}
 	if u.ExpiresAt != "" {

@@ -42,13 +42,6 @@ func handleSystemUsers(ctx *actions.Context) error {
 	switch action {
 	case "":
 		return nil
-	case "donate-now":
-		ok, err := prompt.Confirm(uiText("Donate and publish a Free connection with 50 GiB and no expiry?",
-			"می‌خواهید یک اتصال رایگان ۵۰ گیبی‌بایت بدون انقضا اهدا و منتشر کنید؟"))
-		if err != nil || !ok {
-			return err
-		}
-		return donateFromMenu(cfg, out)
 	case "routes", "openvpn-setup", "openvpn-status", "openvpn-issue", "openvpn-subscription", "openvpn-revoke":
 		if err := userAccessAction(cfg, out, action, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
@@ -141,39 +134,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 	case "add":
-		if err := createPanelUser(cfg, out, username, ctx.GetArg("days"), ctx.GetArg("gb"), false, menuSelected); err != nil {
-			return actions.NewError(actions.SystemUsers, err.Error(), nil)
-		}
-
-	case "donate":
-		if err := createDonationUser(cfg, out, username); err != nil {
-			return actions.NewError(actions.SystemUsers, err.Error(), nil)
-		}
-
-	case "donation-publish":
-		if err := publishDonationUser(cfg, out, username); err != nil {
-			return actions.NewError(actions.SystemUsers, err.Error(), nil)
-		}
-
-	case "donation-export":
-		if username == "" {
-			var options []actions.SelectOption
-			for _, u := range cfg.Users {
-				if u.Donation {
-					options = append(options, actions.SelectOption{Value: u.Username, Label: u.Username + " (" + limitSummary(u) + ")"})
-				}
-			}
-			if len(options) == 0 {
-				out.Info("No Free config accounts. Choose 'Free config (50 GB, no expiry)' to create one.")
-				return nil
-			}
-			var err error
-			username, err = prompt.Select("Free config account", options)
-			if err != nil {
-				return err
-			}
-		}
-		if err := writeDonationCandidate(cfg, strings.TrimSpace(username), out); err != nil {
+		if err := createPanelUser(cfg, out, username, ctx.GetArg("days"), ctx.GetArg("gb"), menuSelected); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
 
@@ -452,6 +413,8 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 		out.Success(fmt.Sprintf("User %q removed", username))
+	default:
+		return actions.NewError(actions.SystemUsers, fmt.Sprintf("unknown user action %q", action), nil)
 	}
 
 	return nil
@@ -464,16 +427,10 @@ func handleSystemUsers(ctx *actions.Context) error {
 // first prompt (e.g. when the name came in as a CLI arg); pass "" to prompt.
 // Used from both the `users add` action and the post-`tunnel add` offer.
 func createUserInteractive(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string) error {
-	return createUserInteractiveWithDonation(cfg, out, providedUsername, daysArg, gbArg, false)
+	return createPanelUser(cfg, out, providedUsername, daysArg, gbArg, false)
 }
 
-// Keep the ordinary onboarding path, but persist the Free config marker with
-// the first account save so a later provisioning failure remains recoverable.
-func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string, donation bool) error {
-	return createPanelUser(cfg, out, providedUsername, daysArg, gbArg, donation, false)
-}
-
-func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string, donation, summaryOnly bool) error {
+func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string, summaryOnly bool) error {
 	username := providedUsername
 	if username == "" {
 		var err error
@@ -493,19 +450,13 @@ func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsern
 		return fmt.Errorf("user %q already exists", username)
 	}
 
-	var password string
-	var err error
-	if !donation {
-		password, err = prompt.Password("Password (leave blank to generate)")
-		if err != nil {
-			return err
-		}
-	} else {
-		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
+	password, err := prompt.Password("Password (leave blank to generate)")
+	if err != nil {
+		return err
 	}
 	if password == "" {
 		password = system.GeneratePassword(16)
-		if !donation && !summaryOnly {
+		if !summaryOnly {
 			out.Info(fmt.Sprintf("Generated password: %s", password))
 		}
 	} else if err := config.ValidatePassword(password); err != nil {
@@ -519,10 +470,6 @@ func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsern
 
 	now := time.Now()
 	nu := newUser(username, password, days, gb, now)
-	nu.Donation = donation
-	if donation {
-		nu.DonationCreatedAt = now.UTC().Format(time.RFC3339)
-	}
 	if err := rememberNewPeriod(cfg, nu); err != nil {
 		return err
 	}
@@ -538,10 +485,7 @@ func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsern
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	if err := finishNewUserAccounting(cfg, map[string]bool{nu.AccountID: true}); err != nil {
-		if donation {
-			return fmt.Errorf("Free config account %q is saved; accounting setup is incomplete: %w", username, err)
-		}
+	if err := finishInstallationAccounting(cfg, map[string]bool{nu.AccountID: true}); err != nil {
 		return err
 	}
 	if cfg.Warp.Enabled {

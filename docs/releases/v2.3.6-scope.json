@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "tag": "v2.3.6",
+  "profile": "owner-authorized-functional-update",
+  "authorization_date": "2026-12-30",
+  "authorization": "Retire the public Rovunet Free program and prepare the related panel update. The signed release must pass final acceptance before publication.",
+  "full_qualification": "not-certified. Independent custody, upstream provenance, full recovery and physical clients remain open.",
+  "baseline": "v2.3.5",
+  "requirements": [
+    "Remove the public Free donation and publication controls, CLI and bundled publisher.",
+    "Reject old public Free access and renewal without changing ordinary accounts, and retain existing donation records when archiving them.",
+    "Exercise the Users and Maintenance menus and preserve Telegram and automatic OpenVPN behavior.",
+    "Authenticate the v2.3.5 runtime assets, validate both candidate executables and verify fresh installation and v2.3.5 upgrade with the final signed assets on Linux AMD64 and ARM64.",
+    "Keep all four full-qualification gates open in the release notes."
+  ],
+  "excluded": [
+    "Independent offline recovery-key custody and independent key ID distribution",
+    "Independent reproduction and external audit of all third-party toolchains and runtimes",
+    "Complete blank-host, Caddy, firewall and provider recovery",
+    "Physical client, ISP and live VPS certification",
+    "New Free providers and client releases"
+  ],
+  "unchanged_files_sha256": {
+    "internal/coreinstall/reviewed-release-runtime-pins.json": "e47bf4f15c8335765b79baf6e4f97261f257f8a813e64019dfd27aa01c899d5a",
+    "internal/binary/transport-catalog.json": "5520392179408881a4c21d217244714b2ac2be9d91bdedf776fe80ef021b4960",
+    "internal/coreinstall/reviewed-go-runtime-pins.json": "568c381ccb245ac197068fde6b5c6284b18ef475d12eed4c8c9fbfa58847b68b",
+    "internal/releaseauth/production-keys.json": "c0082e9fe3b41333a71ba5a5a3cc8b3a7428fb5ad6c6f2278b1ca7959a6a17a1"
+  },
+  "final_exact_byte_acceptance_required": true,
+  "client_contract": "docs/contracts/panel-integration-v1.md",
+  "publication_authorized": false
+}

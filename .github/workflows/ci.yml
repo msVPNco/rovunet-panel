@@ -118,10 +118,9 @@ jobs:
           make build-linux COMMIT="$GITHUB_SHA"
           test "$(./rovunet-linux-amd64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
 
-      - name: Free, Telegram and panel menu regressions
+      - name: Telegram and panel menu regressions
         run: |
           /usr/bin/python3 -B -m unittest discover -s tools/telegram -p 'test_bot.py'
-          /usr/bin/python3 -B -m unittest discover -s internal/handlers/freepublisher -p 'test_publish_from_panel.py'
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
             test "$$" -eq 1
             mount --make-rprivate /

@@ -166,8 +166,7 @@ func retireUser(cfg *config.Config, out actions.OutputWriter, u config.UserConfi
 	return nil
 }
 
-// EnforceLimits retires every user whose expiry has passed or whose traffic
-// limit is used up, and returns "name (reason)" for each.
+// EnforceLimits retires expired, exhausted and legacy public Free accounts.
 func EnforceLimits(cfg *config.Config, out actions.OutputWriter, now time.Time) ([]string, error) {
 	collectErr := coreinstall.CollectUsage()
 	if collectErr != nil {
@@ -194,6 +193,8 @@ func EnforceLimits(cfg *config.Config, out actions.OutputWriter, now time.Time) 
 		if u.SharedLegacyOperation!=""{continue}
 		reason := ""
 		switch {
+		case u.Donation:
+			reason = "public Free program retired"
 		case u.Expired(now):
 			reason = "expired"
 		case u.SQLiteMeter != nil:
@@ -233,10 +234,10 @@ func retryRevocations(cfg *config.Config, out actions.OutputWriter) {
 	}
 }
 
-// HasLimitedUsers reports whether any user has an expiry or a traffic limit.
+// HasLimitedUsers reports whether any account needs the limits timer.
 func HasLimitedUsers(cfg *config.Config) bool {
 	for _, u := range cfg.Users {
-		if u.ExpiresAt != "" || u.QuotaGB > 0 {
+		if u.Donation || u.ExpiresAt != "" || u.QuotaGB > 0 {
 			return true
 		}
 	}
@@ -331,14 +332,7 @@ func forgetArchived(cfg *config.Config, username string) bool {
 // renewedUser is a stopped user brought back: the same password, link and
 // account, a new period, and limits counted from now.
 func renewedUser(arch config.ArchivedUser, days, gb int, now time.Time) config.UserConfig {
-	if arch.Donation {
-		days, gb = 0, donationQuotaGB
-	}
 	u := newUser(arch.Username, arch.Password, days, gb, now) // a new PeriodID
-	if arch.Donation {
-		u.Donation = true
-		u.DonationCreatedAt = now.UTC().Format(time.RFC3339)
-	}
 	if arch.SubToken != "" {
 		u.SubToken = arch.SubToken // the same link works again
 	}
@@ -358,7 +352,13 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 	if username == "" {
 		opts := make([]actions.SelectOption, 0, len(cfg.Archived))
 		for _, a := range cfg.Archived {
+			if a.Donation {
+				continue
+			}
 			opts = append(opts, actions.SelectOption{Value: a.Username, Label: fmt.Sprintf("%s (%s)", a.Username, a.Reason)})
+		}
+		if len(opts) == 0 {
+			return fmt.Errorf("no stopped users eligible for renewal")
 		}
 		var err error
 		if username, err = prompt.Select("User to renew", opts); err != nil {
@@ -380,17 +380,9 @@ func renewUser(cfg *config.Config, out actions.OutputWriter, username, daysArg, 
 		return fmt.Errorf("user %q already exists", username)
 	}
 	if arch.Donation {
-		if strings.TrimSpace(daysArg) != "" || strings.TrimSpace(gbArg) != "" {
-			days, gb, err := askUserLimits(daysArg, gbArg)
-			if err != nil {
-				return err
-			}
-			if days != 0 || (strings.TrimSpace(gbArg) != "" && gb != donationQuotaGB) {
-				return fmt.Errorf("Free config renewal requires 50 GB and no expiry")
-			}
-		}
-		daysArg, gbArg = "0", strconv.Itoa(donationQuotaGB)
+		return fmt.Errorf("the public Rovunet Free program has been retired")
 	}
+
 	days, gb, err := askUserLimits(daysArg, gbArg)
 	if err != nil {
 		return err

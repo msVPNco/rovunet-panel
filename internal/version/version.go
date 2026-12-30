@@ -3,7 +3,7 @@ package version
 import "fmt"
 
 var (
-	Version    = "2.3.5"
+	Version    = "2.3.6"
 	Commit     = "unknown"
 	ReleaseTag = "" // set via ldflags for dev builds (e.g. "dev-abc1234")
 

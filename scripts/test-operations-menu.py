@@ -37,29 +37,14 @@ def drive(panel):
     def send(line):
         os.write(terminal, (line + '\n').encode())
 
-    def open_users():
+    try:
         expect('Choice:')
         send('3')
-        return expect('Choice [0]:')
-
-    try:
-        menu = open_users()
-        assert menu.count('Donate a Free connection') == 1, menu
-        assert 'OpenVPN' not in menu and 'Export Free' not in menu, menu
-        send('3')
-        expect('[y/N]')
-        send('n')
-        expect('Press Enter')
-        send('')
-
-        open_users()
-        send('3')
-        expect('[y/N]')
-        send('yes')
-        expect('Free publisher authorization is missing')
-        expect('Press Enter')
-        send('')
-
+        menu = expect('Choice [0]:')
+        for label in ('Add user', 'Accounts and subscription links', 'Renew a stopped user'):
+            assert label in menu, menu
+        assert 'Free' not in menu and 'OpenVPN' not in menu, menu
+        send('0')
         expect('Choice:')
         send('4')
         assert '10) Telegram bot' in expect('Choice:')
@@ -111,10 +96,10 @@ def main():
     config.touch(mode=0o600, exist_ok=False)
     config.write_bytes(fixture)
     drive(args.panel.resolve(strict=True))
-    assert config.read_bytes() == fixture, 'an unconfirmed donation changed the panel configuration'
-    assert not (config_dir/'free-donation').exists(), 'an unconfirmed donation created local state'
+    assert config.read_bytes() == fixture, 'opening the menus changed the configuration'
+    assert not (config_dir/'free-donation').exists(), 'opening the menus created retired Free state'
     assert not Path('/etc/rovunet-telegram/bot.json').exists(), 'opening the bot menu created a configuration'
-    print('Users and Maintenance menus passed: one donation, safe cancellation, no OpenVPN controls, bot tools present.')
+    print('Users and Maintenance menus passed: Free and manual OpenVPN controls are absent, bot tools are present.')
 
 
 if __name__ == '__main__':

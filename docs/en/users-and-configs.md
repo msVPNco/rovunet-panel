@@ -19,15 +19,7 @@ sudo rovunet users remove                           # remove a user
 
 Give each person their own user, so a lost phone can be revoked alone.
 
-### Free config
-
-In **Users**, choose **Donate a Free connection** and confirm. The panel prepares an isolated account, shares one 50 GiB allowance across its eligible routes, and publishes to the signed official catalog. New donations have no expiry. Previously issued dated donations retain their deadlines.
-
-If publishing stops partway through, choose the same menu option again. The panel resumes the pending donation with the same account. That account is independent of the existing private subscriptions.
-
-The publisher is bundled. Publication still needs the operator-authorized Free catalog signing and encryption files and Git write access on the publishing server. The first check verifies those inputs before creating a donation. See [setting up publication](../fa/free-donation.md).
-
-Recovery and offline review remain available through `rovunet users --action donate`, `--action donation-export`, and `--action donation-publish`. Candidate files under `/etc/rovunet/donations/` contain credentials and should stay private.
+The public Rovunet Free donation and publishing program has been retired. The account limits timer archives previously marked donation accounts and keeps their records.
 
 ## Getting configurations
 
