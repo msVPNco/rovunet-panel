@@ -45,6 +45,8 @@ def drive(panel):
             assert label in menu, menu
         assert 'Free' not in menu and 'OpenVPN' not in menu, menu
         send('0')
+        expect('Press Enter')
+        send('')
         expect('Choice:')
         send('4')
         assert '10) Telegram bot' in expect('Choice:')
