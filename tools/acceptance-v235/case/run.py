@@ -81,7 +81,8 @@ try:
                 files,before,trust,hashes=original(work,calls,release)
                 # The official v2.3.4 post-update fixture provisions OpenVPN automatically.
                 # Verify that pre-existing server and client identity before updating it.
-                calls.run('baseline-openvpn-active','systemctl','is-active',unit)
+                service=calls.run('baseline-openvpn-state','systemctl','show',unit)
+                assert b'ActiveState=active' in service.splitlines()
                 calls.run('baseline-openvpn-enabled','systemctl','is-enabled',unit)
                 baseline_credential['ca']=Path('/var/lib/rovunet-openvpn/ca.pem').read_bytes()
                 baseline_credential['client']=openvpn(before['users'][0]).split('#')[0]
