@@ -71,6 +71,14 @@ func Parse(s string) (Lang, bool) {
 // Key identifies one UI string.
 type Key string
 
+const (
+	MaintLanguage Key = "maintenance.language"
+	MaintTelegram Key = "maintenance.telegram"
+	BackChoice    Key = "prompt.back"
+	PromptYesNo   Key = "prompt.yes_no"
+)
+
+
 // The keys the interactive screens use. Keeping them as constants means a
 // missing translation is a compile error at the call site, and the test can
 // prove every key has both languages.
@@ -236,7 +244,11 @@ var catalog = map[Key]map[Lang]string{
 	VPSInstallService: {EN: "Enable persistent coordinator service", FA: "فعال‌سازی سرویس دائمی پنل مادر"},
 	VPSServiceConfirm: {EN: "Start the private loopback service at boot (yes/no)? No public route changes.", FA: "سرویس خصوصی هنگام بوت فعال شود؟ مسیر عمومی تغییر نمی‌کند (yes/بله)"},
 	VPSServiceInstalled: {EN: "Persistent private coordinator verified; public TLS route still required.", FA: "سرویس خصوصی دائمی تأیید شد؛ مسیر TLS عمومی هنوز لازم است."},
-	MenuVPSManage: {EN: "VPS management (preview)", FA: "مدیریت VPS (آزمایشی)"},
+	MaintLanguage: {EN: "Language", FA: "زبان"},
+	MaintTelegram: {EN: "Telegram bot", FA: "بات تلگرام"},
+	BackChoice: {EN: "Back", FA: "بازگشت"},
+	PromptYesNo: {EN: "[y/N]", FA: "[بله/خیر]"},
+	MenuVPSManage: {EN: "Manage multiple servers", FA: "مدیریت چندسرور"},
 	VPSActive: {EN: "Active roster", FA: "لیست سرورهای فعال"},
 	VPSRetiredList: {EN: "Removed nodes / unsettled reservations", FA: "سرورهای حذف‌شده / رزرو تسویه‌نشده"},
 	VPSNone: {EN: "No enrolled nodes", FA: "هنوز سروری ثبت نشده"},
@@ -358,8 +370,8 @@ var catalog = map[Key]map[Lang]string{
 		FA: "نگهداری",
 	},
 	MenuVPSPreview: {
-		EN: "VPS connection check (preview)",
-		FA: "بررسی اتصال VPS (آزمایشی)",
+		EN: "Check server connections",
+		FA: "بررسی اتصال سرورها",
 	},
 	MenuQuit: {
 		EN: "Quit",

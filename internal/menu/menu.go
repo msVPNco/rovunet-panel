@@ -189,7 +189,8 @@ func maintenanceMenu(cfg *config.Config) error {
 		fmt.Printf("  6) %s\n", i18n.T(i18n.MaintDiag))
 		fmt.Printf("  7) %s\n", i18n.T(i18n.MaintInstall))
 		fmt.Printf("  8) %s\n", i18n.T(i18n.MaintUninstall))
-		fmt.Printf("  9) Language: %s\n", languageName())
+		fmt.Printf("  9) %s: %s\n", i18n.T(i18n.MaintLanguage), languageName())
+		fmt.Printf(" 10) %s\n", i18n.T(i18n.MaintTelegram))
 		fmt.Printf("  0) %s\n", i18n.T(i18n.MenuBack))
 		fmt.Print("\n  " + i18n.T(i18n.MenuChoice) + ": ")
 
@@ -245,6 +246,11 @@ func maintenanceMenu(cfg *config.Config) error {
 				continue
 			}
 			return errQuit
+		case "10", "telegram":
+			if err := runAction(actions.SystemTelegram, cfg); err != nil {
+				printError(err)
+				waitForEnter()
+			}
 		case "9":
 			// Switching only affects this session; ROVUNET_LANG is what
 			// makes the choice permanent.
@@ -348,11 +354,15 @@ func runAction(id string, cfg *config.Config) error {
 	}
 
 	// Collect inputs interactively
-	args, err := prompt.CollectInputs(a, ctx.Args)
-	if err != nil {
-		return err
+	// Users has its own focused interactive menu. The registered input list
+	// also documents CLI and recovery commands that should stay out of it.
+	if id != actions.SystemUsers {
+		args, err := prompt.CollectInputs(a, ctx.Args)
+		if err != nil {
+			return err
+		}
+		ctx.Args = args
 	}
-	ctx.Args = args
 
 	if Dispatcher == nil {
 		return fmt.Errorf("dispatcher not set")

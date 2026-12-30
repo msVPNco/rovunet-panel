@@ -54,7 +54,7 @@ def config(path):
         c = json.load(f, object_pairs_hook=unique_fields)
     if not re.fullmatch(r'[0-9]+:[\w-]+', c['bot'], re.ASCII):
         raise ValueError
-    if not re.fullmatch(r'[A-Za-z0-9.-]+', c['host']):
+    if not re.fullmatch(r'[A-Za-z0-9.-]+', c['host']) and (c['host'] != '' or c['users']):
         raise ValueError
     if type(c.get('port', 443)) is not int or not 1 <= c.get('port', 443) <= 65535:
         raise ValueError
@@ -273,7 +273,12 @@ def run(c):
                 # Polling with a higher offset acknowledges this update.
                 offset = update['update_id'] + 1
         except HTTPStatusError as err:
-            print('Telegram request deferred. Retrying polling.', file=sys.stderr)
+            if err.status in (401, 404):
+                print('Telegram rejected the bot token.', file=sys.stderr)
+            elif err.status == 409:
+                print('Telegram polling conflict. Check for a webhook or another running bot instance.', file=sys.stderr)
+            else:
+                print('Telegram request deferred. Retrying polling.', file=sys.stderr)
             time.sleep(err.retry_after or 5)
         except Exception:
             print('Telegram request failed. Retrying polling.', file=sys.stderr)

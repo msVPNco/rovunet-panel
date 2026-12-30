@@ -181,6 +181,7 @@ func registerActionCommands() {
 		actions.SystemUpdate:       "update",
 		actions.SystemRestart:      "restart",
 		actions.SystemUsers:        "users",
+		actions.SystemTelegram:     "telegram",
 		actions.SystemStats:        "stats",
 		actions.SystemDiag:         "diag",
 		actions.SystemDoctor:       "doctor",

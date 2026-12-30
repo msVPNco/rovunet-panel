@@ -23,6 +23,7 @@ const (
 	SystemUpdate       = "system.update"
 	SystemRestart      = "system.restart"
 	SystemUsers        = "system.users"
+	SystemTelegram     = "system.telegram"
 	SystemStats        = "system.stats"
 	SystemDiag         = "system.diag"
 	SystemDoctor       = "system.doctor"

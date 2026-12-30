@@ -140,7 +140,7 @@ func userAccessAction(cfg *config.Config, out actions.OutputWriter, action, name
 
 func showSubscriptionRoutes(cfg *config.Config, u config.UserConfig, out actions.OutputWriter) error {
 	if !rotationEligible(cfg, u) {
-		out.Warning("No active local subscription preview. Check expiry, quota, metering, federation and holds.")
+		out.Warning("No active local subscription. Check expiry, quota, metering, federation and holds.")
 		return nil
 	}
 	country := geocountry.Current(cfg.Path(), cfg.ServerID, time.Now())
@@ -180,7 +180,7 @@ func showSubscriptionRoutes(cfg *config.Config, u config.UserConfig, out actions
 	} else if (openvpn.Store{Dir: openVPNDir, Config: cfg.Path()}).SubscriptionLink(cfg, u) != "" {
 		out.Info("OpenVPN enrolled in the private app feed. Check the service separately.")
 	} else {
-		out.Info("OpenVPN eligible. Choose openvpn-subscription to enroll or openvpn-issue for a standalone file.")
+		out.Info("OpenVPN is eligible but not ready in the subscription. See Maintenance > Doctor.")
 	}
 	return nil
 }

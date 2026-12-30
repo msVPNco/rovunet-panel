@@ -69,6 +69,7 @@ func init() {
 		},
 	})
 
+	Register(&Action{ID: SystemTelegram, Name: "Telegram bot", Category: "system"})
 	Register(&Action{
 		ID:       SystemStats,
 		Name:     "Stats",

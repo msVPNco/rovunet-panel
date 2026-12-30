@@ -69,7 +69,7 @@ func (s Store) LocalStatus(ctx context.Context) []string {
 	switch {
 	case os.IsNotExist(err):
 		if _, statErr := os.Lstat(s.Dir); os.IsNotExist(statErr) {
-			lines = append(lines, "OpenVPN is not initialized. See Users > OpenVPN TCP preview > initialize.")
+			lines = append(lines, "OpenVPN setup has not completed. See Maintenance > Doctor.")
 		} else {
 			lines = append(lines, "OpenVPN state exists but the endpoint is missing. Check the private backup.")
 		}

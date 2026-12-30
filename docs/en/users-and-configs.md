@@ -21,23 +21,19 @@ Give each person their own user, so a lost phone can be revoked alone.
 
 ### Free config
 
-In **Users**, choose **Free config (50 GB, no expiry)** to create a separate account with generated credentials. Everyone using that account shares a single 50 GiB allowance across its metered profiles. Access stops when the budget is used up. Existing dated accounts retain their original expiry.
+In **Users**, choose **Donate a Free connection** and confirm. The panel prepares an isolated account, shares one 50 GiB allowance across its eligible routes, and publishes to the signed official catalog. New donations have no expiry. Previously issued dated donations retain their deadlines.
 
-The account's candidate export is stored privately at `/etc/rovunet/donations/<username>.json` (or next to a custom configuration file). **Export Free config for review** repeats the export without resetting credentials, usage, expiry or saved URLs. Export fails while accounting is unavailable, the period is inactive, or its remaining budget is exhausted or fully reserved. A provisioning or export error is reported even when the account has already been saved; recover that account before retrying the export.
+If publishing stops partway through, choose the same menu option again. The panel resumes the pending donation with the same account. That account is independent of the existing private subscriptions.
 
-```bash
-sudo rovunet users --action donate --username gift-example
-sudo rovunet users --action donation-export --username gift-example
-```
+The publisher is bundled. Publication still needs the operator-authorized Free catalog signing and encryption files and Git write access on the publishing server. The first check verifies those inputs before creating a donation. See [setting up publication](../fa/free-donation.md).
 
-The candidate contains access credentials and remains a private file for review. Creating or exporting it does not publish a public catalog, sign that catalog, or activate the app's Free config option.
-
-The reviewed candidate records an explicit JSON `null` in `expires_at` for a quota-only account. Use a matching publisher and client versions that support this value before publishing such candidates. Import keeps the original `donation_id` and `created_at` and encrypts one envelope per profile in the same 50 GiB group. Keep the candidate private and sign the catalog using the Free catalog identity.
+Recovery and offline review remain available through `rovunet users --action donate`, `--action donation-export`, and `--action donation-publish`. Candidate files under `/etc/rovunet/donations/` contain credentials and should stay private.
 
 ## Getting configurations
 
 | Command | Output |
 |---|---|
+| **Users → Accounts and subscription links** | Android and desktop subscription links for the selected account |
 | `sudo rovunet users configs` | Every configuration of every user on every tunnel |
 | `sudo rovunet tunnel share <tag>` | One tunnel's configuration; asks which user's credentials to embed |
 | `sudo rovunet tunnel share <tag> --user alice` | VLESS: alice's `rovunet://` and `vless://` links |

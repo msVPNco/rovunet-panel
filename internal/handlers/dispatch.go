@@ -66,6 +66,7 @@ func init() {
 	register(actions.SystemUpdate, handleSystemUpdate)
 	register(actions.SystemRestart, handleSystemRestart)
 	register(actions.SystemUsers, handleSystemUsers)
+	register(actions.SystemTelegram, handleSystemTelegram)
 	register(actions.SystemStats, handleSystemStats)
 	register(actions.SystemDiag, handleSystemDiag)
 	register(actions.SystemDoctor, handleSystemDoctor)

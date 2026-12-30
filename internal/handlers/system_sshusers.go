@@ -33,31 +33,22 @@ func handleSystemUsers(ctx *actions.Context) error {
 	menuSelected := action == ""
 	if action == "" {
 		var err error
-		action, err = prompt.Select("Action", []actions.SelectOption{
-			{Value: "add", Label: "Add user"},
-			{Value: "donate", Label: "Free config (50 GB, no expiry)"},
-			{Value: "donation-publish", Label: "Create and publish Free config (50 GB, no expiry)"},
-			{Value: "donation-export", Label: "Export Free config for review"},
-			{Value: "bulk_add", Label: "Add multiple users (random creds)"},
-			{Value: "edit_password", Label: "Edit user password"},
-			{Value: "rotate_link", Label: "Replace subscription link (keep connection credentials)"},
-			{Value: "renew", Label: "Renew a stopped user"},
-			{Value: "remove", Label: "Remove user"},
-			{Value: "list", Label: "List users & configs"},
-			{Value: "routes", Label: "Subscription routes by user (no passwords)"},
-			{Value: "openvpn-setup", Label: "OpenVPN TCP preview: initialize endpoint and private CA"},
-			{Value: "openvpn-status", Label: "OpenVPN TCP preview: check service, TUN and credentials"},
-			{Value: "openvpn-subscription", Label: "OpenVPN: enroll in private app subscription (includes client key)"},
-			{Value: "openvpn-issue", Label: "OpenVPN TCP preview: issue or replace a private .ovpn"},
-			{Value: "openvpn-revoke", Label: "OpenVPN TCP preview: revoke a private .ovpn"},
-			{Value: "configs", Label: "Show all configs (every tunnel and user)"},
-		})
+		action, err = prompt.Menu(uiText("Users", "کاربران"), userMenuOptions())
 		if err != nil {
 			return err
 		}
 	}
 
 	switch action {
+	case "":
+		return nil
+	case "donate-now":
+		ok, err := prompt.Confirm(uiText("Donate and publish a Free connection with 50 GiB and no expiry?",
+			"می‌خواهید یک اتصال رایگان ۵۰ گیبی‌بایت بدون انقضا اهدا و منتشر کنید؟"))
+		if err != nil || !ok {
+			return err
+		}
+		return donateFromMenu(cfg, out)
 	case "routes", "openvpn-setup", "openvpn-status", "openvpn-issue", "openvpn-subscription", "openvpn-revoke":
 		if err := userAccessAction(cfg, out, action, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
@@ -104,8 +95,14 @@ func handleSystemUsers(ctx *actions.Context) error {
 		for _, u := range cfg.Users {
 			userOpts = append(userOpts, actions.SelectOption{Value: u.Username, Label: u.Username})
 		}
-		selectedUser, err := prompt.Select("Show configs for user", userOpts)
-		if err != nil {
+		label := "Show configs for user"
+		selectUser := prompt.Select
+		if menuSelected {
+			label = uiText("Choose an account", "انتخاب حساب")
+			selectUser = prompt.Menu
+		}
+		selectedUser, err := selectUser(label, userOpts)
+		if err != nil || selectedUser == "" {
 			return err
 		}
 
@@ -115,7 +112,25 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 		out.Print("")
-		out.Print(fmt.Sprintf("  User: %s", user.Username))
+		out.Print(fmt.Sprintf("  %s: %s", uiText("Account", "حساب"), user.Username))
+		if menuSelected {
+			out.Info(limitSummary(*user))
+			printSubscriptionLink(cfg, *user, out)
+			detail, err := prompt.Menu(uiText("Account tools", "ابزارهای حساب"), []actions.SelectOption{
+				{Value: "routes", Label: uiText("Show available routes", "نمایش مسیرهای قابل استفاده")},
+				{Value: "raw", Label: uiText("Show individual private configurations", "نمایش کانفیگ‌های خصوصی تکی")},
+			})
+			if err != nil {
+				return err
+			}
+			switch detail {
+			case "routes":
+				return showSubscriptionRoutes(cfg, *user, out)
+			case "raw":
+				printUserConfigs(cfg, user.Username, user.Password, out)
+			}
+			return nil
+		}
 		out.Print(fmt.Sprintf("  Password: %s", user.Password))
 		out.Print("")
 
@@ -126,7 +141,7 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 	case "add":
-		if err := createUserInteractive(cfg, out, username, ctx.GetArg("days"), ctx.GetArg("gb")); err != nil {
+		if err := createPanelUser(cfg, out, username, ctx.GetArg("days"), ctx.GetArg("gb"), false, menuSelected); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
 
@@ -136,21 +151,6 @@ func handleSystemUsers(ctx *actions.Context) error {
 		}
 
 	case "donation-publish":
-		if menuSelected && username == "" {
-			options := []actions.SelectOption{{Value: "", Label: "Create and publish a new Free account"}}
-			for _, user := range cfg.Users {
-				if user.Donation && user.ExpiresAt == "" {
-					options = append(options, actions.SelectOption{Value: user.Username, Label: "Publish " + user.Username})
-				}
-			}
-			if len(options) > 1 {
-				var err error
-				username, err = prompt.Select("Free account to publish", options)
-				if err != nil {
-					return err
-				}
-			}
-		}
 		if err := publishDonationUser(cfg, out, username); err != nil {
 			return actions.NewError(actions.SystemUsers, err.Error(), nil)
 		}
@@ -470,6 +470,10 @@ func createUserInteractive(cfg *config.Config, out actions.OutputWriter, provide
 // Keep the ordinary onboarding path, but persist the Free config marker with
 // the first account save so a later provisioning failure remains recoverable.
 func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string, donation bool) error {
+	return createPanelUser(cfg, out, providedUsername, daysArg, gbArg, donation, false)
+}
+
+func createPanelUser(cfg *config.Config, out actions.OutputWriter, providedUsername, daysArg, gbArg string, donation, summaryOnly bool) error {
 	username := providedUsername
 	if username == "" {
 		var err error
@@ -501,7 +505,9 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 	}
 	if password == "" {
 		password = system.GeneratePassword(16)
-		out.Info(fmt.Sprintf("Generated password: %s", password))
+		if !donation && !summaryOnly {
+			out.Info(fmt.Sprintf("Generated password: %s", password))
+		}
 	} else if err := config.ValidatePassword(password); err != nil {
 		return err
 	}
@@ -580,6 +586,10 @@ func createUserInteractiveWithDonation(cfg *config.Config, out actions.OutputWri
 		warnQuotaScope(cfg, out)
 	}
 
+	if summaryOnly {
+		printSubscriptionLink(cfg, u, out)
+		return nil
+	}
 	if len(cfg.Tunnels) > 0 {
 		out.Print("")
 		out.Info("Configs for this user:")
@@ -653,11 +663,14 @@ func printSubscriptionLink(cfg *config.Config, u config.UserConfig, out actions.
 		}
 	}
 	if link := SubscriptionURL(cfg, u); link != "" {
-		out.Print("  Subscription link (all configs of " + u.Username + ", for the app's Subscriptions menu):")
+		out.Print("  " + uiText("Android subscription", "اشتراک اندروید"))
 		out.Print("  " + link)
-		out.Print("  Windows subscription:")
+		out.Print("  " + uiText("Windows / macOS subscription", "اشتراک ویندوز و مک"))
 		out.Print("  " + WindowsSubscriptionURL(cfg, u))
 		out.Print("")
+	} else {
+		out.Info(uiText("Subscription link is unavailable. Check HTTPS publication in Doctor.",
+			"لینک اشتراک آماده نیست. انتشار HTTPS را در بخش عیب‌یابی بررسی کنید."))
 	}
 }
 

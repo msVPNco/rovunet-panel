@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/msVPNco/rovunet-panel/internal/actions"
+	"github.com/msVPNco/rovunet-panel/internal/i18n"
 )
 
 // String asks for a string value with line editing support.
@@ -105,6 +106,32 @@ func Select(label string, options []actions.SelectOption) (string, error) {
 	return "", fmt.Errorf("invalid choice: %s", line)
 }
 
+// Menu has a neutral default and a consistent way back.
+func Menu(label string, options []actions.SelectOption) (string, error) {
+	fmt.Printf("\n  %s\n", label)
+	for i, opt := range options {
+		fmt.Printf("    %d) %s\n", i+1, opt.Label)
+	}
+	fmt.Printf("    0) %s\n", i18n.T(i18n.BackChoice))
+	line, err := readLine("  " + i18n.T(i18n.MenuChoice) + " [0]: ")
+	if err != nil {
+		return "", err
+	}
+	line = sanitize(strings.TrimSpace(line))
+	if line == "" || line == "0" || strings.EqualFold(line, "back") {
+		return "", nil
+	}
+	if n, err := strconv.Atoi(line); err == nil && n > 0 && n <= len(options) {
+		return options[n-1].Value, nil
+	}
+	for _, opt := range options {
+		if strings.EqualFold(line, opt.Value) {
+			return opt.Value, nil
+		}
+	}
+	return "", fmt.Errorf("invalid choice")
+}
+
 // MultiSelect asks user to select multiple options.
 func MultiSelect(label string, options []actions.SelectOption) ([]string, error) {
 	fmt.Printf("\n  %s:\n", label)
@@ -152,12 +179,12 @@ func MultiSelect(label string, options []actions.SelectOption) ([]string, error)
 
 // Confirm asks a yes/no question (default: no).
 func Confirm(message string) (bool, error) {
-	line, err := readLine(fmt.Sprintf("  %s [y/N]: ", message))
+	line, err := readLine(fmt.Sprintf("  %s %s: ", message, i18n.T(i18n.PromptYesNo)))
 	if err != nil {
 		return false, err
 	}
 	line = strings.TrimSpace(strings.ToLower(line))
-	return line == "y" || line == "yes", nil
+	return line == "y" || line == "yes" || line == "بله" || line == "آره" || line == "اره", nil
 }
 
 // ConfirmYes asks a yes/no question (default: yes).

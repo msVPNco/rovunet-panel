@@ -413,12 +413,17 @@ func handleSystemDiag(ctx *actions.Context) error {
 	// ── Orphaned Services ───────────────────────────────────
 	allSvc := service.ListRovunetServices()
 	knownSvc := map[string]bool{
-		"rovunet-dnsrouter":   true,
-		"rovunet-socks5":      true,
-		"rovunet-warp":        true,
-		"rovunet-iptables":    true,
-		"rovunet-core-certs":  true,
-		"rovunet-user-expiry": true,
+		"rovunet-dnsrouter":       true,
+		"rovunet-socks5":          true,
+		"rovunet-warp":            true,
+		"rovunet-iptables":        true,
+		"rovunet-core-certs":      true,
+		"rovunet-user-expiry":     true,
+		"rovunet-geo-country":     true,
+		"rovunet-coordinator":     true,
+		"rovunet-telegram":        true,
+		"rovunet-openvpn-preview": true,
+		internetUnitPrefix:        true,
 	}
 	for _, c := range cores {
 		knownSvc[coreinstall.ServiceName(c.Name)] = true
