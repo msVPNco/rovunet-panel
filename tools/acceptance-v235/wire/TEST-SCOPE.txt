@@ -1,0 +1,9 @@
+Rovunet Panel v2.3.5 functional update candidate
+Source: 69d2e8fb6e9714380f07aea175d26b9c840e4ea1
+Authenticated runtime baseline: v2.3.4 1092695e7c0284419405a68bb1714d9b89c8d98c
+CI reference: https://github.com/msVPNco/rovunet-panel/actions/runs/52693916465
+
+Scope: simplified Users menu and signed Free catalog workflow, Telegram setup and health tools, and existing automatic OpenVPN setup.
+The authority and inherited runtime bytes are unchanged. Final acceptance must include exact signed fresh installation and upgrade, both Linux architectures, and OpenVPN and subscription continuity.
+Free Git publication and Telegram checks use disposable fixtures. Live production catalog publication, live Telegram, physical clients, carrier coverage and provider recovery are outside this review.
+All four full production qualification gates remain open. This inventory does not certify publication or replace final acceptance evidence.

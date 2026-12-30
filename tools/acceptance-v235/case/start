@@ -1,0 +1,7 @@
+set -eu
+for name in MNT NET PID; do
+unset HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy NO_PROXY no_proxy
+ case "$name" in MNT) p=mnt ;; NET) p=net ;; PID) p=pid ;; esac
+ export "ROVUNET_SIGNED_PARENT_$name=$(readlink "/proc/self/ns/$p")"
+done
+exec unshare --mount --net --pid --fork --kill-child --mount-proc python3 /case/run.py "$1"
