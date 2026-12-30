@@ -48,7 +48,7 @@ ping -q -c1 -W1 192.168.9.9
 export ROVUNET_TEST_PROBE="$fixture/probe.py"
 export ROVUNET_TEST_OPENVPN="$(command -v openvpn)" ROVUNET_TEST_PANEL="$panel" ROVUNET_TEST_OVPN_WAN=lab-wan
 export LAB_DIR="$d"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=lab.invalid -addext subjectAltName=DNS:lab.invalid -keyout "$d/key" -out "$d/cert" 2>/dev/null
+openssl req -config /dev/null -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=lab.invalid -addext subjectAltName=DNS:lab.invalid -keyout "$d/key" -out "$d/cert" 2>/dev/null
 nsenter --net=/run/netns/lab-peer python3 "$ROVUNET_TEST_PROBE" server &
 peer=$!
 "$tests" -test.v -test.timeout=90s -test.run='^TestAutomaticOpenVPNHost$'

@@ -92,7 +92,7 @@ jobs:
               mount --make-rprivate /
               ip link set lo up
               for d in /etc /var/lib /tmp /root /run /usr/local/bin; do mount -t tmpfs tmpfs "$d"; done
-              mkdir -p /etc/ssl /etc/systemd/system
+              mkdir -p /etc/ssl /etc/systemd/system /run/lock
               # OpenSSH resolves the current uid before reading a private key.
               # These are synthetic entries in the fresh tmpfs /etc, not host accounts.
               printf "%s\n" "root:x:0:0:root:/root:/bin/bash" >/etc/passwd
@@ -126,14 +126,14 @@ jobs:
             test "$$" -eq 1
             mount --make-rprivate /
             for d in /etc /var/lib /run; do mount -t tmpfs tmpfs "$d"; done
-            mkdir -p /etc/rovunet
+            mkdir -p /etc/rovunet /run/lock
             mount -t tmpfs tmpfs /etc/rovunet
             /usr/bin/python3 -B "$1" --panel "$2" --config-dir /etc/rovunet
           ' smoke "$PWD/scripts/test-operations-menu.py" "$PWD/rovunet-linux-amd64"
 
       - name: Record exact candidate binaries
         if: github.event_name == 'workflow_dispatch' && inputs.source_candidate
-        run: sha256sum rovunet-linux-amd64 rovunet-linux-arm64 > CANDIDATE-SHA256SUMS
+        run: sha256sum rovunet-linux-amd64 rovunet-linux-arm64 | tee CANDIDATE-SHA256SUMS
       - name: Retain unsigned candidate binaries
         if: github.event_name == 'workflow_dispatch' && inputs.source_candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -203,11 +203,12 @@ jobs:
           test "$(uname -m)" = aarch64
           make build-linux COMMIT="$GITHUB_SHA"
           test "$(./rovunet-linux-arm64 --version 2>&1)" = "rovunet v$(make -s print-version) ($GITHUB_SHA)"
+          sha256sum rovunet-linux-arm64
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child bash -euc '
             test "$$" -eq 1
             mount --make-rprivate /
             for d in /etc /var/lib /run; do mount -t tmpfs tmpfs "$d"; done
-            mkdir -p /etc/rovunet
+            mkdir -p /etc/rovunet /run/lock
             mount -t tmpfs tmpfs /etc/rovunet
             /usr/bin/python3 -B "$1" --panel "$2" --config-dir /etc/rovunet
           ' smoke "$PWD/scripts/test-operations-menu.py" "$PWD/rovunet-linux-arm64"
