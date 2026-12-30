@@ -1,0 +1,107 @@
+name: Verify public Update menu from Rovunet v2.3.4
+
+on:
+  push:
+    branches: ['release-verification/v2.3.5']
+    paths: ['.github/workflows/v235-public-update.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  public-menu:
+    if: github.repository == 'msVPNco/rovunet-panel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check public Latest and verify the exact published packages
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/public-update"
+          mkdir -p "$root"/{v2.3.4,v2.3.5}
+          echo "ROOT=$root" >> "$GITHUB_ENV"
+          repo="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 --max-time 60 \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" -o "$root/latest.json"
+          jq -e '.id==503669894 and .tag_name=="v2.3.5" and .draft==false and .prerelease==false' "$root/latest.json"
+          key_id=885d8aba22365ce42e20527bfa00e82aed3cba2f69501f146ed0496a8bc3dcbe
+          jq -er --arg id "$key_id" '.keys[] | select(.id==$id and .purpose=="production") | .spki' \
+            internal/releaseauth/production-keys.json | base64 -d > "$root/public.der"
+          printf '%s  %s\n' "$key_id" "$root/public.der" | sha256sum -c -
+          for tag in v2.3.4 v2.3.5; do
+            files="$root/$tag"
+            for name in RELEASE-MANIFEST.json RELEASE-MANIFEST.sig rovunet-linux-amd64; do
+              curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 --max-time 100 \
+                "$repo/$tag/$name" -o "$files/$name"
+            done
+            if [ "$tag" = v2.3.4 ]; then
+              pin=1092695e7c0284419405a68bb1714d9b89c8d98c
+              manifest_sha=d00e62b013bab1380b41f85dfafaba2d33a901608fc5a8226e186f24c3b67600
+            else
+              pin=69d2e8fb6e9714380f07aea175d26b9c840e4ea1
+              manifest_sha=91670b2995c4df86f29792bd7f4b44133cf33e1d12069bfae00251d9782b7048
+            fi
+            printf '%s  %s\n' "$manifest_sha" "$files/RELEASE-MANIFEST.json" | sha256sum -c -
+            test "$(wc -c < "$files/RELEASE-MANIFEST.sig")" = 64
+            openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$root/public.der" \
+              -in "$files/RELEASE-MANIFEST.json" -sigfile "$files/RELEASE-MANIFEST.sig"
+            jq -e --arg tag "$tag" --arg pin "$pin" --arg key "$key_id" --arg repo "$GITHUB_REPOSITORY" \
+              '.tag==$tag and .source_commit==$pin and .environment=="production" and .key_id==$key and .repository==$repo' \
+              "$files/RELEASE-MANIFEST.json"
+            binary="$files/rovunet-linux-amd64"
+            size="$(jq -er '.assets[] | select(.name=="rovunet-linux-amd64" and .arch=="amd64" and .os=="linux") | .size' "$files/RELEASE-MANIFEST.json")"
+            digest="$(jq -er '.assets[] | select(.name=="rovunet-linux-amd64" and .arch=="amd64" and .os=="linux") | .sha256' "$files/RELEASE-MANIFEST.json")"
+            test "$(wc -c < "$binary")" = "$size"
+            printf '%s  %s\n' "$digest" "$binary" | sha256sum -c -
+            chmod 755 "$binary"
+            test "$("$binary" --version 2>&1)" = "rovunet $tag ($pin)"
+            if [ "$tag" = v2.3.5 ]; then
+              jq -e --arg digest "sha256:$digest" '[.assets[] | select(.name=="rovunet-linux-amd64" and .digest==$digest)] | length==1' "$root/latest.json"
+            fi
+          done
+      - name: Observe v2.3.5 in the real v2.3.4 Maintenance → Update menu
+        run: |
+          set -euo pipefail
+          cat > "$ROOT/probe.py" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import shutil
+          import signal
+          import subprocess
+
+          baseline = Path('/fixtures/v2.3.4/rovunet-linux-amd64')
+          panel = Path('/tmp/rovunet')
+          shutil.copyfile(baseline, panel)
+          panel.chmod(0o755)
+          initial = hashlib.sha256(panel.read_bytes()).hexdigest()
+          process = subprocess.Popen([str(panel)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT, text=True)
+          detected_line = 'Staging authenticated release v2.3.5...'
+          lines = []
+          try:
+              signal.alarm(145)
+              process.stdin.write('4\n1\n')
+              process.stdin.flush()
+              for line in process.stdout:
+                  print(line, end='', flush=True)
+                  lines.append(line)
+                  if detected_line in line:
+                      break
+          finally:
+              signal.alarm(0)
+              if process.poll() is None:
+                  process.kill()
+              process.wait(timeout=10)
+          screen = ''.join(lines)
+          assert '4) Maintenance' in screen and '1) Update the panel' in screen
+          assert 'Current version: rovunet v2.3.4' in screen and detected_line in screen
+          assert hashlib.sha256(panel.read_bytes()).hexdigest() == initial
+          print('PASS: public v2.3.5 discovered by the verified v2.3.4 menu before installation.')
+          PY
+          docker run --rm --network bridge --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,exec,nosuid --tmpfs /run:rw,nosuid --tmpfs /etc/rovunet:rw,nosuid \
+            -e HOME=/tmp -e TERM=dumb -v "$ROOT:/fixtures:ro" python:3.12-slim-bookworm \
+            python -B /fixtures/probe.py
