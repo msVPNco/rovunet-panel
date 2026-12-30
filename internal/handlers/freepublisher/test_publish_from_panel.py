@@ -2,11 +2,15 @@ import base64
 import datetime as dt
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 import publish_from_panel as publisher
 import v2
@@ -76,6 +80,51 @@ class PanelDonations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not present"):
             self.update(self.candidate, self.usage())
         self.assertNotIn(self.second, self.entries())
+
+    @unittest.skipUnless(shutil.which("git"), "requires local Git")
+    def test_check_publish_and_retry_on_a_disposable_git_remote(self):
+        remote = self.directory / "fixture.git"
+        checkout = self.directory / "checkout"
+        checkout.mkdir(mode=0o700)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=checkout, stderr=subprocess.PIPE)
+
+        git("init", "--bare", str(remote))
+        git("init", "-b", publisher.BRANCH)
+        git("remote", "add", "origin", str(remote))
+        shutil.copytree(self.root, checkout / publisher.DEFAULT_CATALOG)
+        git("add", "free")
+        git("-c", "user.name=Free fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "Fixture")
+        git("push", "origin", f"HEAD:{publisher.REF}")
+        before = git("ls-remote", "origin", publisher.REF)
+
+        signer = self.directory / "signer.pem"
+        signer.write_bytes(self.signer.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        signer.chmod(0o600)
+        authority = self.directory / "settings.json"
+        authority.write_text(json.dumps(dict(self.settings, checkout=str(checkout), signer=str(signer))))
+        authority.chmod(0o600)
+        panel = self.directory / "panel-fixture"
+        panel.write_text("#!/bin/sh\nprintf '%s\\n' '" + json.dumps(self.usage()) + "'\n")
+        panel.chmod(0o700)
+        argv = ["publish_from_panel", "--config", str(authority), "--panel", str(panel)]
+        with patch.object(publisher, "ORIGINS", {str(remote)}):
+            with patch("sys.argv", argv + ["--check"]):
+                publisher.main()
+            self.assertEqual(git("ls-remote", "origin", publisher.REF), before)
+            with patch("sys.argv", argv + ["--candidate", str(self.candidate)]):
+                publisher.main()
+                after = git("ls-remote", "origin", publisher.REF)
+                self.assertNotEqual(before, after)
+                publisher.main()
+                self.assertEqual(git("ls-remote", "origin", publisher.REF), after)
+        commit = after.split()[0].decode()
+        raw = git("show", f"{commit}:{publisher.DEFAULT_CATALOG}/catalog.json")
+        signature = git("show", f"{commit}:{publisher.DEFAULT_CATALOG}/catalog.sig")
+        self.signer.public_key().verify(base64.b64decode(signature.strip()), raw)
+        self.assertIn(self.second, {entry["donation_id"] for entry in json.loads(raw)["entries"]})
 
     def test_wrong_signature_rejected_before_publication(self):
         (self.root / "catalog.sig").write_bytes(base64.b64encode(bytes(64)))
