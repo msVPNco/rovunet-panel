@@ -133,7 +133,9 @@ func init() {
 					problems = append(problems, err)
 				}
 			}
-			if err := handlers.EnsureGeoTimer(); err != nil { fmt.Fprintln(os.Stderr, "Automatic country detection is pending; run rovunet geo-country --refresh") }
+			if err := handlers.EnsureGeoTimer(cfg); err != nil {
+				fmt.Fprintln(os.Stderr, "Automatic country detection is pending:", err)
+			}
 			if len(problems) > 0 {
 				fmt.Fprintln(os.Stderr, "Update incomplete. Retry with the installed panel; recovery files are retained.")
 				if strict {

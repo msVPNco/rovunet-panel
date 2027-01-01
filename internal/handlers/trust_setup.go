@@ -21,6 +21,18 @@ func trustEligible(u config.UserConfig) bool {
 	return u.AllowsRoute("trusttunnel", protocols.Ordinary, time.Now())
 }
 
+// installTrustTunnel is used only after the installer receives explicit
+// approval for both public listeners.
+func installTrustTunnel(cfg *config.Config, out actions.OutputWriter) error {
+	if err := coreinstall.DownloadTrustRuntime(); err != nil {
+		return err
+	}
+	if err := coreinstall.EnableAutomaticTrustSetup(); err != nil {
+		return err
+	}
+	return EnsureAdmittedTrustSetup(cfg, out)
+}
+
 func productionTrustSetupOps(out actions.OutputWriter) completeSetupOps {
 	return completeSetupOps{
 		list: coreinstall.List, install: coreinstall.InstallForUsers,

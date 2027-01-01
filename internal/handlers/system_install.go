@@ -29,6 +29,7 @@ import (
 	"github.com/msVPNco/rovunet-panel/internal/system"
 	"github.com/msVPNco/rovunet-panel/internal/transport"
 	"github.com/msVPNco/rovunet-panel/internal/warp"
+	"golang.org/x/term"
 )
 
 func handleSystemInstall(ctx *actions.Context) error {
@@ -90,6 +91,15 @@ func handleSystemInstall(ctx *actions.Context) error {
 			return nil
 		} else if err != nil {
 			return err
+		}
+	}
+	installTrust := false
+	if complete && binary.OfflineDir == "" && ctx.GetArg("yes") != "true" && term.IsTerminal(int(os.Stdin.Fd())) {
+		if _, err := os.Lstat(config.DefaultConfigFile); os.IsNotExist(err) {
+			installTrust, err = prompt.Confirm("Enable TrustTunnel HTTP/2 and HTTP/3? Confirm that the host firewall isolates their outbound traffic")
+			if err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1041,6 +1051,16 @@ func handleSystemInstall(ctx *actions.Context) error {
 	if err := WriteSubscriptions(cfg, out); err != nil {
 		return actions.NewError(actions.SystemInstall, "failed to finalize subscriptions", err)
 	}
+	if binary.OfflineDir == "" {
+		if err := EnsureGeoTimer(cfg); err != nil {
+			out.Warning("Automatic country detection is pending: " + err.Error())
+		}
+	}
+	if installTrust {
+		if err := installTrustTunnel(cfg, out); err != nil {
+			out.Warning("TrustTunnel setup is pending: " + err.Error())
+		}
+	}
 
 	if completeErr != nil {
 		return actions.NewError(actions.SystemInstall, "Complete setup is pending; existing services and links were retained. Resolve the reported prerequisite and run 'rovunet complete-setup'", completeErr)
@@ -1051,12 +1071,6 @@ func handleSystemInstall(ctx *actions.Context) error {
 	}
 	if err := automaticOpenVPN(cfg, out); err != nil {
 		return err
-	}
-
-	if binary.OfflineDir == "" {
-		if err := EnsureGeoTimer(); err != nil {
-			out.Warning("Automatic country detection is pending; run rovunet geo-country --refresh")
-		}
 	}
 
 	// ── Step 7: Summary ────────────────────────────────────────────

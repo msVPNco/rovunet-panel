@@ -1,13 +1,15 @@
 package handlers
 
 import (
- "fmt"
- "os/exec"
- "path/filepath"
- "strings"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
 
- "github.com/msVPNco/rovunet-panel/internal/config"
- "github.com/msVPNco/rovunet-panel/internal/safefile"
+	"github.com/msVPNco/rovunet-panel/internal/config"
+	"github.com/msVPNco/rovunet-panel/internal/geocountry"
+	"github.com/msVPNco/rovunet-panel/internal/safefile"
 )
 
 const geoService = `[Unit]
@@ -33,14 +35,40 @@ Persistent=true
 WantedBy=timers.target
 `
 
-// EnsureGeoTimer is a best-effort, independent maintenance task. It does not
-// block setup/publication or make geography a connection prerequisite.
-func EnsureGeoTimer() error {
- self,e:=config.SelfPath();if e!=nil{return e}
- if strings.ContainsAny(self,"\n\r\"%\\")||strings.ContainsAny(self," \t"){return fmt.Errorf("unsupported panel executable path for geographic timer")}
- for name,body:=range map[string]string{"rovunet-geo-country.service":fmt.Sprintf(geoService,self),"rovunet-geo-country.timer":geoTimer}{
-  if e=safefile.Write(filepath.Join("/etc/systemd/system",name),[]byte(body),0644);e!=nil{return e}
- }
- for _,args:=range [][]string{{"daemon-reload"},{"enable","--now","rovunet-geo-country.timer"}}{if _,e=exec.Command("systemctl",args...).CombinedOutput();e!=nil{return fmt.Errorf("could not enable geographic timer: %w",e)}}
- return nil
+// EnsureGeoTimer enables periodic refresh and attempts an initial country
+// lookup before returning when no valid country is available. A failed lookup
+// leaves the timer enabled and can be reported separately from setup failures.
+func EnsureGeoTimer(cfg *config.Config) error {
+	self, err := config.SelfPath()
+	if err != nil {
+		return err
+	}
+	return configureGeoTimer("/etc/systemd/system", self, cfg, func(args ...string) error {
+		output, err := exec.Command("systemctl", args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		}
+		return nil
+	})
+}
+
+func configureGeoTimer(unitDir, self string, cfg *config.Config, systemctl func(...string) error) error {
+	if strings.ContainsAny(self, "\n\r\"%\\ \t") {
+		return fmt.Errorf("unsupported panel executable path for geographic timer")
+	}
+	for name, body := range map[string]string{"rovunet-geo-country.service": fmt.Sprintf(geoService, self), "rovunet-geo-country.timer": geoTimer} {
+		if err := safefile.Write(filepath.Join(unitDir, name), []byte(body), 0644); err != nil {
+			return err
+		}
+	}
+	if err := systemctl("daemon-reload"); err != nil {
+		return err
+	}
+	if err := systemctl("enable", "--now", "rovunet-geo-country.timer"); err != nil {
+		return err
+	}
+	if geocountry.Current(cfg.Path(), cfg.ServerID, time.Now()) == "" {
+		return systemctl("start", "rovunet-geo-country.service")
+	}
+	return nil
 }
